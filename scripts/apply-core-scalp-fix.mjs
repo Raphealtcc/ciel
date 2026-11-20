@@ -173,13 +173,13 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   let side=null, pivot=0;
   if (trendUp) {
     const touched=recent.some(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
-    const notExtended=latest.c-fast1<=atr*1.0;
+    const notExtended=latest.c-fast1<=atr*1.5;
     if (touched && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
       side="LONG"; pivot=Math.min(...recent.map(c=>c.l),latest.l);
     }
   } else {
     const touched=recent.some(c=>c.c>c.o && c.h>=priorFast1-atr*0.25 && c.h<=priorFast1+atr*0.9);
-    const notExtended=fast1-latest.c<=atr*1.0;
+    const notExtended=fast1-latest.c<=atr*1.5;
     if (touched && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
       side="SHORT"; pivot=Math.max(...recent.map(c=>c.h),latest.h);
     }

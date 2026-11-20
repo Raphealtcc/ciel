@@ -72,7 +72,7 @@ const pullback = [
   {open_price:103.620,high_price:103.625,low_price:103.560,close_price:103.580},
   {open_price:103.600,high_price:103.605,low_price:103.550,close_price:103.580},
   {open_price:103.600,high_price:103.605,low_price:103.560,close_price:103.580},
-  {open_price:103.580,high_price:103.690,low_price:103.570,close_price:103.680}
+  {open_price:103.580,high_price:103.630,low_price:103.570,close_price:103.609}
 ];
 for (let j=0;j<pullback.length;j++) Object.assign(validLong[25+j],pullback[j]);
 const longSignal = analyze("BTC",validLong,five,now);
