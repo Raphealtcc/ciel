@@ -95,7 +95,7 @@ assert.ok(worker.includes('import { runLeverUpPositionManager } from "../src/lev
 assert.ok(worker.includes("runLeverUpPositionManager({ env, db: env.DB, now, dependencies: { hyperliquidMarketData: marketSnapshot } })"), "scheduled manager must receive the fresh Hyperliquid snapshot");
 assert.ok(worker.includes("function evaluateAdaptiveMarketPosition("), "paper manager must include the shared adaptive evaluator");
 assert.ok(worker.includes("function evaluateHardStopReversal("), "paper manager must assess hard-stop reversals");
-assert.ok(worker.includes("t.strategy!==\\\"LIMIT_REACH_RANGE_REVERSAL\\\""), "new assessment explicitly excludes Limit Reach");
+assert.ok(worker.includes('t.strategy!=="LIMIT_REACH_RANGE_REVERSAL"'), "new assessment explicitly excludes Limit Reach");
 const managerStart = coordinator.indexOf("export async function runLeverUpPositionManager(");
 assert.ok(managerStart >= 0, "source module must export the live position manager");
 const managerSource = coordinator.slice(managerStart);
