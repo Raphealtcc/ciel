@@ -112,18 +112,22 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   const fast5=ema(closes5.slice(-30),9), slow5=ema(closes5.slice(-30),21);
   const priorFast5=ema(closes5.slice(-31,-1),9);
   const fast1=ema(closes1.slice(-25),9);
-  if (![fast5,slow5,priorFast5,fast1].every(Number.isFinite)) return null;
+  const priorFast1=ema(closes1.slice(-26,-1),9);
+  if (![fast5,slow5,priorFast5,fast1,priorFast1].every(Number.isFinite)) return null;
   const higherTrend = (periodMs, candlesPerBar) => {
     const buckets=new Map();
     for(const candle of m5){const key=Math.floor((candle.t-1)/periodMs);const group=buckets.get(key)||{count:0,close:candle.c,t:candle.t};group.count++;group.close=candle.c;group.t=candle.t;buckets.set(key,group);}
     const bars=[...buckets.values()].filter(x=>x.count===candlesPerBar).sort((a,b)=>a.t-b.t);
-    if(bars.length<21||now-bars[bars.length-1].t>periodMs*1.25)return {up:false,down:false};
+    if(bars.length<21||now-bars[bars.length-1].t>periodMs*1.25)return {up:false,down:false,available:false};
     const closes=bars.map(x=>x.close),fast=ema(closes.slice(-24),9),slow=ema(closes.slice(-24),21),last=closes[closes.length-1];
-    return {up:fast>slow&&last>fast,down:fast<slow&&last<fast};
+    return {up:fast>slow&&last>fast,down:fast<slow&&last<fast,available:true};
   };
   const trend15=higherTrend(15*60e3,3),trend1h=higherTrend(60*60e3,12);
-  const trendUp=fast5>slow5&&fast5>priorFast5&&last5.c>fast5&&trend15.up&&trend1h.up;
-  const trendDown=fast5<slow5&&fast5<priorFast5&&last5.c<fast5&&trend15.down&&trend1h.down;
+  // The 5m EMA9/EMA21 spread is the entry trend. Higher timeframes only veto
+  // a clear opposing trend; requiring both 15m and 1h to be fully aligned
+  // delayed entries until much of the move had already happened.
+  const trendUp=fast5>slow5&&last5.c>slow5&&(!trend15.down)&&(!trend1h.down);
+  const trendDown=fast5<slow5&&last5.c<slow5&&(!trend15.up)&&(!trend1h.up);
   // Counter-trend reversal scalp, independent of the 5m EMA direction.
   const reversalLatest=m1[m1.length-1],reversalPrevious=m1[m1.length-2];
   const reversalWindow=m1.slice(-18,-3), reversalContext=m1.slice(-25,-3);
@@ -157,22 +161,26 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
     }
   }
   if (!trendUp && !trendDown) return null;
-  const recent=m1.slice(-5,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
+  const recent=m1.slice(-4,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
   const ranges=m1.slice(-15).map(c=>c.h-c.l).filter(v=>v>0);
   const atr=ranges.reduce((a,b)=>a+b,0)/Math.max(1,ranges.length);
   if (!(atr>0)) return null;
   const averageVolume=m1.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;
-  const volumeOk=averageVolume<=0 || latest.v>=averageVolume*1.0;
+  // The first reclaim candle can be smaller than the preceding impulse.
+  // Keep a volume check, but do not require it to exceed the full 20m average.
+  const volumeOk=averageVolume<=0 || latest.v>=averageVolume*0.8;
   if (!volumeOk) return null;
   let side=null, pivot=0;
   if (trendUp) {
-    const touched=recent.some(c=>c.c<c.o && c.l<=fast1+atr*0.18 && c.l>=fast1-atr*0.75);
-    if (touched && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
+    const touched=recent.some(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
+    const notExtended=latest.c-fast1<=atr*1.0;
+    if (touched && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
       side="LONG"; pivot=Math.min(...recent.map(c=>c.l),latest.l);
     }
   } else {
-    const touched=recent.some(c=>c.c>c.o && c.h>=fast1-atr*0.18 && c.h<=fast1+atr*0.75);
-    if (touched && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
+    const touched=recent.some(c=>c.c>c.o && c.h>=priorFast1-atr*0.25 && c.h<=priorFast1+atr*0.9);
+    const notExtended=fast1-latest.c<=atr*1.0;
+    if (touched && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
       side="SHORT"; pivot=Math.max(...recent.map(c=>c.h),latest.h);
     }
   }
@@ -194,7 +202,7 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
     regime:trendUp?"TREND_UP":"TREND_DOWN",
     mode:"CORE_PULLBACK_SCALP",holdMinutes:240,
     rsi:null,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
-    reason:"Closed 5m candles establish directional EMA9/EMA21 trend; closed 1m candles show a pullback toward EMA9 followed by a directional reclaim and volume confirmation. Entry is the latest closed 1m candle close."
+    reason:"5m EMA9/EMA21 establish the entry trend; 15m/1h only veto clear opposition. A closed 1m pullback touching the prior EMA9 followed by the first reclaim candle confirms entry, with an ATR extension cap to avoid chasing."
   };
 }
 __name(analyzeTrendPullbackEntry, "analyzeTrendPullbackEntry");

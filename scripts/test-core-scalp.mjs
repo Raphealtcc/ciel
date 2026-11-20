@@ -27,7 +27,7 @@ assert.ok(source.includes('mode:"SWING_REVERSAL",holdMinutes:240'));
 assert.ok(!source.includes('mode:"RANGE_SCALP"'), "range strategy cannot generate new entries");
 assert.ok(!source.includes("function analyzeMicroMomentumContinuation"), "micro-momentum breakout strategy is removed");
 assert.ok(source.includes("const baseSignals = [analyzeCandleLevelReversal"), "level-reversal and trend analyzers must run independently; a truthy first result must not hide the second");
-assert.ok(source.includes("latest.v>=averageVolume*1.0"), "trend pullbacks require at least average reclaim volume");
+assert.ok(source.includes("latest.v>=averageVolume*0.8"), "trend pullbacks retain a volume confirmation without waiting for full average volume");
 assert.ok(source.includes('"5M_TREND_FILTER","1M_PULLBACK","1M_RECLAIM","VOLUME_CONFIRMATION"'));
 assert.ok(source.includes('requiredPaperMargin === null'));
 assert.ok(source.includes('candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM"'));
@@ -80,6 +80,28 @@ assert.ok(longSignal, "valid closed-candle long pullback/reclaim should trigger"
 assert.equal(longSignal.side,"LONG");
 assert.equal(longSignal.mode,"CORE_PULLBACK_SCALP");
 assert.ok(longSignal.stopPct>0 && longSignal.stopPct<=0.45, "long stop must fit the risk ceiling");
+
+// Earlier-entry fixture: the 5m EMA trend remains bullish while the latest
+// 5m close has pulled below EMA9 but remains above EMA21. The 1m reclaim
+// should be allowed before price fully recovers the 5m fast EMA.
+const emaOf = (values, period) => {
+  const k=2/(period+1); let value=values[0];
+  for(let i=1;i<values.length;i++) value=values[i]*k+value*(1-k);
+  return value;
+};
+const earlyFive = five.map(c=>({...c}));
+const priorFiveCloses=earlyFive.slice(-30,-1).map(c=>c.close_price);
+const priorFast=emaOf(priorFiveCloses,9), priorSlow=emaOf(priorFiveCloses,21);
+const earlyClose=(priorFast+priorSlow)/2;
+const earlyLast=earlyFive[earlyFive.length-1];
+earlyLast.close_price=earlyClose;
+earlyLast.low_price=Math.min(earlyLast.low_price,earlyClose);
+earlyLast.high_price=Math.max(earlyLast.high_price,earlyClose);
+const earlySignal=analyze("BTC",validLong,earlyFive,now);
+assert.ok(earlySignal,"5m pullback above EMA21 should not wait for a full EMA9 recovery");
+assert.equal(earlySignal.side,"LONG");
+assert.ok(analyze("BTC",validLong,five.slice(-90),now),
+  "a fully aligned 1h history must not be mandatory when 5m and available 15m trend agree");
 
 const mirror = (rows) => rows.map((c) => ({
   ...c,

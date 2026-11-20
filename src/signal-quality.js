@@ -225,7 +225,7 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     strategy.includes("CONTINUATION") ? 180 :
     strategy.includes("SWING_REVERSAL") ? 180 :
     strategy.includes("LEVEL_SWEEP") ? 180 :
-    strategy.includes("5M_TREND") && strategy.includes("PULLBACK") ? 180 :
+    strategy.includes("5M_TREND") && strategy.includes("PULLBACK") ? 240 :
     strategy.includes("PULLBACK") ? 15 : 180;
   const candidateHorizonMinutes = finite(candidate?.holdMinutes) ?? 180;
   const shadowHorizonMatches = Math.abs(candidateHorizonMinutes - shadowHorizonMinutes) <= 1 &&
