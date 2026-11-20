@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { evaluateAdaptiveMarketPosition } from "../src/adaptive-market-position.js";
+import { evaluateHardStopReversal } from "../src/adaptive-hard-stop-reversal.js";
 import { hyperliquidPriceRawForPosition, selectLeverUpPositionAction, runLeverUpPositionManager } from "../src/leverup-coordinator.js";
 import {
   normalizePositionReversalQueue,
@@ -46,6 +47,12 @@ const adverse = evaluateAdaptiveMarketPosition({
 assert.equal(adverse.action, "CLOSE");
 assert.equal(adverse.reason, "ADAPTIVE_ADVERSE_CUT");
 
+const hardStopReversal=evaluateHardStopReversal({side:"LONG",entryPrice:100,currentPrice:97,stopPrice:97,state:{history:samples([100,99.8,99.6,99.4,99.2,99,98.8,98.6,98.4,98.2,98,97.8,97.6,97.4,97.2]),highWaterPrice:100},now:1_901_000});
+assert.equal(hardStopReversal.reverseConfirmed,true,"strong opposite evidence is captured on the stop tick");
+assert.equal(hardStopReversal.reason,"ADAPTIVE_ADVERSE_CUT");
+const hardStopNoReversal=evaluateHardStopReversal({side:"LONG",entryPrice:100,currentPrice:97,stopPrice:97,state:{history:samples([100,100.1,100.2,100.1,100.2,100.1,100.2,100.1,100.2,100.1,100.2,100.1,100.2,100.1,100.2]),highWaterPrice:100.2},now:1_901_000});
+assert.equal(hardStopNoReversal.reverseConfirmed,false,"stop hit alone must not queue a reversal");
+
 const recovery = evaluateAdaptiveMarketPosition({
   side: "LONG", entryPrice: 100, currentPrice: 98.7, stopPrice: 97, targetPrice: 105,
   state: { history: samples([100,99.8,99.6,99.4,99.2,99,98.8,98.6,98.4,98.3,98.5,98.7]), highWaterPrice: 100 },
@@ -87,6 +94,8 @@ assert.equal(typeof runLeverUpPositionManager, "function", "live position manage
 assert.ok(worker.includes('import { runLeverUpPositionManager } from "../src/leverup-coordinator.js";'), "Worker must import the source-module live manager");
 assert.ok(worker.includes("runLeverUpPositionManager({ env, db: env.DB, now, dependencies: { hyperliquidMarketData: marketSnapshot } })"), "scheduled manager must receive the fresh Hyperliquid snapshot");
 assert.ok(worker.includes("function evaluateAdaptiveMarketPosition("), "paper manager must include the shared adaptive evaluator");
+assert.ok(worker.includes("function evaluateHardStopReversal("), "paper manager must assess hard-stop reversals");
+assert.ok(worker.includes('t.strategy!=="LIMIT_REACH_RANGE_REVERSAL"'), "new assessment explicitly excludes Limit Reach");
 const managerStart = coordinator.indexOf("export async function runLeverUpPositionManager(");
 assert.ok(managerStart >= 0, "source module must export the live position manager");
 const managerSource = coordinator.slice(managerStart);
