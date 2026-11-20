@@ -86,16 +86,16 @@ assert.equal(matching180mWeakShadow.allowed, true, "matching-horizon shadow weak
 assert.ok(matching180mWeakShadow.score < shortHorizonShadowDoesNotVetoTrendHold.score);
 const pullbackShortHorizonShadow = evaluateSignalQuality({
   ...base,
-  candidate: { ...base.candidate, strategy: "5M_TREND+1M_PULLBACK+RECLAIM", holdMinutes: 180 },
-  strategyStats: { "5M_TREND+1M_PULLBACK+RECLAIM": { sampleCount: 40, expectancyR: -0.2, winRate: 0.25, horizonMinutes: 15 } },
-});
-assert.equal(pullbackShortHorizonShadow.shadowPenalty, 0, "15-minute pullback outcomes must not be applied to a 180-minute trend hold");
-const pullbackMatchingHorizon = evaluateSignalQuality({
-  ...base,
-  candidate: { ...base.candidate, strategy: "5M_TREND+1M_PULLBACK+RECLAIM", holdMinutes: 180 },
+  candidate: { ...base.candidate, strategy: "5M_TREND+1M_PULLBACK+RECLAIM", holdMinutes: 240 },
   strategyStats: { "5M_TREND+1M_PULLBACK+RECLAIM": { sampleCount: 40, expectancyR: -0.2, winRate: 0.25, horizonMinutes: 180 } },
 });
-assert.equal(pullbackMatchingHorizon.shadowPenalty, 5, "matching 180-minute pullback outcomes should inform the ranking score");
+assert.equal(pullbackShortHorizonShadow.shadowPenalty, 0, "180-minute pullback outcomes must not be applied to a 240-minute trend hold");
+const pullbackMatchingHorizon = evaluateSignalQuality({
+  ...base,
+  candidate: { ...base.candidate, strategy: "5M_TREND+1M_PULLBACK+RECLAIM", holdMinutes: 240 },
+  strategyStats: { "5M_TREND+1M_PULLBACK+RECLAIM": { sampleCount: 40, expectancyR: -0.2, winRate: 0.25, horizonMinutes: 240 } },
+});
+assert.equal(pullbackMatchingHorizon.shadowPenalty, 5, "matching 240-minute pullback outcomes should inform the ranking score");
 
 
 const weakTrendForecast = evaluateSignalQuality({ ...base, forecast: { available: true, medianReturnPct: 0.03 } });
@@ -190,14 +190,20 @@ assert.ok(worker.includes("created_at_ms >= 1794397468000"));
 assert.ok(worker.includes("ciel:advisor:shadow-stats:v2"));
 assert.ok(worker.includes("if (!horizonMigrationJustRan && now - lastRun < 60 * 60e3) return cached;"), "normal shadow outcome D1 updates remain throttled to 60 minutes after the one-time migration");
 assert.ok(worker.includes("statsLastRefreshKey") && worker.includes("6 * 60 * 60e3"), "shadow aggregation must be throttled to six hours");
+assert.ok(worker.includes("!horizonMigrationJustRan && now - statsLastRefresh < 6 * 60 * 60e3"),
+  "a fresh pullback horizon migration must bypass the stale cached profile");
 assert.ok(worker.includes("WHERE status='EXPIRED' AND exit_reason IN"), "shadow aggregation should use the indexed status/created window");
 assert.ok(worker.includes("SHADOW_TARGET_FIRST"));
 assert.ok(worker.includes("strategyStats:strategyShadowStats"));
 assert.ok(worker.includes("target_pct-0.06"));
 assert.ok(worker.includes("net of modeled 3 bps-per-side fees"));
-assert.ok(worker.includes("CASE WHEN strategy LIKE '%5M_TREND%PULLBACK%' THEN 180*60000"));
+assert.ok(worker.includes("CASE WHEN strategy LIKE '%5M_TREND%PULLBACK%' THEN 240*60000"));
+assert.ok(worker.includes("WHEN strategy LIKE '%5M_TREND%PULLBACK%' THEN 240"));
 assert.ok(worker.includes("WHEN strategy LIKE '%SWING_REVERSAL%' THEN 180*60000"));
 assert.ok(worker.includes("horizonMigrationKey"));
+assert.ok(worker.includes("shadow-pullback-horizon-migration:v2"));
+assert.ok(worker.includes("CIEL_SHADOW_PULLBACK_HORIZON_MIGRATION"));
+assert.ok(worker.includes("strategy LIKE '%5M_TREND%PULLBACK%' AND created_at_ms>=?"));
 assert.ok(worker.includes("horizonMigrationJustRan"));
 assert.ok(worker.includes("!horizonMigrationJustRan && now - lastRun < 60 * 60e3"));
 assert.ok(worker.includes("SET exit_reason=NULL,exit_price=NULL,closed_at_ms=NULL"));

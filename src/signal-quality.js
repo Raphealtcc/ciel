@@ -219,8 +219,8 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
   // Missing statistical forecasts lower the evidence score, but should not veto an otherwise valid technical setup by themselves.
   if (medianReturnPct === null) threshold = Math.max(70, threshold - 5);
   const learned = strategyStats?.[String(candidate?.strategy || "")];
-  // Shadow profiles are horizon-specific. Do not use a 12m/15m/60m
-  // mid-price result to veto a 180m TREND_HOLD candidate.
+  // Shadow profiles are horizon-specific. Do not apply short-horizon
+  // mid-price results to a 240m core pullback scalp candidate.
   const shadowHorizonMinutes = strategy.includes("MICRO_MOMENTUM") ? 45 :
     strategy.includes("CONTINUATION") ? 180 :
     strategy.includes("SWING_REVERSAL") ? 180 :
