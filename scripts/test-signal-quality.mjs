@@ -177,6 +177,8 @@ const worker = await readFile(new URL("../reconstructed/patched-worker.js", impo
 assert.ok(worker.includes("evaluateSignalQuality({candidate,forecast,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats})"));
 assert.ok(worker.includes("REPEATED_SETUP_SUPPRESSED"));
 assert.ok(worker.includes("ciel:advisor:duplicate:v1:"));
+assert.ok(worker.includes("pullbackDirectionSubmittedThisCycle"));
+assert.ok(worker.includes("CORRELATED_PULLBACK_DIRECTION_ALREADY_SUBMITTED_THIS_CYCLE"));
 assert.ok(worker.includes('env.CIEL_STATE.get(duplicateSignalKey, "json")'));
 assert.ok(worker.includes("env.CIEL_STATE.put(duplicateSignalKey"));
 assert.ok(!worker.includes("SELECT created_at_ms,entry_price FROM advisor_positions WHERE symbol=? AND side=? AND strategy=?"), "duplicate suppression must not query D1 per candidate");

@@ -85,7 +85,7 @@ if (runIndex < 0) throw new Error("runAdvisorCycle declaration not found after s
 source = source.slice(0, runIndex) + shadowFunction + newline + source.slice(runIndex);
 const runIndexAfterHelper = source.indexOf(runSig);
 const runBodyInsertAt = runIndexAfterHelper + runSig.length;
-source = source.slice(0, runBodyInsertAt) + newline + "  const strategyShadowStats = await updateAdvisorShadowOutcomes(env, now);" + newline + source.slice(runBodyInsertAt);
+source = source.slice(0, runBodyInsertAt) + newline + "  const strategyShadowStats = await updateAdvisorShadowOutcomes(env, now);" + newline + "  const pullbackDirectionSubmittedThisCycle = new Set();" + newline + source.slice(runBodyInsertAt);
 console.log("Applied signal-quality patch: evaluate unfilled recommendations and learn fee-adjusted shadow expectancy");
 const technicalScoreAnchor = '"Technical: " + score + "/100';
 const technicalScoreAt = source.indexOf(technicalScoreAnchor);
@@ -97,7 +97,11 @@ source = source.slice(0, technicalScoreLineEnd) + newline + '  "Signal quality: 
 console.log("Applied signal-quality patch: show the evidence-quality score on each Telegram recommendation");
 
 const duplicateAnchor = '    const quality = await getMarketEvidence(env, candidate.symbol, now, liveEvidence?.[candidate.symbol]);';
-const duplicateReplacement = `    const duplicateSignalKey = "ciel:advisor:duplicate:v1:" + candidate.symbol + ":" + candidate.side + ":" + String(candidate.strategy || candidate.mode || "UNKNOWN");
+const duplicateReplacement = `    if (candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM" && pullbackDirectionSubmittedThisCycle.has(candidate.side)) {
+      scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:"CORRELATED_PULLBACK_DIRECTION_ALREADY_SUBMITTED_THIS_CYCLE"});
+      continue;
+    }
+    const duplicateSignalKey = "ciel:advisor:duplicate:v1:" + candidate.symbol + ":" + candidate.side + ":" + String(candidate.strategy || candidate.mode || "UNKNOWN");
     const priorSameSignal = await env.CIEL_STATE.get(duplicateSignalKey, "json").catch(() => null);
     const duplicateDecision = shouldSuppressDuplicateSignal({candidate,priorSignal:priorSameSignal,now});
     if (duplicateDecision.suppress) {
@@ -109,7 +113,7 @@ once(duplicateAnchor, duplicateReplacement, "suppress repeated setups with KV in
 
 once(
   '    if ((inserted.meta?.changes || 0) > 0) {',
-  '    if ((inserted.meta?.changes || 0) > 0) {\n      await env.CIEL_STATE.put(duplicateSignalKey, JSON.stringify({created_at_ms: now, entry_price: candidate.entry}), {expirationTtl: 5400}).catch(() => void 0);',
+  '    if ((inserted.meta?.changes || 0) > 0) {\n      await env.CIEL_STATE.put(duplicateSignalKey, JSON.stringify({created_at_ms: now, entry_price: candidate.entry}), {expirationTtl: 5400}).catch(() => void 0);\n      if (candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM") pullbackDirectionSubmittedThisCycle.add(candidate.side);',
   "persist duplicate-suppression state only after a proposal is inserted"
 );
 
