@@ -63,7 +63,7 @@ const firstLoop = worker.indexOf(loopAnchor, advisorStart);
 if (advisorStart < 0 || firstLoop < 0) throw new Error("Advisor candidate-loop anchor missing");
 const matchBlock = '  const activeReversalQueue = await readCielPositionReversalQueue(env, now);\n' +
   '  let reversalQueueChanged = false;\n' +
-  '  for (const candidate of candidates) { const request = matchPositionReversalRequest(activeReversalQueue, candidate, now); if (request) { candidate.reversalRequestId = request.id; request.lastCandidateAt = now; request.nextAttemptAt = now + 300000; reversalQueueChanged = true; } }\n' +
+  '  for (const candidate of candidates) { const request = matchPositionReversalRequest(activeReversalQueue, candidate, now); if (request) { candidate.reversalRequestId = request.id; request.lastCandidateAt = now; request.lastCandidateSide = candidate.side; request.lastCandidateStrategy = candidate.strategy; reversalQueueChanged = true; console.info("CIEL_REVERSAL_MATCH " + JSON.stringify({requestId:request.id,source:request.source,symbol:request.symbol,side:candidate.side,strategy:candidate.strategy})); } }\n' +
   '  if (reversalQueueChanged) await writeCielPositionReversalQueue(env, activeReversalQueue, now);\n' +
   '  const candidateProcessingOrder = candidates.slice().sort((a,b)=>Number(Boolean(b.reversalRequestId))-Number(Boolean(a.reversalRequestId)));\n';
 worker = worker.slice(0, firstLoop) + matchBlock + worker.slice(firstLoop);
@@ -81,10 +81,10 @@ if (liveEntryAt < 0 || worker.indexOf(liveEntryMarker, liveEntryAt + liveEntryMa
 }
 const liveEntryAfter = liveEntryAt + liveEntryMarker.length;
 worker = worker.slice(0, liveEntryAfter) +
-  '\n    if(candidate.reversalRequestId){const sent=leverUpPlan?.coordination?.submitted===true||["SUBMITTED","EXECUTED","RECONCILED","PENDING","UNCERTAIN"].includes(String(leverUpPlan?.coordination?.status||"").toUpperCase());if(sent)await updateCielPositionReversalQueue(env,candidate.reversalRequestId,{status:"ENTRY_SUBMITTED",entrySignalId:id,submittedAt:now,live:true},now);}' +
+  '\n    if(candidate.reversalRequestId && activeReversalQueue.find(x=>x.id===candidate.reversalRequestId)?.source==="LIVE"){const sent=leverUpPlan?.coordination?.submitted===true||["SUBMITTED","EXECUTED","RECONCILED","PENDING","UNCERTAIN"].includes(String(leverUpPlan?.coordination?.status||"").toUpperCase());if(sent)await updateCielPositionReversalQueue(env,candidate.reversalRequestId,{status:"ENTRY_SUBMITTED",entrySignalId:id,submittedAt:now,live:true},now);}' +
   worker.slice(liveEntryAfter);
 worker = replaceOnce(worker, '      const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);',
-  '      if(candidate.reversalRequestId && paperResult?.opened) await updateCielPositionReversalQueue(env,candidate.reversalRequestId,{status:"COMPLETED",paperOpenedAt:now,paperSignalId:id},now);\n      const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);',
+  '      if(candidate.reversalRequestId && paperResult?.opened && activeReversalQueue.find(x=>x.id===candidate.reversalRequestId)?.source!=="LIVE") await updateCielPositionReversalQueue(env,candidate.reversalRequestId,{status:"COMPLETED",paperOpenedAt:now,paperSignalId:id},now);\n      const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);',
   "record opened paper reversal entry");
 const rationaleAnchor = 'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary';
 worker = replaceOnce(worker, rationaleAnchor,

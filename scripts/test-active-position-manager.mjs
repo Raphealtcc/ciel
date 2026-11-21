@@ -9,6 +9,7 @@ import {
   matchPositionReversalRequest,
   updatePositionReversalRequest,
   shouldQueuePaperReversalWatch,
+  shouldQueueLiveReversalWatch,
 } from "../src/position-reversal-queue.js";
 
 const samples = (prices, start = 1_000) => prices.map((price, i) => ({ at: start + i * 60_000, price }));
@@ -24,6 +25,9 @@ assert.equal(shouldQueuePaperReversalWatch({
 assert.equal(shouldQueuePaperReversalWatch({
   strategy: "TREND_HOLD", reason: "EMERGENCY_STOP_LOSS", reverseConfirmed: false,
 }), false, "ordinary stop exits must not create reversal watches");
+assert.equal(shouldQueueLiveReversalWatch({strategy:"5M_TREND+1M_PULLBACK+RECLAIM",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),true,"live market-reversal exits must queue an opposite-side watch even before strict reversal confirmation");
+assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),false,"Limit Reach live reversal policy must remain unchanged");
+assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:true}),true,"existing explicitly confirmed Limit Reach live reversal behaviour must remain unchanged");
 
 const unconfirmedMarketReversal = evaluateAdaptiveMarketPosition({
   side: "LONG", entryPrice: 100, currentPrice: 103.5, stopPrice: 97, targetPrice: 108,
@@ -94,7 +98,8 @@ const stillOpen = reconcilePositionReversalQueue(queue, [{ positionHash: "0xold"
 assert.equal(stillOpen.queue[0].status, "WAITING_CLOSE_CONFIRMATION");
 const closed = reconcilePositionReversalQueue(queue, [], 20_000);
 assert.equal(closed.queue[0].status, "CLOSE_CONFIRMED");
-const request = matchPositionReversalRequest(closed.queue, { symbol: "BTC", side: "SHORT" }, 20_000);
+const request = matchPositionReversalRequest([{...closed.queue[0],nextAttemptAt:900_000}], { symbol: "BTC", side: "SHORT" }, 20_000);
+assert.equal(request.id,"live:old","a future retry timestamp must not hide a queued reversal from cooldown bypass and matching");
 assert.equal(request.id, "live:old");
 assert.equal(matchPositionReversalRequest(closed.queue, { symbol: "BTC", side: "LONG" }, 20_000), null);
 
@@ -142,6 +147,9 @@ const paperPatch=await readFile("scripts/apply-active-position-manager.mjs","utf
 assert.ok(paperPatch.includes("trailProfile:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?\\\"LIMIT_REACH\\\":\\\"DEFAULT\\\""));
 assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes("closed.filter(x=>x.reverseWatch)"), "paper manager must queue eligible reversal watches independently of strict reverse confirmation");
+assert.ok(paperPatch.includes("request.lastCandidateAt = now; request.lastCandidateSide = candidate.side; request.lastCandidateStrategy = candidate.strategy"),"matching a reversal must not push nextAttemptAt into the future before the candidate is reviewed");
+assert.ok(paperPatch.includes("source===\\"LIVE\\""),"live reversal queue completion must wait for a live entry submission, not a paper fill");
+assert.ok(paperPatch.includes("source!==\\"LIVE\\""),"a live reversal request must not be marked complete by a paper fill");
 assert.ok(paperPatch.includes("shouldQueuePaperReversalWatch"), "paper manager must use strategy-scoped reversal watch policy");
 const liveAdapter=await readFile("src/leverup-adaptive-exits.js","utf8");
 const liveCoordinator=await readFile("src/leverup-coordinator.js","utf8");

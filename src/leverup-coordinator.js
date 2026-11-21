@@ -7,7 +7,7 @@ import {
 } from "./leverup-1ct.js";
 import { ensureLeverUpTokenAllowance } from "./leverup-approval.js";
 import { evaluateAdaptiveLeverUpExit } from "./leverup-adaptive-exits.js";
-import { CIEL_POSITION_REVERSAL_QUEUE_KEY, normalizePositionReversalQueue, reconcilePositionReversalQueue } from "./position-reversal-queue.js";
+import { CIEL_POSITION_REVERSAL_QUEUE_KEY, normalizePositionReversalQueue, reconcilePositionReversalQueue, shouldQueueLiveReversalWatch } from "./position-reversal-queue.js";
 import { getGeminiApiKeys, reviewLeverUpPositionWithAI } from "./leverup-position-ai.js";
 import {
   LEVERUP_TOKENS, createLeverUpPublicClient, fetchOpenPositions, fetchAllPositions, fetchLeverUpPairs,
@@ -1476,7 +1476,8 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     });
     if (result.submitted) {
       submitted++;
-      if (action.reverseConfirmed === true && action.reverseSide && (position.symbol || position.pairSymbol || position.purgeSymbol) && env?.CIEL_STATE?.get && env?.CIEL_STATE?.put) {
+      if (shouldQueueLiveReversalWatch({ strategy: liveTrailProfile, reason: action.reason, reverseConfirmed: action.reverseConfirmed === true }) && (position.symbol || position.pairSymbol || position.purgeSymbol) && env?.CIEL_STATE?.get && env?.CIEL_STATE?.put) {
+        const reverseSide = action.reverseSide || (position.isLong ? "SHORT" : "LONG");
         let reversalQueue = await env.CIEL_STATE.get(CIEL_POSITION_REVERSAL_QUEUE_KEY, "json").catch(() => []);
         if (typeof reversalQueue === "string") { try { reversalQueue = JSON.parse(reversalQueue); } catch { reversalQueue = []; } }
         reversalQueue = normalizePositionReversalQueue(reversalQueue, now);
@@ -1484,10 +1485,10 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
         if (!reversalQueue.some((item) => item.id === requestId)) {
           reversalQueue.push({ id: requestId, source: "LIVE", positionHash: String(position.positionHash).toLowerCase(), tradeId,
             symbol: String(position.symbol || position.pairSymbol || position.purgeSymbol).toUpperCase(),
-            previousSide: position.isLong ? "LONG" : "SHORT", side: action.reverseSide,
+            previousSide: position.isLong ? "LONG" : "SHORT", side: reverseSide,
             reason: action.reason, status: "WAITING_CLOSE_CONFIRMATION", requestedAt: now, expiresAt: now + 2 * 3600_000, nextAttemptAt: now });
           await env.CIEL_STATE.put(CIEL_POSITION_REVERSAL_QUEUE_KEY, JSON.stringify(reversalQueue), { expirationTtl: 6 * 3600 }).catch(() => void 0);
-          await notifyLeverUpReversal(env, "♻️ CIEL REVERSAL WATCH QUEUED\\n" + String(position.symbol || position.pairSymbol || position.purgeSymbol).toUpperCase() + " " + (position.isLong ? "LONG" : "SHORT") + " → " + action.reverseSide + "\\nThe close has been submitted. No opposite trade opens until closure is confirmed and a fresh CIEL setup passes normal checks.").catch(() => void 0);
+          await notifyLeverUpReversal(env, "♻️ CIEL REVERSAL WATCH QUEUED\\n" + String(position.symbol || position.pairSymbol || position.purgeSymbol).toUpperCase() + " " + (position.isLong ? "LONG" : "SHORT") + " → " + reverseSide + "\\nThe close has been submitted. No opposite trade opens until closure is confirmed and a fresh CIEL setup passes normal checks.").catch(() => void 0);
         }
       }
     }
