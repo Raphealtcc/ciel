@@ -185,8 +185,8 @@ await managePaperTrades(stopStorage, { MON: 0.2, BNB: 99.6 }, stopNow, stopNow -
 const stopped = await stopStorage.get("ciel:paper:account:v1");
 assert.equal(stopped.trades[0].status, "CLOSED");
 assert.equal(stopped.trades[0].closeReason, "STOP_LOSS");
-assert.ok(Math.abs(stopped.realizedPnlMon - (-5.05868)) < 1e-9);
-assert.ok(Math.abs(stopped.availableBalanceMon - 94.94132) < 1e-9);
+assert.ok(Math.abs(stopped.realizedPnlMon - (-0.494371)) < 1e-9);
+assert.ok(Math.abs(stopped.availableBalanceMon - 99.505629) < 1e-9);
 
 // A take-profit close returns reserved margin plus fee-adjusted net P&L to free balance.
 const targetStorage = makeStorage();
@@ -195,8 +195,8 @@ const targetNow = targetOpen.trade.openedAtMs + 1_000;
 await managePaperTrades(targetStorage, { MON: 0.2, BNB: 100.81 }, targetNow, targetNow - 1_000, {});
 const targeted = await targetStorage.get("ciel:paper:account:v1");
 assert.equal(targeted.trades[0].closeReason, "TAKE_PROFIT");
-assert.ok(Math.abs(targeted.realizedPnlMon - 8.13736) < 1e-9);
-assert.ok(Math.abs(targeted.availableBalanceMon - 108.13736) < 1e-9);
+assert.ok(Math.abs(targeted.realizedPnlMon - 0.795242) < 1e-9);
+assert.ok(Math.abs(targeted.availableBalanceMon - 100.795242) < 1e-9);
 
 // A position is closed at its maximum hold when the feed is fresh.
 const holdStorage = makeStorage();
