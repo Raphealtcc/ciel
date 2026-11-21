@@ -29,8 +29,7 @@ const context = vm.createContext({
 });
 
 const definitions = [
-  extractBetween("function freshPaperState", "function minimumMarginForMarketLeverage"),
-  extractBetween("function minimumMarginForMarketLeverage", "async function openPaperTrade"),
+  extractBetween("function freshPaperState", "async function openPaperTrade"),
   extractBetween("async function openPaperTrade", "function paperTradePnl"),
   extractBetween("function paperTradePnl", "function updateProfitProtectionState"),
   extractBetween("function updateProfitProtectionState", "async function managePaperTrades"),
@@ -39,10 +38,10 @@ const definitions = [
 ].join("\n");
 
 vm.runInContext(
-  definitions + "\nglobalThis.paperTests = { minimumMarginForMarketLeverage, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary };",
+  definitions + "\nglobalThis.paperTests = { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary };",
   context,
 );
-const { minimumMarginForMarketLeverage, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary } = context.paperTests;
+const { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary } = context.paperTests;
 
 function makeStorage(initialBalance = 100, trades = []) {
   const data = new Map([["ciel:paper:account:v1", {
@@ -75,29 +74,35 @@ function params(symbol, signalId, extra = {}) {
   };
 }
 
-assert.equal(minimumMarginForMarketLeverage(50), 22);
-assert.equal(minimumMarginForMarketLeverage(100), 11);
-assert.equal(minimumMarginForMarketLeverage(1001), 11);
-assert.equal(minimumMarginForMarketLeverage(25), null);
-assert.equal(minimumMarginForMarketLeverage(5), null);
+assert.equal(paperCollateralUsdForLeverage(50), 0.43);
+assert.equal(paperCollateralUsdForLeverage(100), 0.23);
+assert.equal(paperCollateralUsdForLeverage(1001), 0.23);
+assert.equal(paperCollateralUsdForLeverage(25), null);
+assert.equal(minimumMarginForMarketLeverage(50, 0.20), Math.ceil((0.43 / 0.20) * 1e8) / 1e8);
+assert.equal(minimumMarginForMarketLeverage(100, 0.20), Math.ceil((0.23 / 0.20) * 1e8) / 1e8);
+assert.equal(minimumMarginForMarketLeverage(50, 0.10), Math.ceil((0.43 / 0.10) * 1e8) / 1e8);
+assert.equal(minimumMarginForMarketLeverage(100, 0.10), Math.ceil((0.23 / 0.10) * 1e8) / 1e8);
+assert.equal(minimumMarginForMarketLeverage(50, 0), null);
+assert.equal(minimumMarginForMarketLeverage(50, undefined), null);
+assert.equal(minimumMarginForMarketLeverage(25, 0.20), null);
 
-const equityOnly150 = paperMarginLimits(22, 150, 100, 50, 0.4, 0);
+const equityOnly150 = paperMarginLimits(2.15, 150, 100, 50, 0.4, 0);
 assert.equal(equityOnly150.maxMarginMon, 25, "equity rising to 150 must not automatically increase sizing when starting balance remains 100");
-const starting150 = paperMarginLimits(22, 150, 150, 50, 0.4, 0);
+const starting150 = paperMarginLimits(2.15, 150, 150, 50, 0.4, 0);
 assert.equal(starting150.maxMarginMon, 37.5, "a 150 MON starting balance increases the 5% risk budget and therefore permitted paper margin");
-const limits50 = paperMarginLimits(22, 100, 100, 50, 0.4, 0);
+const limits50 = paperMarginLimits(2.15, 100, 100, 50, 0.4, 0);
 assert.equal(limits50.feasible, true);
-assert.equal(limits50.minMarginMon, 22);
+assert.equal(limits50.minMarginMon, 2.15);
 assert.equal(limits50.maxMarginMon, 25);
 assert.equal(choosePaperMargin(24.5, limits50), 24.5);
 assert.equal(choosePaperMargin(100, limits50), 25);
-const limits100 = paperMarginLimits(11, 100, 100, 100, 0.4, 0);
+const limits100 = paperMarginLimits(1.15, 100, 100, 100, 0.4, 0);
 assert.equal(limits100.feasible, true);
 assert.equal(limits100.maxMarginMon, 12.5);
 assert.equal(choosePaperMargin(12.2, limits100), 12.2);
 assert.equal(choosePaperMargin(1, limits100), 11);
 assert.equal(choosePaperMargin(null, limits100), 11);
-assert.equal(paperMarginLimits(22, 100, 100, 50, 0.4, 5.7).feasible, false);
+assert.equal(paperMarginLimits(2.15, 100, 100, 50, 0.4, 9.7).feasible, false);
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.BTC, 100);
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.ETH, 100);
 assert.equal(minimumMarginForMarketLeverage(context.LEVERUP_MARKET_MAX_LEVERAGE.QNT), null);
@@ -115,17 +120,17 @@ assert.ok(Math.abs(hundredXStopMath.roiPct - (-45.988)) < 1e-9);
 const fifty = makeStorage();
 const opened50 = await openPaperTrade(fifty, params("BNB", "test-50"));
 assert.equal(opened50.opened, true);
-assert.equal(opened50.trade.marginMon, 22);
+assert.equal(opened50.trade.marginMon, minimumMarginForMarketLeverage(50, 0.20));
 assert.equal(opened50.trade.leverage, 50);
-assert.equal(opened50.availableBalanceMon, 78);
+assert.equal(opened50.availableBalanceMon, 100 - minimumMarginForMarketLeverage(50, 0.20));
 
 const aiSized = await openPaperTrade(makeStorage(), params("BNB", "ai-sized", { marginMon: 24.5, leverage: 50 }));
 assert.equal(aiSized.opened, true);
 assert.equal(aiSized.trade.marginMon, 24.5);
 assert.equal(aiSized.availableBalanceMon, 75.5);
-const belowVenueMinimum = await openPaperTrade(makeStorage(), params("BNB", "below-minimum", { marginMon: 21.99, leverage: 50 }));
+const belowVenueMinimum = await openPaperTrade(makeStorage(), params("BNB", "below-minimum", { marginMon: 2.14, leverage: 50 }));
 assert.equal(belowVenueMinimum.opened, false);
-assert.match(belowVenueMinimum.reason, /minimum of 22 MON/i);
+assert.match(belowVenueMinimum.reason, /minimum of 2\.15/i);
 const overRiskCap = await openPaperTrade(makeStorage(), params("BNB", "over-risk-cap", { marginMon: 25.1, leverage: 50 }));
 assert.equal(overRiskCap.opened, false);
 assert.match(overRiskCap.reason, /5% per-trade/i);
@@ -140,24 +145,24 @@ assert.match(overPortfolioCap.reason, /10% combined portfolio cap/i);
 const hundred = makeStorage();
 const opened100 = await openPaperTrade(hundred, params("BTC", "test-100"));
 assert.equal(opened100.opened, true);
-assert.equal(opened100.trade.marginMon, 11);
+assert.equal(opened100.trade.marginMon, minimumMarginForMarketLeverage(100, 0.20));
 assert.equal(opened100.trade.leverage, 100);
-assert.equal(opened100.availableBalanceMon, 89);
+assert.equal(opened100.availableBalanceMon, 100 - minimumMarginForMarketLeverage(100, 0.20));
 
 const thousandMarket = makeStorage();
 const openedBtc = await openPaperTrade(thousandMarket, params("BTC", "test-btc-100"));
 assert.equal(openedBtc.opened, true);
 assert.equal(openedBtc.trade.maxMarketLeverage, 100);
 assert.equal(openedBtc.trade.leverage, 100);
-assert.equal(openedBtc.trade.marginMon, 11);
+assert.equal(openedBtc.trade.marginMon, minimumMarginForMarketLeverage(100, 0.20));
 
 const unsupported = await openPaperTrade(makeStorage(), params("CASHCAT", "unsupported"));
 assert.equal(unsupported.opened, false);
 assert.match(unsupported.reason, /unsupported/i);
 
-const insufficient = await openPaperTrade(makeStorage(21.99), params("BNB", "insufficient"));
+const insufficient = await openPaperTrade(makeStorage(2.14), params("BNB", "insufficient"));
 assert.equal(insufficient.opened, false);
-assert.match(insufficient.reason, /22 MON/i);
+assert.match(insufficient.reason, /2\.15 MON/i);
 
 const duplicateSignalStorage = makeStorage(78, [{ signalId: "same", symbol: "BNB", status: "CLOSED" }]);
 const duplicateSignal = await openPaperTrade(duplicateSignalStorage, params("BNB", "same"));
@@ -226,10 +231,10 @@ assert.ok(Math.abs(summary.equityMon - (summary.starterBalanceMon + summary.tota
 assert.ok(Math.abs(summary.equityMon - (summary.availableBalanceMon + summary.openMarginMon + summary.unrealizedPnlMon)) < 1e-6);
 
 // Prevent misleading 50x-only copy after the paper engine becomes leverage-tiered.
-assert.ok(source.includes("CIEL PAPER TRADING — AUTOMATIC / LEVERAGE-TIERED"));
+assert.ok(source.includes("CIEL PAPER TRADING â AUTOMATIC / LEVERAGE-TIERED"));
 assert.ok(source.includes("automatic leverage-tiered paper-trading balance and P&L"));
 assert.ok(!source.includes("automatic 50x paper-trading balance and P&L"));
-assert.ok(source.includes('String(p.leverage) + "x notional estimate at 100% collateral ratio ≈ "'));
+assert.ok(source.includes('String(p.leverage) + "x notional estimate at 100% collateral ratio â "'));
 assert.ok(source.includes("free balance is below the eligible market's minimum margin"));
 assert.ok(source.includes("const selectedPaperMargin = paperTradingEnabled && sizingLimits.feasible ? choosePaperMargin("));
 assert.ok(source.includes("const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin :"));
@@ -266,8 +271,8 @@ assert.ok(source.includes("paperCash + 1e-9 < requiredPaperMargin"));
 assert.ok(!source.includes("no new recommendation will be issued until a paper slot is free"));
 
 assert.ok(source.includes('const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;'));
-assert.ok(source.includes('paperResult.trade.marginMon + " MON · "'), "paper entry alert must show actual reserved margin");
-assert.ok(source.includes('paperResult.trade.leverage + "x · "'), "paper entry alert must show actual executed leverage");
+assert.ok(source.includes('paperResult.trade.marginMon + " MON Â· "'), "paper entry alert must show actual reserved margin");
+assert.ok(source.includes('paperResult.trade.leverage + "x Â· "'), "paper entry alert must show actual executed leverage");
 
 assert.ok(source.includes("Reference price source: Hyperliquid mid; LeverUp settles against Pyth and applies per-pair pool slippage. Check LeverUp's live quote before entry."));
 assert.ok(source.includes("Hyperliquid market quality: 24h notional"));
@@ -278,4 +283,4 @@ assert.ok(source.includes("Paper results use Hyperliquid mids, not LeverUp Pyth/
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.CASHCAT, 3);
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.PONS, 3);
 
-console.log("PASS: 100 MON budget, 11/22 MON venue floors, AI-selected margins, 5%/10% risk clamps, tiered paper entries, P&L, all paper exits, /profits reconciliation and Telegram copy.");
+console.log("PASS: 100 MON budget, $0.23/$0.43 USD-equivalent floors dynamically converted to MON, AI-selected margins, risk clamps, tiered entries and paper exits.");
