@@ -6,6 +6,10 @@ const integration=await readFile("scripts/apply-leverup-integration.mjs","utf8")
 assert.ok(source.includes('const paperOverride = await readTradingControl(env, "ciel:control:paper-enabled", null);'));
 assert.ok(source.includes('const paperTradingEnabled = String(paperOverride ?? env?.PAPER_TRADING_ENABLED ?? "false").toLowerCase() === "true";'));
 assert.ok(source.includes("if (paperTradingEnabled && sizingLimits.feasible)"));
+assert.ok(source.includes("paperTradeRiskLimitPct(strategy)"));
+assert.ok(source.includes("paperMarginLimits(sizingMinimumMargin, paperCash, paperStartingBalance, sizingLeverage, candidate.stopPct, openPaperRiskMon, candidate.strategy)"));
+assert.ok(source.includes('String(strategy || "").toUpperCase() === "5M_TREND+1M_PULLBACK+RECLAIM" ? 7.5 : 5'));
+assert.ok(source.includes("remaining portfolio allowance is"));
 assert.ok(source.includes("PAPER TRADING PAUSED"));
 assert.ok(source.includes("paperState?.trades || []"));
 assert.ok(source.includes('paperStorage.put("ciel:adaptive-learning:v2"'));

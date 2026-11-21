@@ -38,10 +38,10 @@ const definitions = [
 ].join("\n");
 
 vm.runInContext(
-  definitions + "\nglobalThis.paperTests = { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary };",
+  definitions + "\nglobalThis.paperTests = { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperTradeRiskLimitPct, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary };",
   context,
 );
-const { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary } = context.paperTests;
+const { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperTradeRiskLimitPct, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary } = context.paperTests;
 
 function makeStorage(initialBalance = 100, trades = []) {
   const data = new Map([["ciel:paper:account:v1", {
@@ -85,6 +85,25 @@ assert.equal(minimumMarginForMarketLeverage(100, 0.10), Math.ceil((0.23 / 0.10) 
 assert.equal(minimumMarginForMarketLeverage(50, 0), null);
 assert.equal(minimumMarginForMarketLeverage(50, undefined), null);
 assert.equal(minimumMarginForMarketLeverage(25, 0.20), null);
+assert.equal(paperTradeRiskLimitPct("5M_TREND+1M_PULLBACK+RECLAIM"), 7.5);
+assert.equal(paperTradeRiskLimitPct("LIMIT_REACH_RANGE_REVERSAL"), 5);
+assert.equal(paperTradeRiskLimitPct("TREND_HOLD"), 5);
+
+// Current HYPE setup: $0.43 / $0.012645 MON at 50x with a 0.372% stop.
+// It needs ~6.32 MON stop-risk. AAVE already uses ~3.63 MON; combined remains <10.
+const currentMonUsd = 0.012645;
+const hypeMinimumMargin = minimumMarginForMarketLeverage(50, currentMonUsd);
+const hypeStopPct = (59.2596 - 59.04) / 59.04 * 100;
+const aaveStopPct = (95.441 - 95.23682360000001) / 95.441 * 100;
+const aaveOpenRiskMon = 33.95183579 * 50 * aaveStopPct / 100;
+const hypeRiskLimits = paperMarginLimits(hypeMinimumMargin, 167.1072557, 100, 50, hypeStopPct, aaveOpenRiskMon, "5M_TREND+1M_PULLBACK+RECLAIM");
+assert.equal(hypeRiskLimits.feasible, true);
+assert.ok(hypeMinimumMargin > 34 && hypeRiskLimits.maxMarginMon >= hypeMinimumMargin);
+assert.equal(hypeRiskLimits.tradeRiskBudgetMon, 7.5);
+assert.ok(aaveOpenRiskMon + hypeMinimumMargin * 50 * hypeStopPct / 100 <= 10);
+const limitReachRiskLimits = paperMarginLimits(hypeMinimumMargin, 167.1072557, 100, 50, hypeStopPct, aaveOpenRiskMon, "LIMIT_REACH_RANGE_REVERSAL");
+assert.equal(limitReachRiskLimits.tradeRiskBudgetMon, 5);
+assert.equal(limitReachRiskLimits.feasible, false);
 
 const equityOnly150 = paperMarginLimits(2.15, 150, 100, 50, 0.4, 0);
 assert.equal(equityOnly150.maxMarginMon, 25, "equity rising to 150 must not automatically increase sizing when starting balance remains 100");
@@ -137,6 +156,28 @@ assert.match(belowVenueMinimum.reason, /minimum of 2\.15/i);
 const overRiskCap = await openPaperTrade(makeStorage(), params("BNB", "over-risk-cap", { marginMon: 25.1, leverage: 50 }));
 assert.equal(overRiskCap.opened, false);
 assert.match(overRiskCap.reason, /5% per-trade/i);
+const corePullbackStorage = makeStorage(167.1072557, [
+  { signalId: "open-aave", symbol: "AAVE", status: "OPEN", marginMon: 33.95183579, leverage: 50, stopPct: aaveStopPct },
+]);
+const hypePaperEntry = await openPaperTrade(corePullbackStorage, params("HYPE", "hype-core-pullback", {
+  side: "SHORT", entryPrice: 59.04, stopPrice: 59.2596, targetPrice: 58.6886,
+  stopPct: hypeStopPct, targetPct: (59.04 - 58.6886) / 59.04 * 100,
+  entryMonUsd: currentMonUsd, marginMon: hypeMinimumMargin, leverage: 50,
+  strategy: "5M_TREND+1M_PULLBACK+RECLAIM",
+}));
+assert.equal(hypePaperEntry.opened, true);
+assert.equal(hypePaperEntry.trade.marginMon, hypeMinimumMargin);
+const limitReachPaperEntry = await openPaperTrade(makeStorage(167.1072557, [
+  { signalId: "open-aave", symbol: "AAVE", status: "OPEN", marginMon: 33.95183579, leverage: 50, stopPct: aaveStopPct },
+]), params("HYPE", "hype-limit-reach", {
+  side: "SHORT", entryPrice: 59.04, stopPrice: 59.2596, targetPrice: 58.6886,
+  stopPct: hypeStopPct, targetPct: (59.04 - 58.6886) / 59.04 * 100,
+  entryMonUsd: currentMonUsd, marginMon: hypeMinimumMargin, leverage: 50,
+  strategy: "LIMIT_REACH_RANGE_REVERSAL",
+}));
+assert.equal(limitReachPaperEntry.opened, false);
+assert.match(limitReachPaperEntry.reason, /5% per-trade/i);
+
 const combinedRiskStorage = makeStorage(100, [
   { signalId: "open-bnb", symbol: "BNB", status: "OPEN", marginMon: 22, leverage: 50, stopPct: 0.4 },
   { signalId: "open-xrp", symbol: "XRP", status: "OPEN", marginMon: 11, leverage: 100, stopPct: 0.4 },
