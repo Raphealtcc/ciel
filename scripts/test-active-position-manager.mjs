@@ -149,8 +149,8 @@ assert.ok(paperPatch.includes("trailProfile:t.strategy===\\\"LIMIT_REACH_RANGE_R
 assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes("closed.filter(x=>x.reverseWatch)"), "paper manager must queue eligible reversal watches independently of strict reverse confirmation");
 assert.ok(paperPatch.includes("request.lastCandidateAt = now; request.lastCandidateSide = candidate.side; request.lastCandidateStrategy = candidate.strategy"),"matching a reversal must not push nextAttemptAt into the future before the candidate is reviewed");
-assert.ok(paperPatch.includes('source==="LIVE"'),"live reversal queue completion must wait for a live entry submission, not a paper fill");
-assert.ok(paperPatch.includes('source!=="LIVE"'),"a live reversal request must not be marked complete by a paper fill");
+assert.ok(paperPatch.includes(String.raw`source===\"LIVE\"`),"live reversal queue completion must wait for a live entry submission, not a paper fill");
+assert.ok(paperPatch.includes(String.raw`source!==\"LIVE\"`),"a live reversal request must not be marked complete by a paper fill");
 assert.ok(paperPatch.includes("shouldQueuePaperReversalWatch"), "paper manager must use strategy-scoped reversal watch policy");
 const liveAdapter=await readFile("src/leverup-adaptive-exits.js","utf8");
 const liveCoordinator=await readFile("src/leverup-coordinator.js","utf8");
