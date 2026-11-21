@@ -38,7 +38,7 @@ assert.ok(worker.includes("data.starterBalanceMon"));
 assert.ok(worker.includes("feeDataUnavailableCount"));
 assert.ok(worker.includes("feeAdjustedClosedCount"));
 assert.ok(worker.includes("excluded from net P&L and win/loss"));
-assert.ok(worker.includes("100x tier only — 11 MON minimum covered; 50x needs 22 MON"));
+assert.ok(worker.includes("USD-equivalent floors: $0.23 at 100x / $0.43 at 50x; MON amount recalculates using current Hyperliquid MON/USD at entry"));
 assert.ok(worker.includes("Fee model: estimated 3 bps per side deducted"));
 assert.ok(worker.includes("/paperbalance"));
 assert.ok(worker.includes('ciel:leverup:position-manager:last-run'));

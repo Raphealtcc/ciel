@@ -23,7 +23,7 @@ function replaceExactlyOnce(before, after, label) {
 
 replaceExactlyOnce(
   'if (maxLeverage !== 50) return { opened: false, reason: "LeverUp market is not a 50x market." };',
-  'if (minimumMarginForMarketLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };',
+  'if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };',
   "allow supported 100x+ market tiers in paper entry",
 );
 
@@ -47,7 +47,7 @@ replaceExactlyOnce(
 
 replaceExactlyOnce(
   'if (sym === "MON" || Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]) !== 50 || openPaperSymbols.has(sym)) continue;',
-  'const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]);\n    const requiredPaperMargin = minimumMarginForMarketLeverage(marketMaxLeverage);\n    if (sym === "MON" || requiredPaperMargin === null || openPaperSymbols.has(sym)) continue;',
+  'const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]);\n    const requiredPaperMargin = minimumMarginForMarketLeverage(marketMaxLeverage, prices.MON);\n    if (sym === "MON" || requiredPaperMargin === null || openPaperSymbols.has(sym)) continue;',
   "scan markets using their eligible leverage/margin tier",
 );
 
@@ -81,7 +81,7 @@ replaceExactlyOnce(
 
 replaceExactlyOnce(
   'const collateral = PAPER_MARGIN_MON, leverage = PAPER_LEVERAGE;',
-  'const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);\n    const collateral = minimumMarginForMarketLeverage(marketMaxLeverage);\n    const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;',
+  'const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);\n    const collateral = minimumMarginForMarketLeverage(marketMaxLeverage, prices.MON);\n    const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;',
   "store the same tier-specific margin and leverage in the advisor proposal",
 );
 
@@ -166,17 +166,17 @@ replaceExactlyOnce(
 );
 replaceExactlyOnce(
   "function minimumMarginForMarketLeverage(leverage) {\n  if (Number(leverage) === 50) return 22;\n  if (Number(leverage) >= 100) return 11;\n  return null;\n}",
-  "function minimumMarginForMarketLeverage(leverage) {\n  if (Number(leverage) === 50) return 22;\n  if (Number(leverage) >= 100) return 11;\n  return null;\n}\nfunction paperMarginLimits(minMarginMon, availableBalanceMon, startingBalanceMon, leverage, stopPct, openRiskMon = 0) {\n  const minimum = Number(minMarginMon), available = Number(availableBalanceMon), starting = Number(startingBalanceMon);\n  const lev = Number(leverage), stop = Number(stopPct);\n  const tradeRiskBudgetMon = starting * 0.05;\n  const portfolioRiskBudgetMon = starting * 0.10;\n  const remainingPortfolioRiskMon = Math.max(0, portfolioRiskBudgetMon - Math.max(0, Number(openRiskMon) || 0));\n  const riskBudgetMon = Math.min(tradeRiskBudgetMon, remainingPortfolioRiskMon);\n  const riskPerMargin = lev * stop / 100;\n  const maxByRisk = riskPerMargin > 0 ? riskBudgetMon / riskPerMargin : 0;\n  const maxMarginMon = Math.floor(Math.min(available, maxByRisk) * 1000) / 1000;\n  return { minMarginMon: minimum, maxMarginMon, availableBalanceMon: available, startingBalanceMon: starting, leverage: lev, stopPct: stop, tradeRiskBudgetMon, portfolioRiskBudgetMon, remainingPortfolioRiskMon, riskBudgetMon, openRiskMon: Math.max(0, Number(openRiskMon) || 0), feasible: Number.isFinite(minimum) && minimum > 0 && Number.isFinite(available) && available + 1e-9 >= minimum && maxMarginMon + 1e-9 >= minimum };\n}\nfunction choosePaperMargin(aiMarginMon, limits) {\n  if (!limits?.feasible) return null;\n  const proposed = Number(aiMarginMon);\n  const selected = Number.isFinite(proposed) ? Math.max(limits.minMarginMon, Math.min(limits.maxMarginMon, proposed)) : limits.minMarginMon;\n  return Math.round(selected * 1000) / 1000;\n}",
+  "function paperCollateralUsdForLeverage(leverage) {\n  if (Number(leverage) === 50) return 0.43;\n  if (Number(leverage) >= 100) return 0.23;\n  return null;\n}\nfunction minimumMarginForMarketLeverage(leverage, monUsdPrice) {\n  const collateralUsd = paperCollateralUsdForLeverage(leverage);\n  const price = Number(monUsdPrice);\n  if (collateralUsd === null || !Number.isFinite(price) || price <= 0) return null;\n  return Math.ceil((collateralUsd / price) * 1e8) / 1e8;\n}\nfunction paperMarginLimits(minMarginMon, availableBalanceMon, startingBalanceMon, leverage, stopPct, openRiskMon = 0) {\n  const minimum = Number(minMarginMon), available = Number(availableBalanceMon), starting = Number(startingBalanceMon);\n  const lev = Number(leverage), stop = Number(stopPct);\n  const tradeRiskBudgetMon = starting * 0.05;\n  const portfolioRiskBudgetMon = starting * 0.10;\n  const remainingPortfolioRiskMon = Math.max(0, portfolioRiskBudgetMon - Math.max(0, Number(openRiskMon) || 0));\n  const riskBudgetMon = Math.min(tradeRiskBudgetMon, remainingPortfolioRiskMon);\n  const riskPerMargin = lev * stop / 100;\n  const maxByRisk = riskPerMargin > 0 ? riskBudgetMon / riskPerMargin : 0;\n  const maxMarginMon = Math.floor(Math.min(available, maxByRisk) * 1000) / 1000;\n  return { minMarginMon: minimum, maxMarginMon, availableBalanceMon: available, startingBalanceMon: starting, leverage: lev, stopPct: stop, tradeRiskBudgetMon, portfolioRiskBudgetMon, remainingPortfolioRiskMon, riskBudgetMon, openRiskMon: Math.max(0, Number(openRiskMon) || 0), feasible: Number.isFinite(minimum) && minimum > 0 && Number.isFinite(available) && available + 1e-9 >= minimum && maxMarginMon + 1e-9 >= minimum };\n}\nfunction choosePaperMargin(aiMarginMon, limits) {\n  if (!limits?.feasible) return null;\n  const proposed = Number(aiMarginMon);\n  const selected = Number.isFinite(proposed) ? Math.max(limits.minMarginMon, Math.min(limits.maxMarginMon, proposed)) : limits.minMarginMon;\n  return Math.ceil(selected * 1e8) / 1e8;\n}",
   "add AI-bounded margin sizing with 5% per-trade and 10% portfolio stop-risk caps",
 );
 replaceExactlyOnce(
-  'if (minimumMarginForMarketLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };',
-  'if (minimumMarginForMarketLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };\n  const selectedLeverage = Number(params.leverage) || (maxLeverage >= 100 ? 100 : PAPER_LEVERAGE);\n  if (!(selectedLeverage > 0 && selectedLeverage <= maxLeverage)) return { opened: false, reason: "Requested paper leverage exceeds the verified market maximum." };',
+  'if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };',
+  'if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };\n  const selectedLeverage = Number(params.leverage) || (maxLeverage >= 100 ? 100 : PAPER_LEVERAGE);\n  if (!(selectedLeverage > 0 && selectedLeverage <= maxLeverage)) return { opened: false, reason: "Requested paper leverage exceeds the verified market maximum." };',
   "enforce the verified selected leverage in paper execution",
 );
 replaceExactlyOnce(
   "const margin = minimumMarginForMarketLeverage(maxLeverage);\n    const available = Number(state.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);",
-  "const minimumMargin = minimumMarginForMarketLeverage(maxLeverage);\n    const requestedMargin = Number(params.marginMon);\n    const margin = Number.isFinite(requestedMargin) ? Math.round(requestedMargin * 1000) / 1000 : minimumMargin;\n    const available = Number(state.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n    if (!Number.isFinite(margin) || margin + 1e-9 < minimumMargin) {\n      result = { opened: false, reason: \"Selected paper margin is below the LeverUp market minimum of \" + minimumMargin + \" MON.\", availableBalanceMon: Number.isFinite(available) ? available : 0 };\n      return;\n    }",
+  "const minimumMargin = minimumMarginForMarketLeverage(maxLeverage, params.entryMonUsd);\n    const requestedMargin = Number(params.marginMon);\n    const margin = Number.isFinite(requestedMargin) ? Math.ceil(requestedMargin * 1e8) / 1e8 : minimumMargin;\n    const available = Number(state.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n    if (!Number.isFinite(minimumMargin) || !Number.isFinite(margin) || margin + 1e-9 < minimumMargin) {\n      result = { opened: false, reason: !Number.isFinite(minimumMargin) ? \"Current MON/USD quote unavailable; paper collateral conversion refused.\" : \"Selected paper margin is below the LeverUp market minimum of \" + minimumMargin + \" MON.\", availableBalanceMon: Number.isFinite(available) ? available : 0 };\n      return;\n    }",
   "use the AI-selected margin while enforcing the market minimum and available balance",
 );
 replaceExactlyOnce(
@@ -199,7 +199,7 @@ replaceExactlyOnce(
 );
 replaceExactlyOnce(
   '"Assumptions: 22 MON minimum collateral and 50x requested leverage. MON collateral CR varies; all P&L estimates assume 100% CR and are upper bounds. Ciel never executes orders."',
-  '"The leverage and market minimum are supplied in the sizing constraints; do not change them. Current user-observed order-panel floors are 11 MON for 100x and 22 MON for 50x; these are conservative operating floors, not a live on-chain collateral-ratio quote. MON collateral CR can change. P&L estimates assume 100% CR and are upper bounds. Ciel never executes orders."',
+  '"Use the USD-denominated paper collateral minimums from the sizing constraints: $0.23 USDC-equivalent at 100x and $0.43 USDC-equivalent at 50x. Convert each to MON with the current Hyperliquid MON/USD quote at entry; never use fixed MON quantities or a stale/missing quote. Do not change the leverage or minimum. P&L estimates assume 100% CR and are upper bounds. Ciel never executes orders."',
   "remove the old fixed 22 MON/50x assumption from Gemini context",
 );
 replaceExactlyOnce(
@@ -224,11 +224,11 @@ replaceExactlyOnce(
 );
 replaceExactlyOnce(
   "    const intraday = await getIntradayPattern(env,candidate.symbol,now,candidate.entry);\\n    const candleStructure = await getCandleStructureEvidence(env,candidate.symbol,now,candidate.entry);\n    const reviewed = await review(env,candidate,forecast,reviewerMarket,intraday,eventIntel,candleStructure);",
-  "    const intraday = await getIntradayPattern(env,candidate.symbol,now,candidate.entry);\\n    const candleStructure = await getCandleStructureEvidence(env,candidate.symbol,now,candidate.entry);\n    const sizingMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);\n    const sizingLeverage = sizingMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;\n    const sizingMinimumMargin = minimumMarginForMarketLeverage(sizingMaxLeverage);\n    const sizingLimits = paperMarginLimits(sizingMinimumMargin, paperCash, paperStartingBalance, sizingLeverage, candidate.stopPct, openPaperRiskMon);\n    if (!sizingLimits.feasible) { console.log(\"Ciel skipped \" + candidate.symbol + \": minimum margin or stop-risk exceeds the remaining 100 MON paper budget.\"); continue; }\n    const reviewed = await review(env,candidate,forecast,reviewerMarket,intraday,eventIntel,candleStructure,sizingLimits);",
+  "    const intraday = await getIntradayPattern(env,candidate.symbol,now,candidate.entry);\\n    const candleStructure = await getCandleStructureEvidence(env,candidate.symbol,now,candidate.entry);\n    const sizingMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);\n    const sizingLeverage = sizingMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;\n    const sizingMinimumMargin = minimumMarginForMarketLeverage(sizingMaxLeverage, prices.MON);\n    const sizingLimits = paperMarginLimits(sizingMinimumMargin, paperCash, paperStartingBalance, sizingLeverage, candidate.stopPct, openPaperRiskMon);\n    if (!sizingLimits.feasible) { console.log(\"Ciel skipped \" + candidate.symbol + \": minimum margin or stop-risk exceeds the remaining 100 MON paper budget.\"); continue; }\n    const reviewed = await review(env,candidate,forecast,reviewerMarket,intraday,eventIntel,candleStructure,sizingLimits);",
   "calculate the candidate-specific size ceiling before asking Gemini",
 );
 replaceExactlyOnce(
-  'const collateral = minimumMarginForMarketLeverage(marketMaxLeverage);\n    const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;',
+  'const collateral = minimumMarginForMarketLeverage(marketMaxLeverage, prices.MON);\n    const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;',
   'const collateral = choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, sizingLimits);\n    const marginSizingSource = reviewed.verdict === "APPROVE" && typeof reviewed.paperMarginMon === "number" && Number.isFinite(reviewed.paperMarginMon) ? "GEMINI_AI" : "MINIMUM_FALLBACK";\n    const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;\n    if (!Number.isFinite(collateral) || collateral + 1e-9 < sizingLimits.minMarginMon || collateral > sizingLimits.maxMarginMon + 1e-9) { console.log("Ciel skipped " + candidate.symbol + ": AI margin could not be safely clamped."); continue; }',
   "use Gemini's margin selection only after deterministic clamping",
 );
