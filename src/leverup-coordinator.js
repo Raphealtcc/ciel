@@ -1484,6 +1484,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
         const requestId = "live:" + String(position.positionHash).toLowerCase();
         if (!reversalQueue.some((item) => item.id === requestId)) {
           reversalQueue.push({ id: requestId, source: "LIVE", positionHash: String(position.positionHash).toLowerCase(), tradeId,
+            strategy: liveTrailProfile === "LIMIT_REACH" ? "LIMIT_REACH_RANGE_REVERSAL" : String(saved?.strategy || candidate?.strategy || "LIVE_DEFAULT"),
             symbol: String(position.symbol || position.pairSymbol || position.purgeSymbol).toUpperCase(),
             previousSide: position.isLong ? "LONG" : "SHORT", side: reverseSide,
             reason: action.reason, status: "WAITING_CLOSE_CONFIRMATION", requestedAt: now, expiresAt: now + 2 * 3600_000, nextAttemptAt: now });
