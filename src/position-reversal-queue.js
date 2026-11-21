@@ -10,7 +10,7 @@ export function shouldQueuePaperReversalWatch({ strategy, reason, reverseConfirm
 
 export function shouldQueueLiveReversalWatch({ strategy, reason, reverseConfirmed } = {}) {
   if (reverseConfirmed === true) return true;
-  return String(strategy || "").toUpperCase() !== "LIMIT_REACH_RANGE_REVERSAL" &&
+  return !String(strategy || "").toUpperCase().includes("LIMIT_REACH") &&
     String(reason || "").toUpperCase() === "ADAPTIVE_PROFIT_REVERSAL";
 }
 

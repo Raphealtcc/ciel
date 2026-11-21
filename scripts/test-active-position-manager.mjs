@@ -27,6 +27,7 @@ assert.equal(shouldQueuePaperReversalWatch({
 }), false, "ordinary stop exits must not create reversal watches");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"5M_TREND+1M_PULLBACK+RECLAIM",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),true,"live market-reversal exits must queue an opposite-side watch even before strict reversal confirmation");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),false,"Limit Reach live reversal policy must remain unchanged");
+assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),false,"the live trail-profile name must also preserve Limit Reach behaviour");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:true}),true,"existing explicitly confirmed Limit Reach live reversal behaviour must remain unchanged");
 
 const unconfirmedMarketReversal = evaluateAdaptiveMarketPosition({
