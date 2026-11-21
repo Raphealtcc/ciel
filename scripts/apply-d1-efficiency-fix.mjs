@@ -333,7 +333,13 @@ if (priorReviewStart < 0 || qualityReadAt <= priorReviewStart) throw new Error("
 const kvCooldown = [
   '    const reviewCooldownKey = "ciel:advisor:review:trend:" + candidate.symbol;',
   '    const priorReviewAt = Number(await env.CIEL_STATE.get(reviewCooldownKey)) || 0;',
-  '    if (priorReviewAt && now - priorReviewAt < cooldownMs) { console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason:"SYMBOL_REVIEW_COOLDOWN",remainingMs:cooldownMs-(now-priorReviewAt)})); continue; }',
+  '    if (candidate.reversalRequestId) {',
+  '      const reversalReviewCooldownKey = "ciel:advisor:review:reversal:" + candidate.reversalRequestId;',
+  '      const priorReversalReviewAt = Number(await env.CIEL_STATE.get(reversalReviewCooldownKey)) || 0;',
+  '      const reversalRetryMs = 5 * 60 * 1000;',
+  '      if (priorReversalReviewAt && now - priorReversalReviewAt < reversalRetryMs) { console.info("CIEL_REVERSAL_REJECT " + JSON.stringify({requestId:candidate.reversalRequestId,symbol:candidate.symbol,side:candidate.side,reason:"REVERSAL_REVIEW_COOLDOWN",remainingMs:reversalRetryMs-(now-priorReversalReviewAt)})); continue; }',
+  '      await env.CIEL_STATE.put(reversalReviewCooldownKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);',
+  '    } else if (priorReviewAt && now - priorReviewAt < cooldownMs) { console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason:"SYMBOL_REVIEW_COOLDOWN",remainingMs:cooldownMs-(now-priorReviewAt)})); continue; }',
   ''
 ].join("\n");
 source = source.slice(0, priorReviewStart) + kvCooldown + source.slice(qualityReadAt);

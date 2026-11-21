@@ -8,6 +8,12 @@ export function shouldQueuePaperReversalWatch({ strategy, reason, reverseConfirm
     String(reason || "").toUpperCase() === "MARKET_REVERSAL_EXIT";
 }
 
+export function shouldQueueLiveReversalWatch({ strategy, reason, reverseConfirmed } = {}) {
+  if (reverseConfirmed === true) return true;
+  return !String(strategy || "").toUpperCase().includes("LIMIT_REACH") &&
+    String(reason || "").toUpperCase() === "ADAPTIVE_PROFIT_REVERSAL";
+}
+
 export function normalizePositionReversalQueue(value, now = Date.now()) {
   const items = Array.isArray(value) ? value : [];
   return items.filter((item) =>
@@ -57,7 +63,6 @@ export function matchPositionReversalRequest(queueValue, candidate, now = Date.n
   if (!candidate?.symbol || !candidate?.side) return null;
   return normalizePositionReversalQueue(queueValue, now).find((item) =>
     item.status === "CLOSE_CONFIRMED" &&
-    Number(item.nextAttemptAt || 0) <= Number(now) &&
     String(item.symbol).toUpperCase() === String(candidate.symbol).toUpperCase() &&
     String(item.side).toUpperCase() === String(candidate.side).toUpperCase()
   ) || null;
