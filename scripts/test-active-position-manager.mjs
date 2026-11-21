@@ -25,6 +25,21 @@ assert.equal(shouldQueuePaperReversalWatch({
   strategy: "TREND_HOLD", reason: "EMERGENCY_STOP_LOSS", reverseConfirmed: false,
 }), false, "ordinary stop exits must not create reversal watches");
 
+const unconfirmedMarketReversal = evaluateAdaptiveMarketPosition({
+  side: "LONG", entryPrice: 100, currentPrice: 103.5, stopPrice: 97, targetPrice: 108,
+  state: { history: samples([110,109.8,109.5,109,108,107,106,105,104,103.5]), highWaterPrice: 110 },
+  now: 541_000,
+});
+assert.equal(unconfirmedMarketReversal.action, "CLOSE");
+assert.equal(unconfirmedMarketReversal.reason, "ADAPTIVE_PROFIT_REVERSAL");
+assert.equal(unconfirmedMarketReversal.reverseConfirmed, false,
+  "a profit-reversal exit can occur before the stricter opposite-direction confirmation threshold");
+assert.equal(shouldQueuePaperReversalWatch({
+  strategy: "5M_TREND+1M_PULLBACK+RECLAIM",
+  reason: "MARKET_REVERSAL_EXIT",
+  reverseConfirmed: unconfirmedMarketReversal.reverseConfirmed,
+}), true, "the exit must still create a watch for a later fresh opposite-side candidate");
+
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "BTC" }, [{ symbol: "BTC", price: 65000 }]), "65000000000000000000000");
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "ETH-USD" }, [{ coin: "ETH", mid: "3000.5" }]), "3000500000000000000000");
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "UNKNOWN" }, [{ symbol: "BTC", price: 65000 }]), null);
