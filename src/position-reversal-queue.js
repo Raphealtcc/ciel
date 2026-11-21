@@ -61,11 +61,15 @@ export function reconcilePositionReversalQueue(queueValue, positions, now = Date
 
 export function matchPositionReversalRequest(queueValue, candidate, now = Date.now()) {
   if (!candidate?.symbol || !candidate?.side) return null;
-  return normalizePositionReversalQueue(queueValue, now).find((item) =>
-    item.status === "CLOSE_CONFIRMED" &&
-    String(item.symbol).toUpperCase() === String(candidate.symbol).toUpperCase() &&
-    String(item.side).toUpperCase() === String(candidate.side).toUpperCase()
-  ) || null;
+  return normalizePositionReversalQueue(queueValue, now).find((item) => {
+    const limitReachInvolved =
+      String(item.strategy || "").toUpperCase().includes("LIMIT_REACH") ||
+      String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");
+    const retryReady = !limitReachInvolved || Number(item.nextAttemptAt || 0) <= Number(now);
+    return item.status === "CLOSE_CONFIRMED" && retryReady &&
+      String(item.symbol).toUpperCase() === String(candidate.symbol).toUpperCase() &&
+      String(item.side).toUpperCase() === String(candidate.side).toUpperCase();
+  }) || null;
 }
 
 export function updatePositionReversalRequest(queueValue, id, patch, now = Date.now()) {
