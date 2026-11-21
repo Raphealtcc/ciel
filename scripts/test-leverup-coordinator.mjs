@@ -113,9 +113,9 @@ const wmonFeePass = validateLeverUpTransferBalances({
   },
 });
 assert.equal(wmonFeePass.ok, true);
-const b50 = calculateLeverUpEntryBudget({minimumCollateralUsd:.45,leverage:50,monUsdPrice:.02,openFeeUsd:.01,closeFeeUsd:.01});
+const b50 = calculateLeverUpEntryBudget({minimumCollateralUsd:.43,leverage:50,monUsdPrice:.02,openFeeUsd:.01,closeFeeUsd:.01});
 const b100 = calculateLeverUpEntryBudget({minimumCollateralUsd:.23,leverage:100,monUsdPrice:.02});
-assert.equal(b50.collateralUsd,.45); assert.equal(b100.collateralUsd,.23);
+assert.equal(b50.collateralUsd,.43); assert.equal(b100.collateralUsd,.23);
 assert.ok(b50.requiredMon > 22.5); assert.ok(b100.requiredMon > 11.5);
 assert.throws(()=>calculateLeverUpEntryBudget({minimumNotionalUsd:20,leverage:25,monUsdPrice:.02,collateralRatio:1}),/50X/);
 const safe=evaluateLeverUpPortfolioRisk({requestedLeverage:100,availableCollateralMon:25,requestedMarginMon:1,entryBudgetMon:1,currentOpenPositions:[],proposedStopRiskMon:.2,killSwitchActive:false});

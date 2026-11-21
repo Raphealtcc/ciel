@@ -231,10 +231,10 @@ assert.ok(Math.abs(summary.equityMon - (summary.starterBalanceMon + summary.tota
 assert.ok(Math.abs(summary.equityMon - (summary.availableBalanceMon + summary.openMarginMon + summary.unrealizedPnlMon)) < 1e-6);
 
 // Prevent misleading 50x-only copy after the paper engine becomes leverage-tiered.
-assert.ok(source.includes("CIEL PAPER TRADING â AUTOMATIC / LEVERAGE-TIERED"));
+assert.ok(source.includes("CIEL PAPER TRADING — AUTOMATIC / LEVERAGE-TIERED"));
 assert.ok(source.includes("automatic leverage-tiered paper-trading balance and P&L"));
 assert.ok(!source.includes("automatic 50x paper-trading balance and P&L"));
-assert.ok(source.includes('String(p.leverage) + "x notional estimate at 100% collateral ratio â "'));
+assert.ok(source.includes('String(p.leverage) + "x notional estimate at 100% collateral ratio ≈ "'));
 assert.ok(source.includes("free balance is below the eligible market's minimum margin"));
 assert.ok(source.includes("const selectedPaperMargin = paperTradingEnabled && sizingLimits.feasible ? choosePaperMargin("));
 assert.ok(source.includes("const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin :"));
@@ -271,8 +271,8 @@ assert.ok(source.includes("paperCash + 1e-9 < requiredPaperMargin"));
 assert.ok(!source.includes("no new recommendation will be issued until a paper slot is free"));
 
 assert.ok(source.includes('const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;'));
-assert.ok(source.includes('paperResult.trade.marginMon + " MON Â· "'), "paper entry alert must show actual reserved margin");
-assert.ok(source.includes('paperResult.trade.leverage + "x Â· "'), "paper entry alert must show actual executed leverage");
+assert.ok(source.includes('paperResult.trade.marginMon + " MON · "'), "paper entry alert must show actual reserved margin");
+assert.ok(source.includes('paperResult.trade.leverage + "x · "'), "paper entry alert must show actual executed leverage");
 
 assert.ok(source.includes("Reference price source: Hyperliquid mid; LeverUp settles against Pyth and applies per-pair pool slippage. Check LeverUp's live quote before entry."));
 assert.ok(source.includes("Hyperliquid market quality: 24h notional"));

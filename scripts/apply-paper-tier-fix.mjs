@@ -86,8 +86,8 @@ replaceExactlyOnce(
 );
 
 replaceExactlyOnce(
-  '"50x notional estimate at 100% collateral ratio â " + money(notional) + "."',
-  'String(p.leverage) + "x notional estimate at 100% collateral ratio â " + money(notional) + "."',
+  '"50x notional estimate at 100% collateral ratio ≈ " + money(notional) + "."',
+  'String(p.leverage) + "x notional estimate at 100% collateral ratio ≈ " + money(notional) + "."',
   "show the correct leverage in the setup card",
 );
 
@@ -108,8 +108,8 @@ if (!paperAlertPrefix.includes("PAPER_LEVERAGE") || !paperAlertPrefix.includes("
   throw new Error("show actual margin and leverage in paper entry alert: unexpected source shape; refusing to patch");
 }
 source = source.slice(0, paperAlertStart) + paperAlertPrefix.replace(
-  /PAPER_LEVERAGE \+ "x Â· " \+ Number\(paperResult\.availableBalanceMon\)\.toFixed\(2\) \+ " MON free"/,
-  'paperResult.trade.leverage + "x Â· " + paperResult.trade.marginMon + " MON Â· " + Number(paperResult.availableBalanceMon).toFixed(2) + " MON free"'
+  /PAPER_LEVERAGE \+ "x · " \+ Number\(paperResult\.availableBalanceMon\)\.toFixed\(2\) \+ " MON free"/,
+  'paperResult.trade.leverage + "x · " + paperResult.trade.marginMon + " MON · " + Number(paperResult.availableBalanceMon).toFixed(2) + " MON free"'
 ) + source.slice(paperAlertSeparator);
 if (source.slice(paperAlertStart, paperAlertSeparator).includes("PAPER_LEVERAGE")) {
   throw new Error("show actual margin and leverage in paper entry alert: replacement did not apply");
@@ -117,8 +117,8 @@ if (source.slice(paperAlertStart, paperAlertSeparator).includes("PAPER_LEVERAGE"
 console.log("Applied paper-simulation patch: show actual margin and leverage in paper entry alert");
 
 replaceExactlyOnce(
-  '"ð§ª CIEL PAPER TRADING â AUTOMATIC / 50x ONLY"',
-  '"ð§ª CIEL PAPER TRADING â AUTOMATIC / LEVERAGE-TIERED"',
+  '"🧪 CIEL PAPER TRADING — AUTOMATIC / 50x ONLY"',
+  '"🧪 CIEL PAPER TRADING — AUTOMATIC / LEVERAGE-TIERED"',
   "label paper summary as leverage-tiered",
 );
 
@@ -234,7 +234,7 @@ replaceExactlyOnce(
 );
 replaceExactlyOnce(
   'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary + " Strategy " + candidate.mode + "; technical strength model v3: " + (candidate.confidence * 100).toFixed(0) + "/100 across " + (candidate.scoreComponents || []).join("+") + "; not a win probability." + (technicalOnly ? " Technical-only fallback; confirmation incomplete." : "");',
-  'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary + " Margin sizing: " + marginSizingSource + " selected " + collateral.toFixed(3) + " MON inside a " + sizingLimits.minMarginMon + "â" + sizingLimits.maxMarginMon + " MON range; per-trade stop-risk cap " + sizingLimits.tradeRiskBudgetMon.toFixed(2) + " MON, portfolio cap " + sizingLimits.portfolioRiskBudgetMon.toFixed(2) + " MON. Strategy " + candidate.mode + "; technical strength model v3: " + (candidate.confidence * 100).toFixed(0) + "/100 across " + (candidate.scoreComponents || []).join("+") + "; not a win probability." + (technicalOnly ? " Technical-only fallback; confirmation incomplete." : "");',
+  'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary + " Margin sizing: " + marginSizingSource + " selected " + collateral.toFixed(3) + " MON inside a " + sizingLimits.minMarginMon + "–" + sizingLimits.maxMarginMon + " MON range; per-trade stop-risk cap " + sizingLimits.tradeRiskBudgetMon.toFixed(2) + " MON, portfolio cap " + sizingLimits.portfolioRiskBudgetMon.toFixed(2) + " MON. Strategy " + candidate.mode + "; technical strength model v3: " + (candidate.confidence * 100).toFixed(0) + "/100 across " + (candidate.scoreComponents || []).join("+") + "; not a win probability." + (technicalOnly ? " Technical-only fallback; confirmation incomplete." : "");',
   "record the chosen margin and risk guard in the proposal rationale",
 );
 replaceExactlyOnce(
