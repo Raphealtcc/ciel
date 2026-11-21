@@ -88,7 +88,7 @@ LINK: 50, LIT: 5, PONS: 3, PUMP: 50, SEI: 50,
 SOL: 100, SUI: 50, UNI: 50, VIRTUAL: 50, XMR: 25
 ```
 
-The production baseline paper account defaults to 60 MON, a 22 MON paper margin and 50x leverage. `minimumMarginForMarketLeverage()` returns 22 MON for 50x, 11 MON for leverage >=100x, and null for other values. The original production code rejected all non-50x markets, so the 100x+ branch was unreachable. The isolated staging patch enables verified 100x markets at a conservative 100x simulation baseline, stores the same 11 MON / 100x in the advisor proposal, corrects BTC/ETH from 1001x to 100x, and makes Telegram setup/open/help/profits copy tier-aware. The current watchlist has no verified 1000x market. The verified global minimum notional is $20; exact MON collateral remains dependent on live CR.
+The staging paper patch enables verified 100x markets at a conservative 100x simulation baseline and uses USD-equivalent minimum collateral: $0.43 at 50x and $0.23 at 100x. At each paper entry it divides the applicable USD floor by the current Hyperliquid MON/USD mid and rounds up to 8 decimal places; missing or invalid MON/USD data rejects the paper entry rather than falling back to a hardcoded MON quantity. The patch also corrects BTC/ETH from 1001x to 100x and makes Telegram setup/open/help/profits copy tier-aware.
 
 This is a concrete code inconsistency to fix after verifying the exchange's real constraints. Do not use the static map as proof of current market max leverage or minimum collateral.
 
@@ -114,7 +114,7 @@ The current `ciel` D1 database is approximately 35,086,336 bytes and has 16 appl
 
 ## Known gaps and defects to address
 
-1. **LeverUp margin model mismatch:** the original 100x+ 11 MON branch existed but paper trading rejected non-50x markets. The isolated `audit/paper-trading-fix` branch now enables supported 100x+ tiers, aligns proposal records and Telegram estimates, and tests open/close lifecycle; the static market map still needs authoritative LeverUp verification.
+1. **LeverUp margin model:** live preflight derives the $0.43/$0.23 USD collateral target from the selected tier and converts it with the current MON/USD oracle; paper sizing now applies the same USD floors using the current Hyperliquid MON/USD mid.
 2. **Symbol mapping/feed coverage:** staging reads QNT from the verified xyz:QNT allMids/l2Book alias and marks it monitor-only. It remains excluded from advisor-ready signals because neither default nor xyz metaAndAssetCtxs provides derivatives funding/OI/mark/oracle context, and its verified 5x tier is unsupported. KPEPE requests preserve upstream kPEPE casing.
 3. **Alert delivery:** staging auto-registration requires a staging-only webhook URL and a matching TELEGRAM_STAGING_BOT_ID from getMe, preventing accidental reuse of the production bot. Actual Telegram delivery/callback tests still require separate staging bot credentials in the primary Cloudflare account.
 4. **D1 migrations:** live schema is recovered, but original ordered migration files are not. The bundle references `migrations/0004_market_monitor.sql`; the exact historical migration chain must be reconstructed from schema and queries.

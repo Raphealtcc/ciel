@@ -19,7 +19,7 @@ const paperBalanceHelper = `async function handlePaperBalanceCommand(env, comman
     const signed = (value) => (Number(value) > 0 ? "+" : "") + Number(value).toFixed(3);
     const open = Array.isArray(data.openTrades) ? data.openTrades : [];
     const available = data.availableBalanceMon == null ? null : Number(data.availableBalanceMon);\n    const equity = data.equityMon == null ? null : Number(data.equityMon);\n    const feeDataUnavailable = Number(data.feeDataUnavailableCount || 0);
-    const fundingCapacity = equity === null || available === null ? "UNAVAILABLE — fee basis or mark data is incomplete" : equity <= 0 || available < 11 ? "INSUFFICIENT — below the 11 MON 100x venue minimum" : available < 22 ? "100x tier only — 11 MON minimum covered; 50x needs 22 MON" : "50x minimum covered — 22 MON available";
+    const fundingCapacity = equity === null || available === null ? "UNAVAILABLE — fee basis or mark data is incomplete" : equity <= 0 ? "INSUFFICIENT — no positive paper equity" : "USD-equivalent floors: $0.23 at 100x / $0.43 at 50x; MON amount recalculates using current Hyperliquid MON/USD at entry";
     const lines = [
       "CIEL PAPER BALANCE",
       "Starting balance: " + Number(data.starterBalanceMon || 0).toFixed(3) + " MON",
