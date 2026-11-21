@@ -100,13 +100,13 @@ const limits100 = paperMarginLimits(1.15, 100, 100, 100, 0.4, 0);
 assert.equal(limits100.feasible, true);
 assert.equal(limits100.maxMarginMon, 12.5);
 assert.equal(choosePaperMargin(12.2, limits100), 12.2);
-assert.equal(choosePaperMargin(1, limits100), 11);
+assert.equal(choosePaperMargin(1, limits100), 1.15);
 assert.equal(choosePaperMargin(null, limits100), 11);
 assert.equal(paperMarginLimits(2.15, 100, 100, 50, 0.4, 9.7).feasible, false);
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.BTC, 100);
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.ETH, 100);
-assert.equal(minimumMarginForMarketLeverage(context.LEVERUP_MARKET_MAX_LEVERAGE.QNT), null);
-assert.equal(minimumMarginForMarketLeverage(context.LEVERUP_MARKET_MAX_LEVERAGE.LIT), null);
+assert.equal(minimumMarginForMarketLeverage(context.LEVERUP_MARKET_MAX_LEVERAGE.QNT, 0.20), null);
+assert.equal(minimumMarginForMarketLeverage(context.LEVERUP_MARKET_MAX_LEVERAGE.LIT, 0.20), null);
 
 const stopLossMath = paperTradePnl({ side: "LONG", entryPrice: 100, entryMonUsd: 0.2, marginMon: 22, leverage: 50 }, 99.6, 0.2);
 assert.ok(Math.abs(stopLossMath.mon - (-5.05868)) < 1e-9);

@@ -188,8 +188,8 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   const entry=latest.c, direction=side==="LONG"?1:-1;
   const rawStop=side==="LONG"?(entry-pivot)/entry*100:(pivot-entry)/entry*100;
   const stopPct=Math.max(0.12,rawStop+0.04);
-  // The 100x tier's 11 MON minimum must fit the existing 5 MON per-trade
-  // paper risk cap. A wider stop is therefore rejected, not resized upward.
+  // The 100x tier's $0.23 USD-equivalent collateral floor converts to MON at
+  // the current MON/USD quote; a wider stop is rejected, not resized upward.
   if (!(stopPct>0 && stopPct<=0.45)) return null;
   const targetPct=Math.max(0.25,stopPct*1.6);
   const body=Math.abs(latest.c-latest.o)/entry*100;
