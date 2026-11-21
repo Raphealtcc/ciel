@@ -101,6 +101,11 @@ const closed = reconcilePositionReversalQueue(queue, [], 20_000);
 assert.equal(closed.queue[0].status, "CLOSE_CONFIRMED");
 const request = matchPositionReversalRequest([{...closed.queue[0],nextAttemptAt:900_000}], { symbol: "BTC", side: "SHORT" }, 20_000);
 assert.equal(request.id,"live:old","a future retry timestamp must not hide a queued reversal from cooldown bypass and matching");
+const limitReachCandidate = matchPositionReversalRequest([{...closed.queue[0],nextAttemptAt:900_000}], {symbol:"BTC",side:"SHORT",strategy:"LIMIT_REACH_RANGE_REVERSAL"},20_000);
+assert.equal(limitReachCandidate,null,"Limit Reach candidates retain the pre-existing reversal retry gate");
+const limitReachRequest = matchPositionReversalRequest([{...closed.queue[0],strategy:"LIMIT_REACH_RANGE_REVERSAL",nextAttemptAt:900_000}], {symbol:"BTC",side:"SHORT",strategy:"5M_TREND+1M_PULLBACK+RECLAIM"},20_000);
+assert.equal(limitReachRequest,null,"Limit Reach reversal requests retain the pre-existing retry gate");
+
 assert.equal(request.id, "live:old");
 assert.equal(matchPositionReversalRequest(closed.queue, { symbol: "BTC", side: "LONG" }, 20_000), null);
 
@@ -157,5 +162,8 @@ const liveCoordinator=await readFile("src/leverup-coordinator.js","utf8");
 assert.ok(liveAdapter.includes('trailProfile = "DEFAULT"'));
 assert.ok(liveCoordinator.includes("trailProfile: liveTrailProfile"));
 assert.ok(liveCoordinator.includes("shouldQueueLiveReversalWatch"),"LeverUp live position exits must enqueue adaptive reversal watches through the shared queue policy");
+assert.ok(liveCoordinator.includes('strategy: liveTrailProfile === "LIMIT_REACH"'),"live reversal queue records the strategy profile for isolated matching");
+assert.ok(paperPatch.includes("strategy:t.strategy"),"paper reversal queue records the originating strategy for isolated matching");
+
 
 console.log("PASS: patient exits, sustained reversals, hard stops, Hyperliquid-only live module and paper reversal queue");
