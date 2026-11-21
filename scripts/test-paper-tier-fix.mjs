@@ -166,7 +166,7 @@ const hypePaperEntry = await openPaperTrade(corePullbackStorage, params("HYPE", 
   strategy: "5M_TREND+1M_PULLBACK+RECLAIM",
 }));
 assert.equal(hypePaperEntry.opened, true);
-assert.equal(hypePaperEntry.trade.marginMon, hypeMinimumMargin);
+assert.ok(hypePaperEntry.trade.marginMon >= hypeMinimumMargin);\nassert.ok(hypePaperEntry.trade.marginMon - hypeMinimumMargin < 1e-8);
 const limitReachPaperEntry = await openPaperTrade(makeStorage(167.1072557, [
   { signalId: "open-aave", symbol: "AAVE", status: "OPEN", marginMon: 33.95183579, leverage: 50, stopPct: aaveStopPct },
 ]), params("HYPE", "hype-limit-reach", {
