@@ -2,6 +2,12 @@ export const CIEL_POSITION_REVERSAL_QUEUE_KEY = "ciel:position-reversal:queue:v1
 
 const activeStates = new Set(["WAITING_CLOSE_CONFIRMATION", "CLOSE_CONFIRMED", "ENTRY_SUBMITTED"]);
 
+export function shouldQueuePaperReversalWatch({ strategy, reason, reverseConfirmed } = {}) {
+  if (reverseConfirmed === true) return true;
+  return String(strategy || "").toUpperCase() !== "LIMIT_REACH_RANGE_REVERSAL" &&
+    String(reason || "").toUpperCase() === "MARKET_REVERSAL_EXIT";
+}
+
 export function normalizePositionReversalQueue(value, now = Date.now()) {
   const items = Array.isArray(value) ? value : [];
   return items.filter((item) =>

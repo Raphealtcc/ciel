@@ -8,9 +8,23 @@ import {
   reconcilePositionReversalQueue,
   matchPositionReversalRequest,
   updatePositionReversalRequest,
+  shouldQueuePaperReversalWatch,
 } from "../src/position-reversal-queue.js";
 
 const samples = (prices, start = 1_000) => prices.map((price, i) => ({ at: start + i * 60_000, price }));
+assert.equal(shouldQueuePaperReversalWatch({
+  strategy: "5M_TREND+1M_PULLBACK+RECLAIM", reason: "MARKET_REVERSAL_EXIT", reverseConfirmed: false,
+}), true, "market-reversal exits should create a paper reversal watch");
+assert.equal(shouldQueuePaperReversalWatch({
+  strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "MARKET_REVERSAL_EXIT", reverseConfirmed: false,
+}), false, "Limit Reach market-reversal exit handling must remain unchanged");
+assert.equal(shouldQueuePaperReversalWatch({
+  strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "MARKET_REVERSAL_EXIT", reverseConfirmed: true,
+}), true, "existing explicitly confirmed Limit Reach reversal-watch behavior must remain unchanged");
+assert.equal(shouldQueuePaperReversalWatch({
+  strategy: "TREND_HOLD", reason: "EMERGENCY_STOP_LOSS", reverseConfirmed: false,
+}), false, "ordinary stop exits must not create reversal watches");
+
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "BTC" }, [{ symbol: "BTC", price: 65000 }]), "65000000000000000000000");
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "ETH-USD" }, [{ coin: "ETH", mid: "3000.5" }]), "3000500000000000000000");
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "UNKNOWN" }, [{ symbol: "BTC", price: 65000 }]), null);
@@ -112,6 +126,8 @@ assert.ok((limitReachShort.stopPrice-98.6)/98.6*100>=0.27,"Limit Reach short tra
 const paperPatch=await readFile("scripts/apply-active-position-manager.mjs","utf8");
 assert.ok(paperPatch.includes("trailProfile:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?\\\"LIMIT_REACH\\\":\\\"DEFAULT\\\""));
 assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
+assert.ok(paperPatch.includes("closed.filter(x=>x.reverseWatch)"), "paper manager must queue eligible reversal watches independently of strict reverse confirmation");
+assert.ok(paperPatch.includes("shouldQueuePaperReversalWatch"), "paper manager must use strategy-scoped reversal watch policy");
 const liveAdapter=await readFile("src/leverup-adaptive-exits.js","utf8");
 const liveCoordinator=await readFile("src/leverup-coordinator.js","utf8");
 assert.ok(liveAdapter.includes('trailProfile = "DEFAULT"'));
