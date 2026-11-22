@@ -135,6 +135,13 @@ quality = replaceOnceOrAlready(
   "align deterministic signal-quality depth veto"
 );
 
+quality = replaceOnceOrAlready(
+  quality,
+  '  return strategy.includes("LEVEL_SWEEP") ||\n    strategy.includes("SWING_REVERSAL") ||\n    strategy.includes("LIMIT_REACH");',
+  '  return strategy.includes("LEVEL_SWEEP") ||\n    strategy.includes("SWING_REVERSAL") ||\n    strategy.includes("LIMIT_REACH") ||\n    strategy.includes("RISK_AWARE_OPPOSITE_SETUP");',
+  "treat the risk-aware alternative as its own countertrend strategy"
+);
+
 await writeFile(workerPath, worker);
 await writeFile(qualityPath, quality);
 console.log("Applied risk-aware opposite-side selection and the $250 top-book depth floor; per-trade and aggregate risk budgets are unchanged.");

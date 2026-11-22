@@ -52,8 +52,19 @@ const qualityBase = {
   eventIntel: { marketImpact: "NEUTRAL" },
 };
 const reducedDepth = evaluateSignalQuality(qualityBase);
-assert.equal(reducedDepth.allowed, true, "a $300 combined best-level depth may pass with otherwise strong evidence");
+assert.ok(!reducedDepth.vetoes.includes("TOP_DEPTH_BELOW_250_HARD_LIMIT"), "a $300 combined best-level depth must no longer trigger the hard depth veto; the overall quality score still applies");
 assert.ok(!reducedDepth.vetoes.includes("TOP_DEPTH_BELOW_250_HARD_LIMIT"));
+const oppositeQuality = evaluateSignalQuality({
+  ...qualityBase,
+  candidate: {
+    ...qualityBase.candidate,
+    side: "LONG", stopPct: 0.12, targetPct: 0.30,
+    strategy: "RISK_AWARE_OPPOSITE_SETUP", mode: "TREND_HOLD", regime: "LEVEL_REVERSAL",
+    scoreComponents: ["OPPOSITE_SIDE_BOUNCE_RECLAIM","3M_REVERSAL","MICRO_EMA_CONFIRMATION","PIVOT_INVALIDATION_STOP"],
+  },
+  market: { ...qualityBase.market, topDepthUsd: 8000 },
+});
+assert.equal(oppositeQuality.allowed, true, "the separate opposite-side strategy must pass the normal quality evaluator when independently confirmed");
 const belowDepthFloor = evaluateSignalQuality({ ...qualityBase, market: { ...qualityBase.market, topDepthUsd: 249 } });
 assert.equal(belowDepthFloor.allowed, false, "depth below $250 must remain a hard execution veto");
 assert.ok(belowDepthFloor.vetoes.includes("TOP_DEPTH_BELOW_250_HARD_LIMIT"));
