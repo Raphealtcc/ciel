@@ -14,7 +14,7 @@ assert.ok(source.includes('this.historyBootstrapDone = values[26] === true;'), "
 assert.ok(source.includes('this.lastHistoryBootstrapAt = Number(values[27]) || 0;'), "history bootstrap timestamp must restore from its own slot");
 assert.ok(!source.includes("processedCandidateSymbols"), "trend candidates must not reserve a symbol before scalp evaluation");
 assert.ok(source.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'), "Limit Reach retains its original symbol-level cooldown policy");
-assert.ok(source.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:trend:" + candidate.symbol : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;'), "non-Limit-Reach directions receive independent bounded KV review cooldowns");
+assert.ok(source.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;'), "Limit Reach uses an independent per-symbol, per-side review cooldown");
 assert.ok(source.includes('analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side)'), "both directional setups are generated and assessed independently");
 assert.ok(!source.includes('"ciel:advisor:review:ai:" + candidate.symbol'), "trend-only execution does not create a separate scalp/AI cooldown path");
 assert.ok(source.includes('const isScalpMode = false;'), "trend entries use the standard trend review path");

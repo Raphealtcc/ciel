@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { analyzeLimitReach } from "../src/limit-reach.js";
+import { evaluateSignalQuality } from "../src/signal-quality.js";
 
 const now = 1_800_000_000_000;
 
@@ -51,7 +52,7 @@ assert.ok(source.includes("const limitReach = analyzeLimitReach(sym,candles.five
 assert.ok(source.includes('strategy:"LIMIT_REACH_RANGE_REVERSAL"'));
 assert.ok(source.includes("LIMIT_REACH_RANGE_REVERSAL") && source.includes("adaptiveStrategyPriority"));
 assert.ok(source.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'), "Limit Reach retains its original symbol-level cooldown policy");
-assert.ok(source.includes("const reviewCooldownKey = isLimitReachCandidate ?"), "Limit Reach uses the preserved symbol-level cooldown key");
+assert.ok(source.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side :'), "Limit Reach uses an isolated per-symbol, per-side cooldown");
 assert.ok(source.includes(".slice(-300)"), "the strategy must receive the full 25h Durable Object candle cache");
 assert.ok(source.includes('this.coreScalpCandles = values[23] || {};'), "core scalp cache must restore from state slot 23");
 assert.ok(source.includes('this.coreTrendCandles = values[24] || {};'), "core trend cache must restore from state slot 24");
@@ -67,4 +68,33 @@ assert.ok(quality.includes('strategy.includes("LIMIT_REACH")'));
 assert.ok(source.includes("if (!horizonMigrationJustRan && now - lastRun < 60 * 60e3) return cached;"));
 assert.ok(source.includes("LIMIT 20"), "non-critical shadow outcome work must use a smaller batch");
 
-console.log("PASS: Limit Reach repeated-level detection, rejection confirmation, opposite-zone targets, independent candidate wiring and bounded resource usage.");
+
+const limitReachQuality = evaluateSignalQuality({
+  candidate: {
+    symbol: "BTC", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
+    strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
+    regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
+    scoreComponents: ["LIMIT_REACH_HIGH_REPEATED_TOUCHES","LIMIT_REACH_LOW_REPEATED_TOUCHES","LIMIT_REACH_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+  },
+  forecast: { available: true, medianReturnPct: 0.01, components: { return5mPct: -0.15, return15mPct: -0.15, return60mPct: -0.50, trendProjection5mPct: -0.40 } },
+  market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },
+  eventIntel: { marketImpact: "NEUTRAL" },
+});
+assert.equal(limitReachQuality.threshold, 76, "Limit Reach retains the original 76-point evidence threshold");
+assert.equal(limitReachQuality.allowed, true, "Limit Reach with a structurally confirmed reversal must not receive the trend-continuation-only 60m disagreement veto");
+assert.ok(!limitReachQuality.vetoes.includes("HIGHER_TIMEFRAME_FORECAST_DISAGREEMENT"));
+const opposedLimitReach = evaluateSignalQuality({
+  candidate: {
+    symbol: "BTC", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
+    strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
+    regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
+    scoreComponents: ["LIMIT_REACH_HIGH_REPEATED_TOUCHES","LIMIT_REACH_LOW_REPEATED_TOUCHES","LIMIT_REACH_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+  },
+  forecast: { available: true, medianReturnPct: -0.12, components: { return5mPct: -0.15, return15mPct: -0.15, return60mPct: -0.50, trendProjection5mPct: -0.40 } },
+  market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },
+  eventIntel: { marketImpact: "NEUTRAL" },
+});
+assert.equal(opposedLimitReach.allowed, false, "a materially opposing statistical forecast must still veto Limit Reach");
+assert.ok(opposedLimitReach.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
+
+console.log("PASS: Limit Reach repeated levels, confirmed rejection, countertrend forecast classification, original score threshold, and hard vetoes.");

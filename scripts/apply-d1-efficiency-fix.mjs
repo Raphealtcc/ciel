@@ -332,7 +332,7 @@ const qualityReadAt = source.indexOf("    const quality = await getMarketEvidenc
 if (priorReviewStart < 0 || qualityReadAt <= priorReviewStart) throw new Error("Could not locate the mode-specific advisor cooldown query.");
 const kvCooldown = [
   '    const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");',
-  '    const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:trend:" + candidate.symbol : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;',
+  '    const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;',
   '    const priorReviewAt = Number(await env.CIEL_STATE.get(reviewCooldownKey)) || 0;',
   '    if (candidate.reversalRequestId) {',
   '      const reversalReviewCooldownKey = "ciel:advisor:review:reversal:" + candidate.reversalRequestId;',

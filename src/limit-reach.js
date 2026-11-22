@@ -23,7 +23,7 @@ function clusterPivots(pivots, tolerance) {
       groups.push({ level: pivot.price, touches: 1, lastIndex: pivot.index, firstIndex: pivot.index });
       continue;
     }
-    if (pivot.index - group.lastIndex < 2) continue;
+    if (pivot.index - group.lastIndex < 3) continue;
     group.level = (group.level * group.touches + pivot.price) / (group.touches + 1);
     group.touches += 1;
     group.lastIndex = pivot.index;
@@ -63,7 +63,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now()) {
   }
   const atr = tr.reduce((sum, value) => sum + value, 0) / Math.max(1, tr.length);
   if (!(atr > 0 && last.close > 0)) return null;
-  const tolerance = clamp((atr / last.close) * 0.35, 0.0008, 0.0025);
+  const tolerance = clamp((atr / last.close) * 0.25, 0.0008, 0.0020);
   const highs = clusterPivots(pivotHighs, tolerance);
   const lows = clusterPivots(pivotLows, tolerance);
   if (!highs.length || !lows.length) return null;
@@ -82,10 +82,10 @@ export function analyzeLimitReach(symbol, rows, now = Date.now()) {
   const body = Math.abs(last.close - last.open);
   const upperWick = last.high - Math.max(last.open, last.close);
   const lowerWick = Math.min(last.open, last.close) - last.low;
-  const rejectionDistance = 0.0050;
+  const rejectionDistance = 0.0035;
   let side = null, targetLevel = 0, stopPct = 0, targetPct = 0, touchCount = 0, level = 0;
 
-  if (Math.abs(last.close / high?.level - 1) <= 0.006 && last.close < last.open && upperWick >= Math.max(body * 0.25, last.close * 0.0002) &&
+  if (Math.abs(last.close / high?.level - 1) <= 0.004 && last.close < last.open && upperWick >= Math.max(body * 0.35, last.close * 0.0002) &&
       Math.abs(recentHigh / high.level - 1) <= rejectionDistance && last.close < high.level &&
       low.level < last.close) {
     side = "SHORT";
@@ -95,7 +95,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now()) {
     const stopPrice = high.level + Math.max(atr * 0.45, last.close * 0.0008);
     stopPct = Math.max(0.12, (stopPrice / last.close - 1) * 100);
     targetPct = (last.close / targetLevel - 1) * 100;
-  } else if (Math.abs(last.close / low?.level - 1) <= 0.006 && last.close > last.open && lowerWick >= Math.max(body * 0.25, last.close * 0.0002) &&
+  } else if (Math.abs(last.close / low?.level - 1) <= 0.004 && last.close > last.open && lowerWick >= Math.max(body * 0.35, last.close * 0.0002) &&
       Math.abs(recentLow / low.level - 1) <= rejectionDistance && last.close > low.level &&
       high.level > last.close) {
     side = "LONG";

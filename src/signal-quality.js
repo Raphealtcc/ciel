@@ -111,8 +111,9 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     const f60 = r60 === null ? null : r60 * direction;
     const trendProjection = finite(forecastParts.trendProjection5mPct);
     const fTrend = trendProjection === null ? null : trendProjection * direction;
-    const continuation = strategy.includes("CONTINUATION") || strategy.includes("PULLBACK") || candidate?.mode === "TREND_HOLD";
-    const reversal = strategy.includes("LEVEL_SWEEP") || strategy.includes("SWING_REVERSAL");
+    const isLimitReach = strategy.includes("LIMIT_REACH");
+    const continuation = !isLimitReach && (strategy.includes("CONTINUATION") || strategy.includes("PULLBACK") || candidate?.mode === "TREND_HOLD");
+    const reversal = isLimitReach || strategy.includes("LEVEL_SWEEP") || strategy.includes("SWING_REVERSAL");
     if ((continuation || reversal) && (f5 === null || f15 === null)) {
       forecastPenalty += 5;
     } else if (continuation && f60 === null) {
@@ -212,10 +213,10 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
   if (!regime.allowed) vetoes.push(regime.reason);
 
   let score = Math.round(components.reduce((sum, item) => sum + item.score, 0));
-  let threshold = strategy.includes("SWING_REVERSAL") ? 74 :
+  let threshold = strategy.includes("SWING_REVERSAL") ? 78 :
     strategy.includes("LEVEL_SWEEP") ? 78 :
-    strategy.includes("PULLBACK") ? 72 :
-    strategy.includes("CONTINUATION") ? 72 : 76;
+    strategy.includes("PULLBACK") ? 76 :
+    strategy.includes("CONTINUATION") ? 76 : 76;
   // Missing statistical forecasts lower the evidence score, but should not veto an otherwise valid technical setup by themselves.
   if (medianReturnPct === null) threshold = Math.max(70, threshold - 5);
   const learned = strategyStats?.[String(candidate?.strategy || "")];
