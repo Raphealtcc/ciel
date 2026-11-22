@@ -160,7 +160,8 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
       }
     }
   }
-  if (requestedSide && !((requestedSide === "LONG" && trendUp) || (requestedSide === "SHORT" && trendDown))) return null;\n  if (!trendUp && !trendDown) return null;
+  if (requestedSide && !((requestedSide === "LONG" && trendUp) || (requestedSide === "SHORT" && trendDown))) return null;
+  if (!trendUp && !trendDown) return null;
   const recent=m1.slice(-4,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
   const ranges=m1.slice(-15).map(c=>c.h-c.l).filter(v=>v>0);
   const atr=ranges.reduce((a,b)=>a+b,0)/Math.max(1,ranges.length);
