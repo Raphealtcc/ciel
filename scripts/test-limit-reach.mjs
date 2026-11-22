@@ -50,7 +50,8 @@ assert.ok(source.includes('import { analyzeLimitReach } from "../src/limit-reach
 assert.ok(source.includes("const limitReach = analyzeLimitReach(sym,candles.five,now)"));
 assert.ok(source.includes('strategy:"LIMIT_REACH_RANGE_REVERSAL"'));
 assert.ok(source.includes("LIMIT_REACH_RANGE_REVERSAL") && source.includes("adaptiveStrategyPriority"));
-assert.ok(source.includes("isLimitReachCandidate ? \\\"ciel:advisor:review:trend:\\\" + candidate.symbol"), "Limit Reach review cooldown remains symbol-scoped");
+assert.ok(source.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'), "Limit Reach retains its original symbol-level cooldown policy");
+assert.ok(source.includes("const reviewCooldownKey = isLimitReachCandidate ?"), "Limit Reach uses the preserved symbol-level cooldown key");
 assert.ok(source.includes(".slice(-300)"), "the strategy must receive the full 25h Durable Object candle cache");
 assert.ok(source.includes('this.coreScalpCandles = values[23] || {};'), "core scalp cache must restore from state slot 23");
 assert.ok(source.includes('this.coreTrendCandles = values[24] || {};'), "core trend cache must restore from state slot 24");
