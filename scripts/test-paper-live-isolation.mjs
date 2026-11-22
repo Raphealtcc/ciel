@@ -16,7 +16,9 @@ assert.ok(worker.includes("paperMarginLimits(sizingMinimumMargin, paperCash, pap
 assert.ok(worker.includes("remaining portfolio allowance is"));
 assert.ok(isolation.includes("const selectedPaperMargin = sizingLimits.feasible ?"));
 assert.ok(!isolation.includes("const selectedPaperMargin = paperTradingEnabled && sizingLimits.feasible"));
-assert.ok(worker.includes("if (paperTradingEnabled && sizingLimits.feasible && sharedVenueSizingEligible)"), "paper entries must satisfy the same venue tier and minimum collateral as live");\nassert.ok(worker.includes("const sharedVenueSizingEligible = venueMinimumAvailable && venueLeverageAvailable"));\nassert.ok(worker.includes("Paper-selected margin "));
+assert.ok(worker.includes("if (paperTradingEnabled && sizingLimits.feasible && sharedVenueSizingEligible)"), "paper entries must satisfy the same venue tier and minimum collateral as live");
+assert.ok(worker.includes("const sharedVenueSizingEligible = venueMinimumAvailable && venueLeverageAvailable"));
+assert.ok(worker.includes("Paper-selected margin "));
 assert.ok(worker.includes("paper_trading_enabled: paperTradingEnabled"));
 assert.ok(worker.includes("PAPER TRADING PAUSED"));
 
