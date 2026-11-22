@@ -4,14 +4,28 @@ const activeStates = new Set(["WAITING_CLOSE_CONFIRMATION", "CLOSE_CONFIRMED", "
 
 export function shouldQueuePaperReversalWatch({ strategy, reason, reverseConfirmed } = {}) {
   if (reverseConfirmed === true) return true;
-  return String(strategy || "").toUpperCase() !== "LIMIT_REACH_RANGE_REVERSAL" &&
-    String(reason || "").toUpperCase() === "MARKET_REVERSAL_EXIT";
+  const normalizedStrategy = String(strategy || "").toUpperCase();
+  if (normalizedStrategy === "LIMIT_REACH_RANGE_REVERSAL") return false;
+  return new Set([
+    "MARKET_REVERSAL_EXIT",
+    "EMERGENCY_STOP_LOSS",
+    "PROFIT_LOCKED_TRAILING_STOP",
+    "STOP_LOSS",
+  ]).has(String(reason || "").toUpperCase());
 }
 
 export function shouldQueueLiveReversalWatch({ strategy, reason, reverseConfirmed } = {}) {
   if (reverseConfirmed === true) return true;
-  return !String(strategy || "").toUpperCase().includes("LIMIT_REACH") &&
-    String(reason || "").toUpperCase() === "ADAPTIVE_PROFIT_REVERSAL";
+  const normalizedStrategy = String(strategy || "").toUpperCase();
+  if (normalizedStrategy.includes("LIMIT_REACH")) return false;
+  return new Set([
+    "ADAPTIVE_PROFIT_REVERSAL",
+    "MARKET_REVERSAL_EXIT",
+    "STOP_LOSS_TRIGGERED",
+    "EMERGENCY_STOP_LOSS",
+    "PROFIT_LOCKED_TRAILING_STOP",
+    "STOP_LOSS",
+  ]).has(String(reason || "").toUpperCase());
 }
 
 export function normalizePositionReversalQueue(value, now = Date.now()) {
