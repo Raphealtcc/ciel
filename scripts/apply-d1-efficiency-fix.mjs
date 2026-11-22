@@ -44,7 +44,7 @@ const method = [
   "          const response = await fetch(HYPERLIQUID_INFO, {",
   '            method: "POST",',
   '            headers: { "content-type": "application/json" },',
-  '            body: JSON.stringify({ type: "candleSnapshot", req: { coin: symbol, interval: "1m", startTime: now - 75 * 60e3, endTime: now } }),',
+  '            body: JSON.stringify({ type: "candleSnapshot", req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "1m", startTime: now - 75 * 60e3, endTime: now } }),',
   '            signal: AbortSignal.timeout(8e3)',
   "          });",
   '          if (!response.ok) throw new Error("candleSnapshot HTTP " + response.status);',
