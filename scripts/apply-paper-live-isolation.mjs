@@ -23,8 +23,8 @@ once('mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSo
   const call = block.match(/paperResult = await openPaperTrade\(paperStorage, \{[\s\S]*?\}\);/);
   if (!call) throw new Error("paper entry call not found after preceding patches");
   if (!block.includes("Automatic paper entry failed for ")) throw new Error("paper entry error handler not found");
-  const gated = `      let paperResult = null;
-      if (paperTradingEnabled && sizingLimits.feasible) {
+  const gated = `      const venueMinimumMarginMon = Number(leverUpPlan?.venueMinimumMarginMon);\n      const venueMinimumAvailable = leverUpPlan?.venueMinimumMarginMon != null && Number.isFinite(venueMinimumMarginMon) && venueMinimumMarginMon > 0;\n      const venueLeverage = Number(leverUpPlan?.selectedLeverage);\n      const venueLeverageAvailable = leverUpPlan?.selectedLeverage != null && Number.isFinite(venueLeverage);\n      const sharedVenueSizingEligible = venueMinimumAvailable && venueLeverageAvailable && venueLeverage === Number(sizingLeverage) && Number.isFinite(selectedPaperMargin) && selectedPaperMargin + 1e-9 >= venueMinimumMarginMon;\n      let paperResult = null;
+      if (paperTradingEnabled && sizingLimits.feasible && sharedVenueSizingEligible) {
         try {
           ${call[0]}
         } catch (error) {
@@ -32,7 +32,11 @@ once('mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSo
         }
       } else if (paperTradingEnabled) {
         const minimumStopRiskMon = Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null;
-         const sizingReason = !Number.isFinite(sizingMinimumMargin) ? "MON/USD conversion quote or supported market tier unavailable." : paperCash + 1e-9 < sizingMinimumMargin ? "Minimum collateral requires " + sizingMinimumMargin.toFixed(3) + " MON; only " + paperCash.toFixed(3) + " MON is free." : "Minimum collateral requires " + minimumStopRiskMon.toFixed(3) + " MON stop-risk; per-trade allowance is " + sizingLimits.tradeRiskBudgetMon.toFixed(3) + " MON and remaining portfolio allowance is " + sizingLimits.remainingPortfolioRiskMon.toFixed(3) + " MON.";
+         let sizingReason;
+         if (!sizingLimits.feasible) sizingReason = !Number.isFinite(sizingMinimumMargin) ? "MON/USD conversion quote or supported market tier unavailable." : paperCash + 1e-9 < sizingMinimumMargin ? "Minimum collateral requires " + sizingMinimumMargin.toFixed(3) + " MON; only " + paperCash.toFixed(3) + " MON is free." : "Minimum collateral requires " + minimumStopRiskMon.toFixed(3) + " MON stop-risk; per-trade allowance is " + sizingLimits.tradeRiskBudgetMon.toFixed(3) + " MON and remaining portfolio allowance is " + sizingLimits.remainingPortfolioRiskMon.toFixed(3) + " MON.";
+         else if (!venueMinimumAvailable) sizingReason = "LeverUp venue minimum collateral and leverage tier could not be verified; paper entry withheld for paper/live parity.";
+         else if (!venueLeverageAvailable || venueLeverage !== Number(sizingLeverage)) sizingReason = "LeverUp supported leverage tier does not match the paper-selected leverage.";
+         else sizingReason = "Paper-selected margin " + Number(selectedPaperMargin).toFixed(3) + " MON is below the LeverUp venue minimum " + venueMinimumMarginMon.toFixed(3) + " MON.";
          paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(paperCash) ? paperCash : 0 };
       }`;
   source = source.slice(0, start) + gated + source.slice(end);

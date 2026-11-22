@@ -131,7 +131,7 @@ once(
 );
 once(
   'const minimumForecastMovePct = Math.max(0.08, candidate.stopPct * 0.30);',
-  'const minimumForecastMovePct = Math.max(0.03, candidate.stopPct * 0.10);\n      const stronglyOpposed = candidate.side === "LONG" ? Number(forecast.medianReturnPct) <= -minimumForecastMovePct : Number(forecast.medianReturnPct) >= minimumForecastMovePct;',
+  'const minimumForecastMovePct = Math.max(0.08, candidate.stopPct * 0.30);\n      const stronglyOpposed = candidate.side === "LONG" ? Number(forecast.medianReturnPct) <= -minimumForecastMovePct : Number(forecast.medianReturnPct) >= minimumForecastMovePct;',
   "block materially opposing forecasts, not technically valid scalps with a neutral or small same-direction projection"
 );
 once(

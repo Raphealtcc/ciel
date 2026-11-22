@@ -117,15 +117,15 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
       forecastPenalty += 5;
     } else if (continuation && f60 === null) {
       forecastPenalty += 3;
-    } else if (continuation && ((f5 <= -minimumMovePct * 0.5 && f15 <= -minimumMovePct * 0.5) || (f60 <= -0.25 && (f5 <= 0 || f15 <= 0)))) {
+    } else if (continuation && f5 !== null && f15 !== null && f5 <= -minimumMovePct * 0.5 && f15 <= -minimumMovePct * 0.5 && (f60 === null || f60 <= -0.25)) {
       vetoes.push("HIGHER_TIMEFRAME_FORECAST_DISAGREEMENT");
-    } else if (reversal && (f5 <= 0 || f15 <= 0 || f60 !== null && f60 < -0.75)) {
+    } else if (reversal && f5 !== null && f15 !== null && f5 <= -minimumMovePct * 0.5 && f15 <= -minimumMovePct * 0.5 && (f60 === null || f60 < -0.75)) {
       vetoes.push("REVERSAL_LACKS_MULTI_HORIZON_CONFIRMATION");
     }
     // A level sweep against both the 60m move and the 30m fitted slope is
     // usually a pullback, not a confirmed reversal. Require both horizons
     // to oppose the proposed side before vetoing the countertrend setup.
-    if (reversal && f60 !== null && fTrend !== null && f60 <= -0.025 && fTrend <= -0.05) {
+    if (reversal && f60 !== null && fTrend !== null && f60 <= -0.75 && fTrend <= -0.25) {
       vetoes.push("COUNTERTREND_REVERSAL_LACKS_60M_TREND_BREAK");
     }
     if (!aligned && opposedMagnitude >= minimumMovePct) {

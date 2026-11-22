@@ -102,6 +102,21 @@ const weakTrendForecast = evaluateSignalQuality({ ...base, forecast: { available
 assert.equal(weakTrendForecast.allowed, true, "neutral forecast should not erase independent trend structure");
 assert.ok(weakTrendForecast.score < good.score);
 
+
+const neutralContinuationForecast = evaluateSignalQuality({
+  ...base,
+  forecast: { available: true, medianReturnPct: 0.01, components: { return5mPct: 0, return15mPct: -0.01, return60mPct: -0.30, trendProjection5mPct: 0 } },
+});
+assert.equal(neutralContinuationForecast.allowed, true, "a neutral short-horizon forecast must not veto independent trend structure");
+assert.ok(!neutralContinuationForecast.vetoes.includes("HIGHER_TIMEFRAME_FORECAST_DISAGREEMENT"));
+
+const neutralReversalForecast = evaluateSignalQuality({
+  ...base,
+  candidate: { symbol: "ETH", side: "LONG", entry: 100, stopPct: 0.2, targetPct: 0.4, strategy: "1M_SWING_REVERSAL+RECLAIM", mode: "CORE_PULLBACK_SCALP", regime: "COUNTER_TREND_REVERSAL", scoreComponents: ["1M_SWING_EXHAUSTION","1M_PIVOT_RECLAIM","1M_RSI_TURN","1M_VOLUME_CONFIRMATION","5M_REVERSAL_CONFIRMATION"] },
+  forecast: { available: true, medianReturnPct: 0.01, components: { return5mPct: 0, return15mPct: -0.01, return60mPct: -0.10 } },
+});
+assert.equal(neutralReversalForecast.allowed, true, "neutral 5m/15m forecast evidence must not veto a structurally confirmed reversal");
+assert.ok(!neutralReversalForecast.vetoes.includes("REVERSAL_LACKS_MULTI_HORIZON_CONFIRMATION"));
 const crowded = evaluateSignalQuality({ ...base, market: { ...base.market, funding: 0.00008, premiumBps: 14 } });
 assert.equal(crowded.allowed, false);
 assert.ok(crowded.vetoes.includes("DIRECTIONAL_DERIVATIVES_CROWDING"));
