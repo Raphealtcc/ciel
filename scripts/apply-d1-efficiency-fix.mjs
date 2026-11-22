@@ -152,7 +152,7 @@ function onceInMethod(from, to, description) {
 onceInMethod('    const statements = [];', '    const statements = [];\n    let coreTrendUpdated = false;', "track 5m cache updates");
 onceInMethod('    const refreshRangeSummaries = now - this.lastHourlySummaryAt >= 15 * 60 * 1e3;', '    const refreshRangeSummaries = now - this.lastHourlySummaryAt >= 60 * 60 * 1e3;\n    if (refreshRangeSummaries) { this.lastHourlySummaryAt = now; await this.state.storage.put("lastHourlySummaryAt", now).catch(() => void 0); }', "refresh hourly candle summaries once per hour");
 onceInMethod('req: { coin: symbol, interval: "5m", startTime, endTime }',
-  'req: { coin: symbol, interval: "5m", startTime: (["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL"].includes(symbol) && (this.coreTrendCandles[symbol] || []).length < 252) ? now - 26 * 60 * 60 * 1e3 : startTime, endTime }',
+  'req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime: (["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL"].includes(symbol) && (this.coreTrendCandles[symbol] || []).length < 252) ? now - 26 * 60 * 60 * 1e3 : startTime, endTime }',
   "bootstrap 26h of 5m candles for the higher-timeframe entry filter");
 onceInMethod('          if (!latestClosed) return;',
   '          if (!latestClosed) return;\n          if (["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL"].includes(symbol)) {\n            const merged = new Map((Array.isArray(this.coreTrendCandles[symbol]) ? this.coreTrendCandles[symbol] : []).map((row) => [Number(row.open_ts_ms), row]));\n            for (const candle of valid) {\n              if (candle.closeAt > now) continue;\n              merged.set(candle.openAt, { open_ts_ms: candle.openAt, close_ts_ms: candle.closeAt, open_price: candle.open, high_price: candle.high, low_price: candle.low, close_price: candle.close, volume: candle.volume });\n            }\n            this.coreTrendCandles[symbol] = [...merged.values()].sort((left, right) => left.open_ts_ms - right.open_ts_ms).slice(-60);\n            coreTrendUpdated = true;\n          }',
@@ -364,12 +364,6 @@ replaceOnceInSource(
   'now - this.lastHistoryHydrationAt < 10 * 60 * 1e3',
   'now - this.lastHistoryHydrationAt < 24 * 60 * 60 * 1e3',
   "reduce D1 history warm-up reads to once daily"
-);
-
-replaceOnceInSource(
-  'req: { coin: symbol, interval: "5m", startTime, endTime }',
-  'req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime, endTime }',
-  "request Hyperliquid 5m candles with the venue's exact case-sensitive kPEPE name"
 );
 
 await writeFile(file, source);

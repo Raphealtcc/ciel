@@ -309,7 +309,7 @@ assert.ok(source.includes("const perpAssets = universe.map((asset) => ({ symbol:
 assert.ok(source.includes("missingBooks.slice(offset, offset + 4).map(async ({ symbol, coin }) => {"));
 assert.ok(source.includes('JSON.stringify({ type: "l2Book", coin })'));
 assert.ok(source.includes("const missingBooks = perpAssets.filter(({ symbol }) => now - (this.bookLastWrite[symbol] || 0) > 9e4);"));
-assert.ok(source.includes('req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime, endTime }'), "5m candle snapshots must use Hyperliquid’s case-sensitive kPEPE coin name");
+assert.ok(source.includes('coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime:'), "5m candle snapshots must use Hyperliquid’s case-sensitive kPEPE coin name while preserving the existing candle bootstrap window");
 
 
 assert.ok(source.includes('if (!paperStorage) console.log("Ciel paper storage unavailable; advisor recommendations will continue without automatic paper entries.");'));
