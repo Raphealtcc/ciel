@@ -651,9 +651,17 @@ export async function executeLeverUpEntry({ env, db, candidate, signalId, snapsh
   if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
   if (!(collateralBalanceMon + 1e-9 >= entryBudgetMon)) riskReasons.push("REAL_COLLATERAL_DOES_NOT_COVER_MARGIN_AND_FEES");
   if (now - Number(snapshot.checkedAt || 0) > 30_000) riskReasons.push("LEVERUP_ACCOUNT_SNAPSHOT_STALE");
-  if (riskReasons.length) return { status: "REJECTED_RISK", submitted: false, reasons: riskReasons,
-    paperSizing, proposedStopRiskMon: stopRiskMon, aggregateStopRiskMon: Number(portfolioRisk.aggregateStopRiskMon || 0),
-    portfolioRiskBudgetMon: Number(paperSizing?.portfolioRiskBudgetMon) };
+  const risk = {
+    allowed: riskReasons.length === 0,
+    reasons: riskReasons,
+    paperSizing,
+    proposedStopRiskMon: stopRiskMon,
+    aggregateStopRiskMon: Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon,
+    portfolioRiskBudgetMon: Number(paperSizing?.portfolioRiskBudgetMon),
+    collateralBalanceMon,
+    entryBudgetMon,
+  };
+  if (!risk.allowed) return { status: "REJECTED_RISK", submitted: false, reasons: risk.reasons, risk };
 
   let nonce;
   try {
