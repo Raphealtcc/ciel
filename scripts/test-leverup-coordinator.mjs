@@ -151,7 +151,8 @@ for (const patch of [{requestedLeverage:25},{availableCollateralMon:0},{requeste
  assert.equal(r.allowed,false);
 }
 let saved=null;
-const plan=await prepareLeverUpExecution({signal:{id:"sig-1"},preflight:{status:"PREFLIGHT_PASS_LIVE_DISABLED",selectedLeverage:100,marginMonUsed:1},account:{collateralBalanceMon:25,openPositions:[]},portfolio:{},env:{LEVERUP_LIVE_TRADING:"false",LEVERUP_KILL_SWITCH:"true"},store:{put:async(k,v)=>saved=JSON.parse(v)}});
+const paperSizing={feasible:true,selectedMarginMon:1,maxMarginMon:5,leverage:100,availableBalanceMon:100,startingBalanceMon:100,openRiskMon:0,tradeRiskBudgetMon:5,portfolioRiskBudgetMon:10,riskBudgetMon:5};
+const plan=await prepareLeverUpExecution({signal:{id:"sig-1"},preflight:{status:"PREFLIGHT_PASS_LIVE_DISABLED",selectedLeverage:100,marginMonUsed:1,entryBudgetMon:1,stopRiskMon:.2},account:{collateralBalanceMon:25,openPositions:[]},portfolio:{},paperSizing,env:{LEVERUP_LIVE_TRADING:"false",LEVERUP_KILL_SWITCH:"true"},store:{put:async(k,v)=>saved=JSON.parse(v)}});
 assert.equal(plan.status,"DRY_RUN_APPROVED"); assert.equal(plan.liveSubmissionPerformed,false); assert.equal(saved.signalId,"sig-1");
 const bad=await prepareLeverUpExecution({signal:{id:"sig-2"},preflight:{status:"PREFLIGHT_PASS_LIVE_DISABLED",selectedLeverage:100,marginMonUsed:1},account:{collateralBalanceMon:25,openPositions:[]},portfolio:{},env:{LEVERUP_LIVE_TRADING:"true",LEVERUP_KILL_SWITCH:"true"}});
 assert.equal(bad.reason,"UNSAFE_EXECUTION_CONFIGURATION");
@@ -298,6 +299,7 @@ const hostedEntry = await (await import("../src/leverup-coordinator.js")).execut
     feeToken: "0x0000000000000000000000000000000000000000", antiDdosFee: "0",
     nonce: "1", selectedLeverage: 50, marginMonUsed: "1", notionalUsd: 20,
     totalAllocationMon: 50, reserveMon: 25,
+    paperSizing: { feasible:true, selectedMarginMon:1, maxMarginMon:5, leverage:50, availableBalanceMon:100, startingBalanceMon:100, openRiskMon:0, tradeRiskBudgetMon:5, portfolioRiskBudgetMon:10, riskBudgetMon:5 },
     preflight: { preflightPassed: true, status: "AVAILABLE", pairBase: hostedPair,
       requestedLeverage: 50, marketMaxLeverage: 50, maxLeverageForNotional: 50,
       checkedAt: hostedNow, notionalUsdRaw: (20n * 10n ** 18n).toString() },
