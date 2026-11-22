@@ -366,7 +366,7 @@ replaceOnceInSource(
   "reduce D1 history warm-up reads to once daily"
 );
 
-replaceExactlyOnce(
+replaceOnceInSource(
   'req: { coin: symbol, interval: "5m", startTime, endTime }',
   'req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime, endTime }',
   "request Hyperliquid 5m candles with the venue's exact case-sensitive kPEPE name"
