@@ -16,7 +16,7 @@ assert.ok(!scheduled.includes("runLeverUpDiagnostics("), "periodic LeverUp diagn
 assert.ok(!scheduled.includes("fetchLeverUpPairs("), "scheduled path must not fetch LeverUp pair catalogue");
 assert.ok(!scheduled.includes("const active = await env.DB.prepare"), "position manager must not be gated by CIEL entry-ledger records");
 assert.ok(scheduled.includes("runLeverUpPositionManager("), "position manager must run for real open positions");
-assert.ok(scheduled.includes("hyperliquidMarketData: marketSnapshot"), "live manager must consume persistent Hyperliquid snapshot");
+assert.ok(scheduled.includes("hyperliquidMarketData: marketSnapshot"), "live manager must consume persistent Hyperliquid snapshot");\nassert.ok(scheduled.includes("let marketSnapshot = null;"), "market snapshot must be declared in the shared scheduled-handler scope");\nassert.ok(scheduled.includes("marketSnapshot = await marketResponse.json()"), "feed response must assign the shared market snapshot");\nassert.ok(!scheduled.includes("const marketSnapshot = await marketResponse.json()"), "market snapshot must not be block-scoped inside the feed try block");
 assert.ok(scheduled.includes("Run the live position manager every scheduled minute"), "position manager must be scheduled every minute even without an entry ledger row");
 assert.ok(scheduled.includes("status: \"STARTED\""), "position manager must persist a start marker before live monitoring");
 assert.ok(scheduled.includes("position-manager:last-error"), "position manager failures must be persisted for diagnosis");

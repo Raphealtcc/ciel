@@ -13,9 +13,10 @@ const replacement = `  async scheduled(_event, env, ctx) {
     // prepareLeverUpAdvisorPlan only after a Hyperliquid candidate is approved.
     ctx.waitUntil((async () => {
       const now = Date.now();
+      let marketSnapshot = null;
       try {
         const marketResponse = await feedStub2(env).fetch("https://feed/ensure", { method: "POST" });
-        const marketSnapshot = await marketResponse.json().catch(() => ({}));
+        marketSnapshot = await marketResponse.json().catch(() => ({}));
         if (!marketResponse.ok || !Array.isArray(marketSnapshot.markets)) throw new Error("SHARED_SIGNAL_MARKET_FEED_UNAVAILABLE: " + String(marketSnapshot.status || marketResponse.status));
         const prices = Object.fromEntries(marketSnapshot.markets.filter((market) => market && market.symbol && Number.isFinite(Number(market.price)) && Number(market.price) > 0).map((market) => [String(market.symbol).toUpperCase(), Number(market.price)]));
         const lastTickAt = Number(marketSnapshot.lastTickAt || 0);
