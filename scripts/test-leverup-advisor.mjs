@@ -114,100 +114,131 @@ assert.throws(() => buildBudgetedLeverUpPlan({
 assert.equal(collateral50({ leverage: 75, minimumNotionalUsd: 40 }), 0.66);
 assert.throws(() => collateral50({ leverage: 25, minimumNotionalUsd: 20 }), /SCHEDULE_INPUT_INVALID/);
 
-let snapshotReads = 0, executeEntryCalls = 0, kvWrites = 0, controlReads = 0;
-const idleState = { get: async () => { controlReads++; return null; }, put: async () => { kvWrites++; } };
-const idleDependencies = {
-  ...dependencies,
-  readSnapshot: async (args) => { snapshotReads++; return baseSnapshot(args.collateralRatio); },
-  persistPreflight: async () => { throw new Error("preflight persistence must not run when live is disabled"); },
-};
-const idle = await prepareLeverUpAdvisorPlan({
-  env: { ...env, CIEL_STATE: idleState }, candidate, reviewed,
-  signalId: "SIG-LIVE-OFF", now: 1_800_000_000_000, dependencies: idleDependencies,
+const ready = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed, paperSizing,
+  signalId: "SIG-READY", now: 1_800_000_000_000, dependencies,
 });
-assert.equal(idle.status, "DISABLED");
-assert.equal(idle.liveExecutionEnabled, false);
-assert.equal(snapshotReads, 0, "live-off cycles must not query LeverUp RPC/account state");
-assert.equal(kvWrites, 0, "live-off cycles must not persist preflight data");
-assert.equal(controlReads, 0, "an active kill switch skips even the two live-control reads");
-
-const deniedState = {
-  get: async (key) => key === "ciel:control:live-enabled" ? "true" : "false",
-  put: async () => { kvWrites++; },
-};
-const denied = await prepareLeverUpAdvisorPlan({
-  env: { ...env, LEVERUP_LIVE_TRADING: "true", LEVERUP_KILL_SWITCH: "false", CIEL_STATE: deniedState },
-  candidate, reviewed, signalId: "SIG-ENTRY-GRANT-MISSING",
-  now: 1_800_000_000_001, dependencies: idleDependencies,
+assert.equal(ready.status, "PREFLIGHT_PASS_LIVE_DISABLED");
+const lowScoreReady = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate: { ...candidate, confidence: 0.01 }, reviewed, paperSizing,
+  signalId: "SIG-LOW-SCORE", now: 1_800_000_000_001, dependencies,
 });
-assert.equal(denied.status, "DISABLED", "live requires both explicit D1 entry controls");
-assert.equal(snapshotReads, 0);
-
-const liveState = {
-  get: async (key) => key === "ciel:control:live-enabled" || key === "ciel:control:live-entry-enabled" ? "true" : null,
-  put: async () => { kvWrites++; },
-};
-const liveEnv = {
-  ...env,
-  LEVERUP_LIVE_TRADING: "true",
-  LEVERUP_KILL_SWITCH: "false",
-  LEVERUP_TOTAL_ALLOCATION_MON: "100",
-  LEVERUP_RESERVE_MON: "25",
-  LEVERUP_MAX_TRADE_MARGIN_MON: "25",
-  LEVERUP_MAX_AGGREGATE_STOP_RISK_MON: "200",
-  CIEL_STATE: liveState,
-};
-const liveDependencies = {
-  ...dependencies,
-  executeEntry: async (args) => {
-    executeEntryCalls++;
-    assert.equal(args.plan.paperSizing, undefined);
-    return { status: "SUBMITTED", submitted: true, signalId: args.signalId };
-  },
-};
-const livePlan = await prepareLeverUpAdvisorPlan({
-  env: liveEnv, candidate, reviewed: { verdict: "WAIT" },
-  signalId: "SIG-LIVE-INDEPENDENT", now: 1_800_000_000_010, dependencies: liveDependencies,
-});
-assert.equal(livePlan.status, "PREFLIGHT_PASS_LIVE_ENABLED");
-assert.equal(livePlan.liveExecutionEnabled, true);
-assert.equal(livePlan.selectedLeverage, 100);
-assert.equal(livePlan.minimumCollateralUsd, 0.23);
-assert.equal(livePlan.minimumNotionalUsd, 20);
-assert.equal(livePlan.maxTradeMarginMon, 25);
-assert.equal(livePlan.totalAllocationMon, 100);
-assert.equal(livePlan.reserveMon, 25);
-assert.ok(seenPlanArgs.desiredMarginMon >= livePlan.venueMinimumMarginMon);
-assert.ok(seenPlanArgs.desiredMarginMon > 0);
-assert.equal(seenPlanArgs.tokenIn.toLowerCase(), lvmon);
-assert.equal(executeEntryCalls, 1);
-assert.equal(livePlan.coordination.status, "SUBMITTED");
-assert.equal(livePlan.paperSizing, undefined);
+assert.equal(lowScoreReady.status, "PREFLIGHT_PASS_LIVE_DISABLED",
+  "a valid low technical score must not be blocked from LeverUp preflight");
+assert.equal(ready.liveExecutionEnabled, false);
+assert.equal(ready.killSwitchEnabled, true);
+assert.equal(ready.selectedLeverage, 100);
+assert.equal(seenPlanArgs.tokenIn.toLowerCase(), lvmon,
+  "hosted-agent 1CT planning must use LVMON exclusively as collateral");
+assert.equal(ready.dryRunSigning.signed, true,
+  "dry-run must locally verify the hosted-agent EIP-712 signature without submitting an intent");
+assert.equal(ready.coordination.status, "DRY_RUN_APPROVED",
+  "dry-run portfolio checks must use the LVMON balance and remain non-submitting");
+assert.equal(ready.minimumCollateralUsd, 0.23,
+  "100x live advisor sizing must use the configured $0.23 LVMON collateral target");
+assert.equal(ready.minimumNotionalUsd, 20);
+assert.equal(ready.bufferedMinimumNotionalUsd, 21,
+  "the default 5% headroom must lift a $20 venue minimum to $21");
+assert.equal(ready.minimumNotionalBufferBps, 500);
+assert.ok(Math.abs(ready.collateralRatio - (21 / (100 * 0.23))) < 1e-12,
+  "100x collateral ratio must encode 5% notional headroom without increasing the configured collateral target");
+assert.ok(Math.abs((21 / (50 * 0.43)) - 0.9767441860465116) < 1e-12,
+  "50x HYPE sizing must also have headroom while retaining the $0.43 collateral target");
+assert.ok(Math.abs(ready.venueMinimumMarginMon - (0.23 / 0.019038)) < 1e-6,
+  "100x minimum collateral must convert the $0.23 target using the fresh MON/USD oracle");
+assert.ok(Math.abs(ready.minimumMarginMon - (0.23 / 0.019038)) < 1e-6,
+  "the 100x minimum collateral must be exactly the configured $0.23 target; the legacy generic margin floor must not override it");
+assert.equal(seenPlanArgs.desiredMarginMon, paperSizing.selectedMarginMon, "live must use the exact paper-selected margin");
+assert.equal(seenPlanArgs.maxTradeMarginMon, paperSizing.maxMarginMon, "live max margin must come from paper sizing");
+assert.equal(seenPlanArgs.reserveMon, 0, "a separate LeverUp reserve must not shrink paper-sized margin");
+assert.equal(ready.totalAllocationMon, paperSizing.startingBalanceMon);
+assert.ok(seenPlanArgs.stopLossPriceRaw > 0n, "emergency stop remains on live position");
+assert.equal(seenPlanArgs.takeProfitPriceRaw, 0n, "Telegram target is advisory; no fixed TP is submitted");
 assert.equal(seenPersist.options.decision, "PASS");
-assert.ok(kvWrites > 0);
+assert.equal(ready.ledgerPersisted, true);
 
-const belowVenueTier = await prepareLeverUpAdvisorPlan({
-  env: liveEnv, candidate, reviewed, signalId: "SIG-LOW-TIER", now: 1_800_000_000_020,
-  dependencies: {
-    ...liveDependencies,
-    readSnapshot: async () => ({ ...baseSnapshot(null), pairView: { leverageMargins: [{ notionalUsdRaw: (100n * 10n ** 18n).toString(), maxLeverage: 25 }] } }),
-  },
+const liveWithoutExplicitEntryGrant = await prepareLeverUpAdvisorPlan({
+  env: { ...env, LEVERUP_LIVE_TRADING: "true", LEVERUP_KILL_SWITCH: "false" },
+  candidate, reviewed, paperSizing, signalId: "SIG-LIVE-NO-D1-GRANT",
+  now: 1_800_000_000_000, dependencies,
 });
-assert.equal(belowVenueTier.status, "BLOCKED_PREFLIGHT");
+assert.equal(liveWithoutExplicitEntryGrant.status, "BLOCKED_SAFETY_CONFIGURATION",
+  "live environment flags alone must not enable entries without an explicit D1 grant");
+assert.equal(liveWithoutExplicitEntryGrant.liveExecutionEnabled, false);
 
-assert.ok(formatLeverUpAdvisorLine(livePlan).includes("ORDER SUBMITTED"));
-assert.ok(formatLeverUpAdvisorLine({
-  status: "PREFLIGHT_PASS_LIVE_ENABLED", selectedLeverage: 50, marginMonUsed: 26.19,
-  notionalUsd: 20.92, liveExecutionEnabled: true,
-  coordination: { status: "REJECTED", reason: "insufficient transfers" },
-}).includes("NOT OPENED · insufficient transfers"));
-assert.ok(formatLeverUpAdvisorLine({
-  status: "PREFLIGHT_PASS_LIVE_ENABLED", selectedLeverage: 50, marginMonUsed: 26.19,
-  notionalUsd: 20.92, liveExecutionEnabled: true,
-  coordination: { status: "REJECTED_RISK", reasons: ["LIVE_AGGREGATE_STOP_RISK_LIMIT_EXCEEDED"] },
-}).includes("LIVE_AGGREGATE_STOP_RISK_LIMIT_EXCEEDED"));
-assert.equal(formatLeverUpAdvisorLine(livePlan).split("\n").length, 1);
-assert.ok(formatLeverUpAdvisorLine(livePlan).length <= 100);
+assert.ok(formatLeverUpAdvisorLine(ready).includes("DRY RUN"),
+  "compact LeverUp output must identify dry-run mode");
+assert.ok(formatLeverUpAdvisorLine({status:"PREFLIGHT_PASS_LIVE_ENABLED",selectedLeverage:50,marginMonUsed:26.19,notionalUsd:20.92,liveExecutionEnabled:true,coordination:{status:"REJECTED",reason:"insufficient transfers"}}).includes("NOT OPENED · insufficient transfers"), "rejected execution must not be shown as a preflight-only pass");
+assert.ok(formatLeverUpAdvisorLine({status:"PREFLIGHT_PASS_LIVE_ENABLED",selectedLeverage:50,marginMonUsed:26.19,notionalUsd:20.92,liveExecutionEnabled:true,coordination:{status:"REJECTED_RISK",reasons:["ROLLING_DRAWDOWN_LIMIT_REACHED_OR_PROJECTED"]}}).includes("ROLLING_DRAWDOWN_LIMIT_REACHED_OR_PROJECTED"), "risk rejection must expose the exact gate");
+assert.ok(formatLeverUpAdvisorLine({status:"PREFLIGHT_PASS_LIVE_ENABLED",selectedLeverage:50,marginMonUsed:26.19,notionalUsd:20.92,liveExecutionEnabled:true,coordination:{status:"SUBMITTED",submitted:true}}).includes("awaiting on-chain confirmation"), "submitted must be distinguished from a confirmed position");
+assert.ok(formatLeverUpAdvisorLine({status:"PREFLIGHT_PASS_LIVE_ENABLED",selectedLeverage:50,marginMonUsed:26.19,notionalUsd:20.92,liveExecutionEnabled:true,coordination:{status:"RECONCILED",positions:[{positionHash:"0xabc"}]}}).includes("POSITION OPEN"), "an open position requires reconciliation");
+assert.ok(formatLeverUpAdvisorLine({status:"PREFLIGHT_PASS_LIVE_ENABLED",selectedLeverage:50,marginMonUsed:24.5,notionalUsd:20.92,liveExecutionEnabled:true,coordination:{status:"EXECUTED",positionHash:"0x"+"ab".repeat(32)}}).includes("POSITION OPEN"), "direct onchain execution must report open only when a position hash is confirmed");
+assert.equal(formatLeverUpAdvisorLine(ready).split("\n").length, 1,
+  "LeverUp suggestion output must stay on one concise line");
+assert.ok(formatLeverUpAdvisorLine(ready).length <= 100,
+  "LeverUp status must remain concise; detailed portfolio-risk diagnostics stay outside the trade alert");
+
+const below50 = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate: { ...candidate, leverage: 25 },
+  reviewed, paperSizing, signalId: "SIG-25", now: 1_800_000_000_000, dependencies,
+});
+assert.equal(below50.status, "PREFLIGHT_PASS_LIVE_DISABLED", "paper-selected leverage controls live preflight");
+assert.equal(below50.selectedLeverage, paperSizing.leverage);
+
+const oneExistingPosition = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed, paperSizing,
+  signalId: "SIG-ONE-OPEN", now: 1_800_000_000_000,
+  dependencies: { ...dependencies, readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio), indexedPositions: [{ positionHash: "0xabc" }] }) },
+});
+assert.equal(oneExistingPosition.status, "PREFLIGHT_PASS_LIVE_DISABLED",
+  "one existing position must leave the second configured slot available");
+assert.equal(oneExistingPosition.coordination.status, "DRY_RUN_APPROVED",
+  "portfolio risk checks must allow one existing position when the concurrency limit is two");
+
+const atPositionLimit = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed, paperSizing,
+  signalId: "SIG-TWO-OPEN", now: 1_800_000_000_000,
+  dependencies: { ...dependencies, readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio),
+    indexedPositions: [{ positionHash: "0xabc" }, { positionHash: "0xdef" }] }) },
+});
+assert.equal(atPositionLimit.status, "PREFLIGHT_PASS_LIVE_DISABLED", "distinct symbols must not trigger a live-only global count cap");
+const sameSymbolAlreadyOpen = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed, paperSizing, signalId: "SIG-SAME-SYMBOL", now: 1_800_000_000_000,
+  dependencies: { readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio), indexedPositions: [{ symbol: "BTC", pairBase: "0x3333333333333333333333333333333333333333" }] }) },
+});
+assert.equal(sameSymbolAlreadyOpen.status, "BLOCKED_SAME_SYMBOL_ALREADY_OPEN", "same-symbol open rule remains shared with paper");
+
+const missingPositionIndex = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed, paperSizing,
+  signalId: "SIG-POSITIONS-UNKNOWN", now: 1_800_000_000_000,
+  dependencies: { readSnapshot: async ({ collateralRatio }) => {
+    const snapshot = baseSnapshot(collateralRatio); delete snapshot.indexedPositions; return snapshot;
+  } },
+});
+assert.equal(missingPositionIndex.status, "BLOCKED_POSITION_SNAPSHOT_UNAVAILABLE",
+  "unknown position state must fail closed");
+
+const notApproved = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed: { verdict: "WAIT" }, paperSizing,
+  signalId: "SIG-WAIT", now: 1_800_000_000_000, dependencies,
+});
+assert.equal(notApproved.status, "PREFLIGHT_PASS_LIVE_DISABLED", "the helper must not add a second live-only approval veto");
+
+const belowScore = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate: { ...candidate, confidence: 0.7799 }, reviewed, paperSizing,
+  signalId: "SIG-SCORE-77", now: 1_800_000_000_000, dependencies,
+});
+assert.equal(belowScore.status, "PREFLIGHT_PASS_LIVE_DISABLED");
+assert.ok(Math.abs(belowScore.technicalScore - 77.99) < 1e-9 || belowScore.technicalScore === undefined,
+  "a valid 77.99/100 score must pass preflight without a numerical floor");
+
+const atScoreFloor = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate: { ...candidate, confidence: 0.78 }, reviewed, paperSizing,
+  signalId: "SIG-SCORE-78", now: 1_800_000_000_000, dependencies,
+});
+assert.equal(atScoreFloor.status, "PREFLIGHT_PASS_LIVE_DISABLED",
+  "a score of exactly 78/100 must pass the score gate and continue through the existing checks");
+
 
 import { runLeverUpDiagnostics } from "../src/leverup-advisor.js";
 

@@ -15,7 +15,7 @@ const rollingDrawdown = calculateLeverUpRollingDrawdown([
 assert.equal(rollingDrawdown, 35, "older losses must age out of the 48-hour drawdown window");
 assert.equal(LEVERUP_RISK_DEFAULTS.maxRollingDrawdownMon, 20);
 assert.equal(LEVERUP_RISK_DEFAULTS.maxAggregateStopRiskMon, 20);
-import { reconcileLeverUpIntent, collectLeverUpPairBases, refreshLeverUpMarketOpenPlan, validateLeverUpTransferBalances, submitLeverUpNativeOnchainEntry, notifyLeverUpClosedTrade, evaluateLeverUpPositionAction, selectLeverUpPositionAction, resolveLeverUpPositionSymbol } from "../src/leverup-coordinator.js";
+import { prepareLeverUpExecution, reconcileLeverUpIntent, collectLeverUpPairBases, refreshLeverUpMarketOpenPlan, validateLeverUpTransferBalances, submitLeverUpNativeOnchainEntry, notifyLeverUpClosedTrade, evaluateLeverUpPositionAction, selectLeverUpPositionAction, resolveLeverUpPositionSymbol } from "../src/leverup-coordinator.js";
 import { privateKeyToAccount } from "viem/accounts";
 const symbolHash = "0x" + "ab".repeat(32);
 assert.equal(resolveLeverUpPositionSymbol({position:{positionHash:symbolHash,pairBase:"0x"+"12".repeat(20)},entries:[{positionHash:symbolHash,candidate:{symbol:"ZEC/USDT"}}]}),"ZEC");
@@ -151,6 +151,11 @@ for (const patch of [{requestedLeverage:25},{availableCollateralMon:0},{requeste
  assert.equal(r.allowed,false);
 }
 let saved=null;
+const paperSizing={feasible:true,selectedMarginMon:1,maxMarginMon:5,leverage:100,availableBalanceMon:100,startingBalanceMon:100,openRiskMon:0,tradeRiskBudgetMon:5,portfolioRiskBudgetMon:10,riskBudgetMon:5};
+const plan=await prepareLeverUpExecution({signal:{id:"sig-1"},preflight:{status:"PREFLIGHT_PASS_LIVE_DISABLED",selectedLeverage:100,marginMonUsed:1,entryBudgetMon:1,stopRiskMon:.2},account:{collateralBalanceMon:25,openPositions:[]},portfolio:{},paperSizing,env:{LEVERUP_LIVE_TRADING:"false",LEVERUP_KILL_SWITCH:"true"},store:{put:async(k,v)=>saved=JSON.parse(v)}});
+assert.equal(plan.status,"DRY_RUN_APPROVED"); assert.equal(plan.liveSubmissionPerformed,false); assert.equal(saved.signalId,"sig-1");
+const bad=await prepareLeverUpExecution({signal:{id:"sig-2"},preflight:{status:"PREFLIGHT_PASS_LIVE_DISABLED",selectedLeverage:100,marginMonUsed:1},account:{collateralBalanceMon:25,openPositions:[]},portfolio:{},env:{LEVERUP_LIVE_TRADING:"true",LEVERUP_KILL_SWITCH:"true"}});
+assert.equal(bad.reason,"UNSAFE_EXECUTION_CONFIGURATION");
 let reads=0;
 const rec=await reconcileLeverUpIntent({intentHash:"0x"+"ab".repeat(32),pollStatus:async()=>({executed:true}),readPositions:async()=>{reads++;return [{positionHash:"0x1"}]}});
 assert.equal(rec.status,"RECONCILED"); assert.equal(reads,1);

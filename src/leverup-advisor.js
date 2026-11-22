@@ -3,7 +3,7 @@ import {
   calculateMinimumCollateralMon, buildMarketOpenPlan, persistLeverUpPreflight,
 } from "./leverup-readonly.js";
 import { OneClickAction, signIntentDryRun } from "./leverup-1ct.js";
-import { executeLeverUpEntry, verifyLeverUpCoordinatorDryRun } from "./leverup-coordinator.js";
+import { prepareLeverUpExecution, executeLeverUpEntry, verifyLeverUpCoordinatorDryRun } from "./leverup-coordinator.js";
 export function buildBudgetedLeverUpPlan({ buildPlan, planArgs, maxEntryBudgetMon, minimumMarginMon, feeTokenAddress = LVMON }) {
   if (typeof buildPlan !== "function" || !planArgs || !(Number(maxEntryBudgetMon) > 0)) throw new Error("LEVERUP_ENTRY_BUDGET_INPUT_INVALID");
   const budgetRaw = BigInt(Math.floor(Number(maxEntryBudgetMon) * 1e8)) * 10n ** 10n;
@@ -113,29 +113,32 @@ async function savePreflight(env, signalId, record) {
 }
 
 export async function prepareLeverUpAdvisorPlan({
-  env, candidate, reviewed, signalId, now = Date.now(), technicalOnly = false, dependencies = {},
+  env, candidate, reviewed, paperSizing, signalId, now = Date.now(), technicalOnly = false, dependencies = {},
 }) {
-  const killSwitchOpen = String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
-  const [liveOverride, liveEntryOverride] = killSwitchOpen && env?.CIEL_STATE && typeof env.CIEL_STATE.get === "function"
+  const [liveOverride, liveEntryOverride] = env?.CIEL_STATE && typeof env.CIEL_STATE.get === "function"
     ? await Promise.all([env.CIEL_STATE.get("ciel:control:live-enabled"), env.CIEL_STATE.get("ciel:control:live-entry-enabled")])
     : [null, null];
   const liveConfigured = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true";
-  const liveMode = killSwitchOpen && liveConfigured && liveOverride === "true" && liveEntryOverride === "true";
+  const liveMode = liveConfigured && liveOverride === "true" && liveEntryOverride === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
+  const dryRunMode = !liveConfigured && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "true";
   const result = (status, reason, extra = {}) => ({
     schemaVersion: 1, signalId: String(signalId || ""),
     symbol: String(candidate?.symbol || "").toUpperCase(), status, reason, checkedAt: now,
-    executionMode: liveMode ? "LIVE_GATED" : "DISABLED",
+    executionMode: liveMode ? "LIVE_GATED" : "DRY_RUN_ONLY",
     liveExecutionEnabled: liveMode, killSwitchEnabled: !liveMode, ...extra,
   });
   if (!candidate?.symbol) return result("BLOCKED", "CIEL candidate symbol is missing.");
-  if (!liveMode) return result("DISABLED", "LeverUp preflight is idle while live entry is disabled; paper trading runs independently.");
   if (candidate?.confidence != null && !isRecommendationScoreEligible(Number(candidate.confidence) * 100)) {
     return result("BLOCKED_INVALID_SCORE",
       "CIEL technical score must be a finite value from 0 to 100; no minimum score is imposed.",
       { technicalScore: Number(candidate.confidence) * 100, minimumTechnicalScore: 0 });
   }
+  if (!paperSizing || paperSizing.feasible !== true || !(Number(paperSizing.selectedMarginMon) > 0) || !(Number(paperSizing.leverage) >= 50)) return result("BLOCKED_PAPER_SIZING",
+    "The common paper sizing calculation did not approve this candidate; live sizing cannot diverge from paper.", { paperSizing: paperSizing || null });
   if (String(env?.LEVERUP_PREFLIGHT_ENABLED || "").toLowerCase() !== "true") return result("DISABLED",
     "LeverUp advisor preflight is not enabled in Worker configuration.");
+  if (!dryRunMode && !liveMode) return result("BLOCKED_SAFETY_CONFIGURATION",
+    "Execution flags must be exactly LIVE=false/KILL=true for dry-run or LIVE=true/KILL=false for explicitly enabled live execution.");
 
   const traderAddress = String(env?.LEVERUP_TRADER_ADDRESS || "");
   const agentAddress = String(env?.LEVERUP_AGENT_ADDRESS || "");
@@ -175,14 +178,15 @@ export async function prepareLeverUpAdvisorPlan({
   const normalizeSymbol = (value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
   const candidateSymbol = normalizeSymbol(candidate.symbol);
   const candidatePairBase = String(snapshot.market?.base || "").toLowerCase();
+  const samePaperSymbolAlreadyOpen = paperSizing.sameSymbolAlreadyOpen === true;
   const sameLiveSymbolAlreadyOpen = snapshot.indexedPositions.some((position) => {
     const symbol = normalizeSymbol(position?.symbol || position?.pairSymbol || position?.purgeSymbol || position?.marketSymbol || position?.pair?.symbol);
     const pairBase = String(position?.pairBase || position?.pair?.base || "").toLowerCase();
     return (symbol && symbol === candidateSymbol) || (candidatePairBase && pairBase && pairBase === candidatePairBase);
   });
-  if (sameLiveSymbolAlreadyOpen) {
+  if (samePaperSymbolAlreadyOpen || sameLiveSymbolAlreadyOpen) {
     const blocked = result("BLOCKED_SAME_SYMBOL_ALREADY_OPEN",
-      "A LeverUp position for this symbol is already open.", { account });
+      "The matching paper/live conditions allow only one open position per symbol; this symbol already has an open position.", { account });
     await savePreflight(env, signalId, blocked); return blocked;
   }
   try {
@@ -191,12 +195,13 @@ export async function prepareLeverUpAdvisorPlan({
     const minimumNotionalRaw = BigInt(snapshot.minimumNotionalRaw);
     const minimumTier = selectLeverageTier(tiers, minimumNotionalRaw);
     if (!minimumTier) throw new Error("NO_LEVERAGE_TIER_FOR_VENUE_MINIMUM");
-    const inferredLeverage = Math.min(100, Number(minimumTier.maxLeverage), marketMaxLeverage);
-    const leverageForMinimum = inferredLeverage;
-    if (!Number.isFinite(inferredLeverage) || inferredLeverage < minimumLeverage) {
-      if (marketMaxLeverage < minimumLeverage) throw new Error(String(candidate.symbol || "UNKNOWN").toUpperCase() + "_WATCHLIST_ONLY_MAX_" + marketMaxLeverage + "X_BELOW_" + minimumLeverage + "X_ENTRY_FLOOR");
-      throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_CONFIGURED_MINIMUM_LEVERAGE");
-    }
+    const inferredLeverage = Number(paperSizing.leverage);
+    if (!Number.isFinite(inferredLeverage) || inferredLeverage < 50) throw new Error("PAPER_SELECTED_LEVERAGE_INVALID");
+    const leverageForMinimum = Math.min(inferredLeverage, Number(minimumTier.maxLeverage), marketMaxLeverage);
+    if (leverageForMinimum < 50 || leverageForMinimum !== inferredLeverage) {
+    if (marketMaxLeverage < 50) throw new Error(String(candidate.symbol || "UNKNOWN").toUpperCase() + "_WATCHLIST_ONLY_MAX_" + marketMaxLeverage + "X_BELOW_50X_ENTRY_FLOOR");
+    throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_50X");
+  }
 
     const minimumNotionalUsd = Number(minimumNotionalRaw) / 1e18;
     const configuredBufferBps = Number(env?.LEVERUP_MIN_NOTIONAL_BUFFER_BPS ?? 500);
@@ -217,14 +222,14 @@ export async function prepareLeverUpAdvisorPlan({
     if (!(collateralRatio > 0 && collateralRatio <= 1)) throw new Error("DERIVED_COLLATERAL_RATIO_OUT_OF_RANGE");
     snapshot.collateralRatio = collateralRatio;
     if (!(monUsdPrice > 0)) throw new Error("MON_USD_PRICE_UNAVAILABLE");
-    const liveLimits = leverUpUsdLimitsToMon({ env, monUsdPrice });
     const venueMinimumMarginMon = Math.ceil((minimumCollateralUsd / monUsdPrice) * 1e8) / 1e8;
-    const minimumMarginMon = Math.max(venueMinimumMarginMon, liveLimits.minimumTradeMarginMon);
-    const desiredMarginMon = minimumMarginMon;
-    const maxTradeMarginMon = liveLimits.maxTradeMarginMon;
-    const totalAllocationMon = liveLimits.totalAllocationMon;
-    const reserveMon = liveLimits.reserveMon;
-    if (!(desiredMarginMon <= maxTradeMarginMon + 1e-8)) throw new Error("LIVE_MINIMUM_MARGIN_EXCEEDS_CONFIGURED_TRADE_CAP");
+    const minimumMarginMon = venueMinimumMarginMon;
+    const desiredMarginMon = Number(paperSizing.selectedMarginMon);
+    const maxTradeMarginMon = Number(paperSizing.maxMarginMon);
+    const totalAllocationMon = Number(paperSizing.startingBalanceMon);
+    const reserveMon = 0;
+    if (!(desiredMarginMon >= minimumMarginMon - 1e-8)) throw new Error("PAPER_MARGIN_BELOW_ACTUAL_VENUE_MINIMUM");
+    if (!(desiredMarginMon <= maxTradeMarginMon + 1e-8)) throw new Error("PAPER_MARGIN_EXCEEDS_PAPER_SIZE_CEILING");
 
     const expectedHoldSeconds = Math.max(0, Number(candidate.holdMinutes ??
       180) * 60);
@@ -250,15 +255,17 @@ export async function prepareLeverUpAdvisorPlan({
     const entrySpendRaw = BigInt(builtPlan.amountInRaw || 0) + BigInt(builtPlan.actionValues?.[10] || 0) +
       (feeTokenForBudget === collateralToken.toLowerCase() ? BigInt(builtPlan.antiDdosFee || 0) : 0n);
     const entryBudgetMon = Number(entrySpendRaw) / 1e18;
-    if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_PLAN_MISMATCH");
+    if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
     const plan = { ...builtPlan, entryBudgetMon, entryBudgetCeilingMon: maxTradeMarginMon,
-      maxTradeMarginMon, totalAllocationMon, reserveMon };
+      totalAllocationMon, reserveMon, paperSizing: jsonSafe(paperSizing) };
     const traderSigner = inspectLeverUpTraderSigner({ env });
     const authorized = traderSigner.status === "PASS" && traderSigner.matchesConfiguredTrader === true;
-    let status = authorized ? "PREFLIGHT_PASS_LIVE_ENABLED" : "BLOCKED_TRADER_SIGNER";
+    let status = authorized ? (liveMode ? "PREFLIGHT_PASS_LIVE_ENABLED" : "PREFLIGHT_PASS_LIVE_DISABLED") : "BLOCKED_TRADER_SIGNER";
     let reason = authorized
-      ? "Live market, collateral, tier, margin and slippage checks passed; entry is submitted through the LeverUp 1CT hosted agent."
-      : "The configured trader private key does not match the trader wallet. No transaction was signed or submitted.";
+      ? (liveMode
+        ? "Live market, collateral, tier, margin and slippage checks passed; entry is submitted through the LeverUp 1CT hosted agent."
+        : "Live market, tier, margin, balance and fee checks passed. Collateral and fee-token allowances are checked for live mode; the hosted-agent intent is locally signed only in dry-run, with no approval transaction or intent submission.")
+       : "The configured trader private key does not match the trader wallet. No transaction was signed or submitted.";
     let ledgerId = null, ledgerPersisted = false;
     try {
       const persist = dependencies.persistPreflight || persistLeverUpPreflight;
@@ -271,15 +278,50 @@ export async function prepareLeverUpAdvisorPlan({
         ledgerPersisted = true;
       }
     } catch (error) { console.error("LeverUp preflight D1 ledger write failed: " + errorMessage(error)); }
-    const coordination = authorized
-      ? await (dependencies.executeEntry || executeLeverUpEntry)({ env, db: env.DB, candidate, signalId, snapshot, plan, now, dependencies })
-      : { status: "NOT_RUN", submitted: false };
+    let dryRunSigning = traderSigner;
+    let coordination = { status: "NOT_RUN" };
+    if (authorized && dryRunMode) {
+      try {
+        dryRunSigning = await signIntentDryRun({
+          env, traderAddress, agentAddress, agentAuthorization: snapshot.agentAuthorization,
+          action: OneClickAction.MARKET_OPEN, nonce: plan.nonce, deadline: plan.deadline,
+          actionValues: plan.actionValues, feeToken: plan.feeToken, antiDdosFee: plan.antiDdosFee,
+          preflight: plan.preflight, now,
+        });
+      } catch (error) {
+        dryRunSigning = { status: "FAILED", reason: errorMessage(error) };
+      }
+      if (dryRunSigning.signed !== true) {
+        status = "BLOCKED_AGENT_SIGNER";
+        reason = "The hosted-agent key or its on-chain market-open authorization failed local 1CT signing validation.";
+      }
+      try {
+        const collateralToken = String(plan.actionValues?.[2] || "").toLowerCase();
+        const collateralState = snapshot.accountTokenStates?.[collateralToken];
+        if (!collateralState?.balance) throw new Error("COLLATERAL_BALANCE_NOT_AVAILABLE_FOR_DRY_RUN_RISK_CHECK");
+        const collateralBalanceMon = Number(BigInt(collateralState.balance)) / 1e18;
+        const entrySpendRaw = BigInt(plan.amountInRaw) + BigInt(plan.actionValues?.[10] || 0) +
+          (String(plan.feeToken || "").toLowerCase() === collateralToken ? BigInt(plan.antiDdosFee || 0) : 0n);
+        const entryBudgetMon = Number(plan.entryBudgetMon ?? (Number(entrySpendRaw) / 1e18));
+        const stopRiskMon = Number(plan.marginMonUsed) * Number(plan.selectedLeverage) * stopPct / 100;
+        coordination = await prepareLeverUpExecution({
+          signal: { id: signalId },
+          preflight: { status: "PREFLIGHT_PASS_LIVE_DISABLED", selectedLeverage: plan.selectedLeverage,
+            inferredLeverage, marginMonUsed: plan.marginMonUsed, entryBudgetMon, stopRiskMon, stopPct },
+          account: { collateralBalanceMon, openPositions: snapshot.indexedPositions || [], staleFeed: false },
+          portfolio: {}, paperSizing, env, store: env.CIEL_STATE, now,
+        });
+      } catch (error) { coordination = { status: "REJECTED", reason: errorMessage(error), risk: { reasons: ["PORTFOLIO_RISK_EVALUATION_FAILED"] } }; }
+    }
+    if (authorized && liveMode) {
+      coordination = await executeLeverUpEntry({ env, db: env.DB, candidate, signalId, snapshot, plan, now, dependencies });
+    }
     const record = result(status, reason, {
       account, ledgerId, ledgerPersisted, inferredLeverage, selectedLeverage: plan.selectedLeverage,
       tierMaxLeverage: plan.tierMaxLeverage, marginMonUsed: plan.marginMonUsed, notionalUsd: plan.notionalUsd,
       minimumMarginMon, venueMinimumMarginMon, reserveMon, totalAllocationMon, maxTradeMarginMon,
       minimumNotionalUsd, bufferedMinimumNotionalUsd, minimumNotionalBufferBps: configuredBufferBps,
-      minimumCollateralUsd, collateralRatio, coordination,
+      minimumCollateralUsd, collateralRatio, paperSizing: jsonSafe(paperSizing), dryRunSigning, coordination,
       estimatedProtocolCosts: plan.preflight?.estimatedProtocolCosts || null,
       preflight: plan.preflight || null, plan: jsonSafe(plan),
     });
@@ -291,8 +333,7 @@ export async function prepareLeverUpAdvisorPlan({
 }
 
 export function formatLeverUpAdvisorLine(record) {
-  if (!record) return "";
-  if (record.status === "DISABLED") return "";
+  if (!record) return "LeverUp: NOT CHECKED";
   const execution = record.coordination || {};
   const intent = execution.intentStatus || record.intentStatus || record.plan?.intentStatus || {};
   const executionStatus = String(execution.status || "").toUpperCase();
