@@ -40,9 +40,15 @@ assert.equal(withBookImbalance.closeScore, 1, "live must pass through the same f
 const cappedSamples = evaluateAdaptiveLeverUpExit({
   position, currentPriceRaw: raw(100),
   state: { history: history(Array.from({length:24},(_,i)=>100+i*0.01),1_000) },
-  now: 2_500_000, sampleLimit: 24,
+  now: 2_500_000, sampleLimit: 16,
 });
-assert.equal(cappedSamples.state.history.length, 16, "live adaptive history must use paper's 16-sample limit");
+assert.equal(cappedSamples.state.history.length, 16, "non-Limit-Reach live adaptive history must use paper's 16-sample limit");
+const limitReachSamples = evaluateAdaptiveLeverUpExit({
+  position, currentPriceRaw: raw(100),
+  state: { history: history(Array.from({length:24},(_,i)=>100+i*0.01),1_000) },
+  now: 2_500_000, sampleLimit: 24, trailProfile: "LIMIT_REACH",
+});
+assert.equal(limitReachSamples.state.history.length, 24, "Limit Reach must retain its previous 24-sample live behaviour");
 
 
 const limitReachTargetExtension = evaluateAdaptiveLeverUpExit({

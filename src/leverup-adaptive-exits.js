@@ -10,7 +10,7 @@ const adaptiveLeverUpPriceToRaw = (value) => {
   return BigInt(Math.max(1, Math.round(price * 1e18))).toString();
 };
 
-export function evaluateAdaptiveLeverUpExit({ position, currentPriceRaw, state = {}, now = Date.now(), sampleLimit = 16, sampleIntervalMs = 45_000, liquidityImbalance = false, trailProfile = "DEFAULT", targetPrice = 0 }) {
+export function evaluateAdaptiveLeverUpExit({ position, currentPriceRaw, state = {}, now = Date.now(), sampleLimit = 24, sampleIntervalMs = 45_000, liquidityImbalance = false, trailProfile = "DEFAULT", targetPrice = 0 }) {
   if (!position?.positionHash || !position?.entryPriceRaw || !currentPriceRaw) {
     return { action: "HOLD", reason: "ADAPTIVE_INPUT_INCOMPLETE", state };
   }
@@ -23,7 +23,7 @@ export function evaluateAdaptiveLeverUpExit({ position, currentPriceRaw, state =
     trailProfile,
     state, now, sampleIntervalMs,
     liquidityImbalance: liquidityImbalance === true,
-    sampleLimit: Math.max(8, Math.min(16, Number(sampleLimit) || 16)),
+    sampleLimit: Math.max(8, Math.min(24, Number(sampleLimit) || 24)),
   });
   const nextState = { ...(result.state || state) };
   if (result.action === "UPDATE_LEVELS" && result.targetExtended === true && Number(result.targetPrice) > 0) {
