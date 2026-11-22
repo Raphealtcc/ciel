@@ -130,8 +130,8 @@ const hypeCountertrend = evaluateSignalQuality({
     components: { return5mPct: -0.2423, return15mPct: -0.1091, return60mPct: 0.0313, trendProjection5mPct: 0.1206 } },
   market: { ...base.market, orderFlow: { status: "INSUFFICIENT", tradeCount: 52, tradeImbalance: -0.293 } },
 });
-assert.equal(hypeCountertrend.allowed, false);
-assert.ok(hypeCountertrend.vetoes.includes("COUNTERTREND_REVERSAL_LACKS_60M_TREND_BREAK"));
+assert.equal(hypeCountertrend.allowed, true, "a small 60m drift and modest fitted slope are uncertainty, not a strong reversal veto");
+assert.ok(!hypeCountertrend.vetoes.includes("COUNTERTREND_REVERSAL_LACKS_60M_TREND_BREAK"));
 
 const btcFlowConflict = evaluateSignalQuality({
   ...base,
