@@ -29,8 +29,12 @@ assert.ok(!adaptive.includes("liveEntrySubmittedThisCycle"), "the live-only one-
 
 assert.ok(live.includes("paperSizing.selectedMarginMon"));
 assert.ok(live.includes("paperSizing.leverage"));
-assert.ok(live.includes("paperSizing.tradeRiskBudgetMon"));
-assert.ok(live.includes("paperSizing.portfolioRiskBudgetMon"));
+assert.ok(live.includes("const desiredMarginMon = Number(paperSizing.selectedMarginMon)"));
+assert.ok(live.includes("const maxTradeMarginMon = Number(paperSizing.maxMarginMon)"));
+assert.ok(live.includes("const samePaperSymbolAlreadyOpen = paperSizing.sameSymbolAlreadyOpen === true"));
+// Risk caps are enforced by the coordinator, not duplicated in the advisor planner.
+assert.ok(entryExecution.includes("paperSizing?.tradeRiskBudgetMon"));
+assert.ok(entryExecution.includes("paperSizing?.portfolioRiskBudgetMon"));
 assert.ok(!live.includes("reviewed?.liveMarginMon"), "live must not use a separate AI margin");
 assert.ok(!live.includes('reviewed?.verdict !== "APPROVE" || technicalOnly'), "live must not add a second approval veto");
 assert.ok(!live.includes("BLOCKED_MAX_CONCURRENT_POSITIONS"), "live must not add a global position-count cap absent from paper");
