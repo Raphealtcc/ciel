@@ -755,7 +755,7 @@ export function evaluateLeverUpPositionAction({ position, currentPriceRaw, now =
 
 export function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptive = { action: "HOLD" }, protectionRepair = null, aiReview = null, aiCloseMinConfidence = 80 } = {}) {
   // Exchange hard stops and already-requested partial closes stay highest priority.
-  if (fixedAction.reason === "STOP_LOSS_TRIGGERED" || fixedAction.reason === "PROFIT_LOCKED_TRAILING_STOP" || fixedAction.action === "PARTIAL_CLOSE") return fixedAction;
+  if (fixedAction.reason === "STOP_LOSS_TRIGGERED" || fixedAction.reason === "PROFIT_LOCKED_TRAILING_STOP" || fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE") return fixedAction;
   if (protectionRepair?.action === "MARKET_CLOSE") return protectionRepair;
   if (adaptive?.action === "MARKET_CLOSE") {
     return {
@@ -1363,7 +1363,16 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       const liveStrategyKeys = [saved?.strategy, saved?.strategyName, candidate?.strategy, candidate?.strategyId, candidate?.strategyName, candidate?.strategyKey];
       const liveTrailProfile = liveStrategyKeys.some((value) => String(value || "").toUpperCase().includes("LIMIT_REACH")) ? "LIMIT_REACH" : "DEFAULT";
       const liveTargetPrice = liveTrailProfile === "LIMIT_REACH" ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : 0;
-      adaptive = evaluateAdaptiveLeverUpExit({ position, currentPriceRaw: latestPrice, state: adaptiveState || {}, now, trailProfile: liveTrailProfile, targetPrice: liveTargetPrice });
+      const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
+      const book = marketData.orderBooks?.[positionSymbol];
+      const bookFresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 180_000);
+      const bidSize = bookFresh ? Number(book.bid_size) || 0 : 0;
+      const askSize = bookFresh ? Number(book.ask_size) || 0 : 0;
+      const liquidityImbalance = bidSize > 0 && askSize > 0 &&
+        (position.isLong ? bidSize / askSize < 0.35 : askSize / bidSize < 0.35);
+      adaptive = evaluateAdaptiveLeverUpExit({ position, currentPriceRaw: latestPrice, state: adaptiveState || {}, now,
+        sampleLimit: 16, sampleIntervalMs: 45_000, liquidityImbalance,
+        trailProfile: liveTrailProfile, targetPrice: liveTargetPrice });
       if (adaptive?.state && env?.CIEL_STATE?.put) {
         await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(adaptive.state), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
       }
@@ -1414,8 +1423,14 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     if (aiReview.status === "REVIEWED") aiReviewed++;
     if (aiReview.status === "FAILED" && aiReviewFailures.length < 3) aiReviewFailures.push(String(aiReview.reason || "GEMINI_REVIEW_FAILED").slice(0, 180));
     const aiCloseMinConfidence = Math.max(60, Math.min(100, Number(env?.GEMINI_POSITION_CLOSE_MIN_CONFIDENCE || 80)));
-    // Hard SL/TP triggers outrank repair, adaptive exits and every other review.
-    const action = selectLeverUpPositionAction({ fixedAction, adaptive, protectionRepair, aiReview, aiCloseMinConfidence });
+    // Match paper's expiry review: close an expired position only when the adaptive
+    // deterioration score is at least four and the current move is adverse.
+    const maxHoldAdverseClose = fixedAction.maxHoldReached === true &&
+      Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.favourablePct ?? 0) < 0;
+    const action = selectLeverUpPositionAction({
+      fixedAction: maxHoldAdverseClose ? { ...fixedAction, action: "MARKET_CLOSE", reason: "MAX_HOLD_ADVERSE_CLOSE" } : fixedAction,
+      adaptive, protectionRepair, aiReview, aiCloseMinConfidence,
+    });
     if (action.reverseConfirmed === true && !action.reverseSide) action.reverseSide = position.isLong ? "SHORT" : "LONG";
     if (action.reason === "GEMINI_POSITION_CLOSE_CONFIRMED") aiCloseSignals++;
     if (db?.prepare) {
