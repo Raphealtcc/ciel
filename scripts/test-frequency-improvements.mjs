@@ -11,7 +11,7 @@ assert.ok(pull.includes("m5[m5.length-2].c"));
 assert.ok(pull.includes("stopPct<=0.45"));
 const e=worker.indexOf("__name(analyzeCoreTrendContinuation",c);
 const trend=worker.slice(c,e);
-assert.ok(trend.includes("breakout.v>=averageVolume*0.80"));
+assert.ok(trend.includes("breakout.v>=averageVolume*1.01"));
 assert.ok(trend.includes("(higherHighs||higherLows)")&&trend.includes("(lowerHighs||lowerLows)"));
 assert.ok(trend.includes("stopPct<=0.45"));
 assert.ok(!worker.includes("pullbackDirectionSubmittedThisCycle"));

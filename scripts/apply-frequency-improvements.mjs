@@ -35,7 +35,7 @@ patchFunction("analyzeTrendPullbackEntry", [
   ["latest.c<previous.l","latest.c<previous.c","short reclaim"],
 ]);
 patchFunction("analyzeCoreTrendContinuation", [
-  ["breakout.v>=averageVolume*1.05&&last.v>=averageVolume*0.65","breakout.v>=averageVolume*0.80&&last.v>=averageVolume*0.55","breakout volume"],
+  ["breakout.v>=averageVolume*1.05&&last.v>=averageVolume*0.65","breakout.v>=averageVolume*1.01&&last.v>=averageVolume*0.55","breakout volume"],
   ["higherHighs&&higherLows","(higherHighs||higherLows)","long swing structure"],
   ["lowerHighs&&lowerLows","(lowerHighs||lowerLows)","short swing structure"],
   ["rsi>=52&&rsi<=76&&histogram>0&&histogram>=priorHistogram","rsi>=50&&rsi<=80&&histogram>0","long momentum"],
