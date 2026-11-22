@@ -36,9 +36,9 @@ assert.ok(!live.includes('reviewed?.verdict !== "APPROVE" || technicalOnly'), "l
 assert.ok(!live.includes("BLOCKED_MAX_CONCURRENT_POSITIONS"), "live must not add a global position-count cap absent from paper");
 
 const entryExecution = coordinator.slice(coordinator.indexOf("export async function executeLeverUpEntry("), coordinator.indexOf("export async function reconcileLeverUpIntent"));
-assert.ok(entryExecution.includes("paperSizing.riskBudgetMon"));
-assert.ok(entryExecution.includes("paperSizing.tradeRiskBudgetMon"));
-assert.ok(entryExecution.includes("paperSizing.portfolioRiskBudgetMon"));
+assert.ok(entryExecution.includes("paperSizing?.riskBudgetMon"));
+assert.ok(entryExecution.includes("paperSizing?.tradeRiskBudgetMon"));
+assert.ok(entryExecution.includes("paperSizing?.portfolioRiskBudgetMon"));
 const liveManager = coordinator.slice(coordinator.indexOf("export async function runLeverUpPositionManager("));
 assert.ok(liveManager.includes("sampleLimit: isLimitReachPosition ? 24 : 16, sampleIntervalMs: 45_000"), "live non-Limit-Reach exit must use paper sample count and interval");
 assert.ok(liveManager.includes("liquidityImbalance"), "live adaptive exit must use paper-equivalent fresh-book imbalance");
