@@ -65,7 +65,7 @@ assert.ok(source.includes('const trendEntryMarketSet = new Set(["BTC","ETH","SOL
 assert.ok(!source.includes("signal.confidence >= minimumConfidence"));
 assert.ok(!source.includes("scalp.confidence >= minimumConfidence"));
 assert.ok(!source.includes("continuation.confidence >= minimumConfidence"));
-assert.ok(source.includes("Math.max(0.03, candidate.stopPct * 0.10)"));
+assert.ok(source.includes("Math.max(0.08, candidate.stopPct * 0.30)"));
 assert.ok(source.includes("stronglyOpposed"));
 assert.ok(source.includes('candidate.mode === "TREND_HOLD"'));
 assert.ok(source.includes("candidate.rsi < 10") && source.includes("candidate.rsi > 90"));
