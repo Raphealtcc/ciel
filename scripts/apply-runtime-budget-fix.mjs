@@ -69,7 +69,7 @@ console.log("Applied runtime budget fix: cache empty intraday history in KV");
 
 // Repeated market-quality and positioning rejections were inserting an audit row every
 // minute before review cooldowns were set. Throttle these diagnostic rows in KV.
-const helperAnchor = "let liveEntrySubmittedThisCycle=false,proposalCountThisCycle=0;";
+const helperAnchor = "let proposalCountThisCycle=0;";
 const helper = helperAnchor + '\n  const persistRejectedAudit=async(reasonKey,write)=>{\n    const key="ciel:advisor:audit-throttle:v1:"+reasonKey;\n    const previous=Number(await env.CIEL_STATE.get(key).catch(()=>0));\n    if(previous&&now-previous<15*60*1000)return false;\n    await env.CIEL_STATE.put(key,String(now),{expirationTtl:3600}).catch(()=>void 0);\n    await write();\n    return true;\n  };';
 once(helperAnchor, helper, "add KV-only 15m rejection-audit throttle");
 

@@ -27,6 +27,29 @@ assert.equal(hardStop.action, "MARKET_CLOSE");
 assert.equal(hardStop.reason, "HARD_STOP_TRIGGERED");
 const noFixedTargetExit=evaluateAdaptiveLeverUpExit({position:{...position,takeProfitRaw:"0"},currentPriceRaw:raw(104),state:{history:history([100,101,102,103]),highWaterPrice:103},now:601_000});
 assert.notEqual(noFixedTargetExit.reason,"TAKE_PROFIT_TRIGGERED","dynamic manager must not close on suggested target");
+const neutralHistory = history([100,100,100,100,100,100,100,100],1_000);
+const withoutBookImbalance = evaluateAdaptiveLeverUpExit({
+  position, currentPriceRaw: raw(100), state: { history: neutralHistory }, now: 481_000,
+});
+const withBookImbalance = evaluateAdaptiveLeverUpExit({
+  position, currentPriceRaw: raw(100), state: { history: neutralHistory }, now: 481_000,
+  liquidityImbalance: true,
+});
+assert.equal(withoutBookImbalance.closeScore, 0);
+assert.equal(withBookImbalance.closeScore, 1, "live must pass through the same fresh-book imbalance signal as paper");
+const cappedSamples = evaluateAdaptiveLeverUpExit({
+  position, currentPriceRaw: raw(100),
+  state: { history: history(Array.from({length:24},(_,i)=>100+i*0.01),1_000) },
+  now: 2_500_000, sampleLimit: 16,
+});
+assert.equal(cappedSamples.state.history.length, 16, "non-Limit-Reach live adaptive history must use paper's 16-sample limit");
+const limitReachSamples = evaluateAdaptiveLeverUpExit({
+  position, currentPriceRaw: raw(100),
+  state: { history: history(Array.from({length:24},(_,i)=>100+i*0.01),1_000) },
+  now: 2_500_000, sampleLimit: 24, trailProfile: "LIMIT_REACH",
+});
+assert.equal(limitReachSamples.state.history.length, 24, "Limit Reach must retain its previous 24-sample live behaviour");
+
 
 const limitReachTargetExtension = evaluateAdaptiveLeverUpExit({
   position: { ...position, takeProfitRaw: "0", stopLossRaw: raw(98) },

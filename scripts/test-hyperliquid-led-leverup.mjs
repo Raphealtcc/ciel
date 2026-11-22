@@ -17,6 +17,9 @@ assert.ok(!scheduled.includes("fetchLeverUpPairs("), "scheduled path must not fe
 assert.ok(!scheduled.includes("const active = await env.DB.prepare"), "position manager must not be gated by CIEL entry-ledger records");
 assert.ok(scheduled.includes("runLeverUpPositionManager("), "position manager must run for real open positions");
 assert.ok(scheduled.includes("hyperliquidMarketData: marketSnapshot"), "live manager must consume persistent Hyperliquid snapshot");
+assert.ok(scheduled.includes("let marketSnapshot = null;"), "market snapshot must be declared in the shared scheduled-handler scope");
+assert.ok(scheduled.includes("marketSnapshot = await marketResponse.json()"), "feed response must assign the shared market snapshot");
+assert.ok(!scheduled.includes("const marketSnapshot = await marketResponse.json()"), "market snapshot must not be block-scoped inside the feed try block");
 assert.ok(scheduled.includes("Run the live position manager every scheduled minute"), "position manager must be scheduled every minute even without an entry ledger row");
 assert.ok(scheduled.includes("status: \"STARTED\""), "position manager must persist a start marker before live monitoring");
 assert.ok(scheduled.includes("position-manager:last-error"), "position manager failures must be persisted for diagnosis");
@@ -27,7 +30,9 @@ const advisorStart = source.indexOf("async function runAdvisorCycle");
 const advisorEnd = source.indexOf("async function manageOpenPositions", advisorStart);
 const advisor = source.slice(advisorStart, advisorEnd);
 const leverUpAdvisor = await readFile("src/leverup-advisor.js", "utf8");
-assert.ok(leverUpAdvisor.includes('reviewed?.verdict !== "APPROVE" || technicalOnly'), "LeverUp preflight helper must require a fully approved non-technical-only candidate");
+assert.ok(leverUpAdvisor.includes("paperSizing.selectedMarginMon"), "preflight must use paper-selected margin");
+assert.ok(leverUpAdvisor.includes("paperSizing.leverage"), "preflight must use paper-selected leverage");
+assert.ok(!leverUpAdvisor.includes('reviewed?.verdict !== "APPROVE" || technicalOnly'), "preflight must not apply an additional live-only approval veto");
 assert.ok(advisor.includes("prepareLeverUpAdvisorPlan({ env, candidate, reviewed"), "candidate preflight call must remain in advisor pipeline");
 
 const managerPatcher = await readFile("scripts/apply-active-position-manager.mjs", "utf8");

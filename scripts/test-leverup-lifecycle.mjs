@@ -44,7 +44,6 @@ class FakeD1 {
         if (sql.startsWith("INSERT INTO leverup_execution_intents")) {
           const [signal_id,idempotency_key,pair_base,action,requested_leverage,margin_mon,notional_usd,payload_json,created_at_ms,updated_at_ms] = values;
           if (db.rows.has(signal_id) || [...db.rows.values()].some((r) => r.idempotency_key === idempotency_key)) throw new Error("UNIQUE constraint failed");
-          if (Number(action) === 0 && [...db.rows.values()].filter((r) => Number(r.action) === 0 && ["PREPARED","UNCERTAIN","SUBMITTED","PENDING","EXECUTED"].includes(r.status)).length >= 2) throw new Error("LEVERUP_MAX_TWO_ACTIVE_ENTRIES");
           db.rows.set(signal_id,{signal_id,idempotency_key,status:"PREPARED",pair_base,action,requested_leverage,margin_mon,notional_usd,payload_json,created_at_ms,updated_at_ms});
           return { meta: { changes: 1 } };
         }
@@ -113,10 +112,10 @@ assert.equal(second.submitted, true);
 assert.equal(approvalCalls, 2);
 assert.equal(submitCalls, 2);
 const third = await submitLeverUpIntent({ ...args, signalId: "ciel-signal-003" });
-assert.equal(third.status, "ENTRY_SLOT_RESERVED");
-assert.equal(third.blockedByActiveEntry, true);
-assert.equal(approvalCalls, 2, "third entry must not trigger approvals");
-assert.equal(submitCalls, 2, "third entry must not reach the hosted relayer");
+assert.equal(third.status, "SUBMITTED", "a third distinct entry must not be blocked by a global count cap");
+assert.equal(third.submitted, true);
+assert.equal(approvalCalls, 3, "third distinct entry may proceed through the normal approval check");
+assert.equal(submitCalls, 3, "third distinct entry may proceed through the idempotent hosted-relayer path");
 
 const failedReconciliation = await reconcilePendingLeverUpIntents({
   env, db, now: Date.now(),
@@ -125,10 +124,11 @@ const failedReconciliation = await reconcilePendingLeverUpIntents({
     fetchOpenPositions: async () => [],
   },
 });
-assert.equal(failedReconciliation.rejected, 2, "both submitted live-entry intents must be reconciled independently");
+assert.equal(failedReconciliation.rejected, 3, "all submitted live-entry intents must be reconciled independently");
 assert.equal(db.rows.get(args.signalId).status, "REJECTED");
 assert.match(db.rows.get(args.signalId).last_error, /price acceptable/);
 assert.equal(db.rows.get("ciel-signal-002").status, "REJECTED");
+assert.equal(db.rows.get("ciel-signal-003").status, "REJECTED");
 
 const finalQuoteDb = new FakeD1();
 let submittedWithFinalQuote = null;
@@ -216,7 +216,7 @@ assert.equal(dryRunLedger.orderSubmitted, false);
 assert.equal(dryRunLedger.intentClaimed, true);
 assert.equal(dryRunLedger.duplicateBlocked, true);
 assert.equal(dryRunLedger.statusReconciled, true);
-assert.equal(db.rows.size, 2, "diagnostic intent must be deleted after verification; the two live-entry lifecycle rows remain");
+assert.equal(db.rows.size, 3, "diagnostic intent must be deleted after verification; the three distinct live-entry lifecycle rows remain");
 
 assert.equal(leverUpTradeInstanceId({ signalId: "entry-A", positionHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }), "entry-A");
 assert.equal(leverUpTradeInstanceId({ signalId: "entry-B", positionHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }), "entry-B",
