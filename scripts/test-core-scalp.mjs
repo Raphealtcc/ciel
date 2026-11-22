@@ -78,7 +78,8 @@ const pullback = [
 for (let j=0;j<pullback.length;j++) Object.assign(validLong[25+j],pullback[j]);
 const longSignal = analyze("BTC",validLong,five,now);
 assert.ok(longSignal, "valid closed-candle long pullback/reclaim should trigger");
-assert.equal(longSignal.side,"LONG");\nassert.equal(analyze("BTC",validLong,five,now,"SHORT"),null,"a long-only setup must not be relabelled as a short when the opposite side is evaluated");
+assert.equal(longSignal.side,"LONG");
+assert.equal(analyze("BTC",validLong,five,now,"SHORT"),null,"a long-only setup must not be relabelled as a short when the opposite side is evaluated");
 assert.equal(longSignal.mode,"CORE_PULLBACK_SCALP");
 assert.ok(longSignal.stopPct>0 && longSignal.stopPct<=0.45, "long stop must fit the risk ceiling");
 
@@ -113,7 +114,8 @@ const mirror = (rows) => rows.map((c) => ({
 }));
 const shortSignal = analyze("SOL", mirror(validLong), mirror(five), now);
 assert.ok(shortSignal, "valid closed-candle short pullback/reclaim should trigger");
-assert.equal(shortSignal.side, "SHORT");\nassert.equal(analyze("SOL",validLong,five,now,"SHORT"),null,"a long-only setup must not leak into the short candidate pass");
+assert.equal(shortSignal.side, "SHORT");
+assert.equal(analyze("SOL",validLong,five,now,"SHORT"),null,"a long-only setup must not leak into the short candidate pass");
 assert.equal(shortSignal.mode, "CORE_PULLBACK_SCALP");
 assert.ok(shortSignal.stopPct > 0 && shortSignal.stopPct <= 0.45, "short stop must fit the risk ceiling");
 const thinVolume = validLong.map(c=>({...c}));
