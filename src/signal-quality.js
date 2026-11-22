@@ -212,10 +212,10 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
   if (!regime.allowed) vetoes.push(regime.reason);
 
   let score = Math.round(components.reduce((sum, item) => sum + item.score, 0));
-  let threshold = strategy.includes("SWING_REVERSAL") ? 78 :
-    strategy.includes("LEVEL_SWEEP") ? 78 :
-    strategy.includes("PULLBACK") ? 76 :
-    strategy.includes("CONTINUATION") ? 76 : 76;
+  let threshold = strategy.includes("SWING_REVERSAL") ? 74 :
+    strategy.includes("LEVEL_SWEEP") ? 74 :
+    strategy.includes("PULLBACK") ? 72 :
+    strategy.includes("CONTINUATION") ? 72 : 74;
   // Missing statistical forecasts lower the evidence score, but should not veto an otherwise valid technical setup by themselves.
   if (medianReturnPct === null) threshold = Math.max(70, threshold - 5);
   const learned = strategyStats?.[String(candidate?.strategy || "")];
