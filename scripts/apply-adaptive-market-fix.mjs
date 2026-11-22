@@ -103,9 +103,12 @@ const newCandidateBuild = `    const beforeCount = candidates.length;
       if (!candles || candles.one.length < 25 || candles.five.length < 40) {
         scanDiagnostics.push({symbol:sym,strategy:"TREND_PULLBACK_ENTRY",reason:"INSUFFICIENT_CLOSED_CANDLE_HISTORY"});
       } else {
-        const scalp = analyzeTrendPullbackEntry(sym,candles.one,candles.five,now);
-        if (scalp) candidates.push(scalp);
-        else scanDiagnostics.push({symbol:sym,strategy:"TREND_PULLBACK_ENTRY",reason:"PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE"});
+        const scalpCandidateStart = candidates.length;
+        for (const side of ["LONG","SHORT"]) {
+          const scalp = analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side);
+          if (scalp) candidates.push(scalp);
+        }
+        if (candidates.length === scalpCandidateStart) scanDiagnostics.push({symbol:sym,strategy:"TREND_PULLBACK_ENTRY",reason:"PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE"});
       }
       if (!candles || candles.five.length < 40) {
         scanDiagnostics.push({symbol:sym,strategy:"TREND_BREAKOUT_RETEST",reason:"INSUFFICIENT_CLOSED_5M_HISTORY"});
