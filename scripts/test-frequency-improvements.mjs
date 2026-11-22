@@ -25,7 +25,7 @@ assert.ok(worker.includes("sizingLimits.remainingPortfolioRiskMon"));
 assert.ok(worker.includes("paperCash + 1e-9 < sizingMinimumMargin"));
 assert.ok(!worker.includes("sharedVenueSizingEligible"));
 const base={
- candidate:{symbol:"BTC",side:"LONG",entry:100,stopPct:0.25,targetPct:0.5,strategy:"5M_TREND_CONTINUATION+BREAKOUT_RETEST",mode:"TREND_HOLD",holdMinutes:180,regime:"TREND_UP",scoreComponents:["5M_EMA_TREND","5M_HIGHER_HIGHS_HIGHER_LOWS","5M_MACD_MOMENTUM","5M_RSI_MOMENTUM","5M_BREAKOUT_RETEST","5M_VOLUME_CONFIRMATION"]},
+ candidate:{symbol:"BTC",side:"LONG",entry:100,stopPct:0.25,targetPct:0.5,strategy:"5M_TREND_CONTINUATION+BREAKOUT_RETEST",mode:"TREND_HOLD",holdMinutes:180,regime:"TREND_UP",scoreComponents:["5M_EMA_TREND","5M_RANGE_BREAKOUT","5M_BREAKOUT_RETEST","VOLUME_CONFIRMATION"]},
  forecast:{available:true,medianReturnPct:0.22,components:{return5mPct:0.15,return15mPct:0.22,return60mPct:0.35}},
  market:{spreadBps:3,topDepthUsd:8000,volume:5000000,funding:0.00001,premiumBps:2,oiChangePct:4},
  eventIntel:{marketImpact:"NEUTRAL"}
