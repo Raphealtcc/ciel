@@ -114,8 +114,8 @@ assert.throws(() => buildBudgetedLeverUpPlan({
 assert.equal(collateral50({ leverage: 75, minimumNotionalUsd: 40 }), 0.66);
 assert.throws(() => collateral50({ leverage: 25, minimumNotionalUsd: 20 }), /SCHEDULE_INPUT_INVALID/);
 
-let snapshotReads = 0, executeEntryCalls = 0, kvWrites = 0;
-const idleState = { get: async () => null, put: async () => { kvWrites++; } };
+let snapshotReads = 0, executeEntryCalls = 0, kvWrites = 0, controlReads = 0;
+const idleState = { get: async () => { controlReads++; return null; }, put: async () => { kvWrites++; } };
 const idleDependencies = {
   ...dependencies,
   readSnapshot: async (args) => { snapshotReads++; return baseSnapshot(args.collateralRatio); },
@@ -129,6 +129,7 @@ assert.equal(idle.status, "DISABLED");
 assert.equal(idle.liveExecutionEnabled, false);
 assert.equal(snapshotReads, 0, "live-off cycles must not query LeverUp RPC/account state");
 assert.equal(kvWrites, 0, "live-off cycles must not persist preflight data");
+assert.equal(controlReads, 0, "an active kill switch skips even the two live-control reads");
 
 const deniedState = {
   get: async (key) => key === "ciel:control:live-enabled" ? "true" : "false",

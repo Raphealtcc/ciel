@@ -115,19 +115,20 @@ async function savePreflight(env, signalId, record) {
 export async function prepareLeverUpAdvisorPlan({
   env, candidate, reviewed, signalId, now = Date.now(), technicalOnly = false, dependencies = {},
 }) {
-  const [liveOverride, liveEntryOverride] = env?.CIEL_STATE && typeof env.CIEL_STATE.get === "function"
+  const killSwitchOpen = String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
+  const [liveOverride, liveEntryOverride] = killSwitchOpen && env?.CIEL_STATE && typeof env.CIEL_STATE.get === "function"
     ? await Promise.all([env.CIEL_STATE.get("ciel:control:live-enabled"), env.CIEL_STATE.get("ciel:control:live-entry-enabled")])
     : [null, null];
   const liveConfigured = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true";
-  const liveMode = liveConfigured && liveOverride === "true" && liveEntryOverride === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
+  const liveMode = killSwitchOpen && liveConfigured && liveOverride === "true" && liveEntryOverride === "true";
   const result = (status, reason, extra = {}) => ({
     schemaVersion: 1, signalId: String(signalId || ""),
     symbol: String(candidate?.symbol || "").toUpperCase(), status, reason, checkedAt: now,
-    executionMode: liveMode ? "LIVE_GATED" : "DRY_RUN_ONLY",
+    executionMode: liveMode ? "LIVE_GATED" : "DISABLED",
     liveExecutionEnabled: liveMode, killSwitchEnabled: !liveMode, ...extra,
   });
-  if (!liveMode) return result("DISABLED", "LeverUp preflight is idle while live entry is disabled; paper trading runs independently.");
   if (!candidate?.symbol) return result("BLOCKED", "CIEL candidate symbol is missing.");
+  if (!liveMode) return result("DISABLED", "LeverUp preflight is idle while live entry is disabled; paper trading runs independently.");
   if (candidate?.confidence != null && !isRecommendationScoreEligible(Number(candidate.confidence) * 100)) {
     return result("BLOCKED_INVALID_SCORE",
       "CIEL technical score must be a finite value from 0 to 100; no minimum score is imposed.",
@@ -249,17 +250,15 @@ export async function prepareLeverUpAdvisorPlan({
     const entrySpendRaw = BigInt(builtPlan.amountInRaw || 0) + BigInt(builtPlan.actionValues?.[10] || 0) +
       (feeTokenForBudget === collateralToken.toLowerCase() ? BigInt(builtPlan.antiDdosFee || 0) : 0n);
     const entryBudgetMon = Number(entrySpendRaw) / 1e18;
-    if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
+    if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_PLAN_MISMATCH");
     const plan = { ...builtPlan, entryBudgetMon, entryBudgetCeilingMon: maxTradeMarginMon,
       maxTradeMarginMon, totalAllocationMon, reserveMon };
     const traderSigner = inspectLeverUpTraderSigner({ env });
     const authorized = traderSigner.status === "PASS" && traderSigner.matchesConfiguredTrader === true;
     let status = authorized ? "PREFLIGHT_PASS_LIVE_ENABLED" : "BLOCKED_TRADER_SIGNER";
     let reason = authorized
-      ? (liveMode
-        ? "Live market, collateral, tier, margin and slippage checks passed; entry is submitted through the LeverUp 1CT hosted agent."
-        : "Live market, tier, margin, balance and fee checks passed. Collateral and fee-token allowances are checked for live mode; the hosted-agent intent is locally signed only in dry-run, with no approval transaction or intent submission.")
-       : "The configured trader private key does not match the trader wallet. No transaction was signed or submitted.";
+      ? "Live market, collateral, tier, margin and slippage checks passed; entry is submitted through the LeverUp 1CT hosted agent."
+      : "The configured trader private key does not match the trader wallet. No transaction was signed or submitted.";
     let ledgerId = null, ledgerPersisted = false;
     try {
       const persist = dependencies.persistPreflight || persistLeverUpPreflight;
