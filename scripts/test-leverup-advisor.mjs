@@ -198,7 +198,7 @@ assert.equal(oneExistingPosition.coordination.status, "DRY_RUN_APPROVED",
 const atPositionLimit = await prepareLeverUpAdvisorPlan({
   env: { ...env }, candidate, reviewed, paperSizing,
   signalId: "SIG-TWO-OPEN", now: 1_800_000_000_000,
-  dependencies: { readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio),
+  dependencies: { ...dependencies, readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio),
     indexedPositions: [{ positionHash: "0xabc" }, { positionHash: "0xdef" }] }) },
 });
 assert.equal(atPositionLimit.status, "PREFLIGHT_PASS_LIVE_DISABLED", "distinct symbols must not trigger a live-only global count cap");
