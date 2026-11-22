@@ -331,7 +331,8 @@ const priorReviewStart = source.indexOf("    const priorReviewSql = candidate.mo
 const qualityReadAt = source.indexOf("    const quality = await getMarketEvidence(env, candidate.symbol, now, liveEvidence?.[candidate.symbol]);", priorReviewStart);
 if (priorReviewStart < 0 || qualityReadAt <= priorReviewStart) throw new Error("Could not locate the mode-specific advisor cooldown query.");
 const kvCooldown = [
-  '    const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");',\n  '    const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:trend:" + candidate.symbol : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;',
+  '    const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");',
+  '    const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:trend:" + candidate.symbol : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;',
   '    const priorReviewAt = Number(await env.CIEL_STATE.get(reviewCooldownKey)) || 0;',
   '    if (candidate.reversalRequestId) {',
   '      const reversalReviewCooldownKey = "ciel:advisor:review:reversal:" + candidate.reversalRequestId;',
