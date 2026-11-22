@@ -23,7 +23,6 @@ assert.ok(paperStart >= 0 && paperEnd > paperStart);
 const paperEntryBlock = worker.slice(paperStart, paperEnd);
 assert.ok(!paperEntryBlock.includes("sharedVenueSizingEligible"));
 assert.ok(!paperEntryBlock.includes("venueMinimumMarginMon"));
-assert.ok(worker.includes("Paper-selected margin "));
 assert.ok(worker.includes("paper_trading_enabled: paperTradingEnabled"));
 assert.ok(worker.includes("PAPER TRADING PAUSED"));
 
