@@ -38,7 +38,8 @@ const candidate = { symbol: "BTC", side: "LONG", confidence: 0.82, stopPct: 0.4,
 const advisorSource = await readFile(new URL("../src/leverup-advisor.js", import.meta.url), "utf8");
 assert.ok(advisorSource.includes("Number(plan.marginMonUsed) * Number(plan.selectedLeverage) * stopPct / 100"),
   "LeverUp stop-risk must include the actual leverage multiplier");
-const reviewed = { verdict: "APPROVE", paperMarginMon: 1, liveMarginMon: 12 };
+const reviewed = { verdict: "APPROVE", paperMarginMon: 12.2, liveMarginMon: 1 };
+const paperSizing = { feasible: true, selectedMarginMon: 12.2, minMarginMon: 12.0813, maxMarginMon: 12.5, leverage: 100, availableBalanceMon: 100, startingBalanceMon: 100, openRiskMon: 0, tradeRiskBudgetMon: 5, portfolioRiskBudgetMon: 10, riskBudgetMon: 5, sameSymbolAlreadyOpen: false };
 let seenPlanArgs = null, seenPersist = null;
 const dependencies = {
   readSnapshot: async ({ collateralRatio }) => baseSnapshot(collateralRatio),
@@ -114,12 +115,12 @@ assert.equal(collateral50({ leverage: 75, minimumNotionalUsd: 40 }), 0.66);
 assert.throws(() => collateral50({ leverage: 25, minimumNotionalUsd: 20 }), /SCHEDULE_INPUT_INVALID/);
 
 const ready = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate, reviewed,
+  env: { ...env }, candidate, reviewed, paperSizing,
   signalId: "SIG-READY", now: 1_800_000_000_000, dependencies,
 });
 assert.equal(ready.status, "PREFLIGHT_PASS_LIVE_DISABLED");
 const lowScoreReady = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate: { ...candidate, confidence: 0.01 }, reviewed,
+  env: { ...env }, candidate: { ...candidate, confidence: 0.01 }, reviewed, paperSizing,
   signalId: "SIG-LOW-SCORE", now: 1_800_000_000_001, dependencies,
 });
 assert.equal(lowScoreReady.status, "PREFLIGHT_PASS_LIVE_DISABLED",
@@ -147,17 +148,10 @@ assert.ok(Math.abs(ready.venueMinimumMarginMon - (0.23 / 0.019038)) < 1e-6,
   "100x minimum collateral must convert the $0.23 target using the fresh MON/USD oracle");
 assert.ok(Math.abs(ready.minimumMarginMon - (0.23 / 0.019038)) < 1e-6,
   "the 100x minimum collateral must be exactly the configured $0.23 target; the legacy generic margin floor must not override it");
-const expectedLiveMarginMon = Math.max(12, ready.minimumMarginMon);
-assert.equal(seenPlanArgs.desiredMarginMon, Math.ceil(ready.minimumMarginMon * 1e8) / 1e8,
-  "minimum margin passed to the plan must round upward to avoid floating-point underfunding");
-assert.ok(Math.abs(seenPlanArgs.desiredMarginMon - expectedLiveMarginMon) < 1e-9,
-  "LeverUp must use its independent live margin proposal, clamped only to the venue minimum collateral");
-assert.ok(seenPlanArgs.desiredMarginMon > reviewed.paperMarginMon,
-  "LeverUp sizing must not inherit the smaller paper margin");
-assert.ok(Math.abs(seenPlanArgs.maxTradeMarginMon - (0.45649175 / 0.019038)) < 1e-6,
-  "live margin ceiling must convert the fixed USD cap using the fresh MON/USD oracle");
-assert.ok(Math.abs(seenPlanArgs.reserveMon - (0.45649175 / 0.019038)) < 1e-6);
-assert.ok(Math.abs(ready.totalAllocationMon - (0.9129835 / 0.019038)) < 1e-6);
+assert.equal(seenPlanArgs.desiredMarginMon, paperSizing.selectedMarginMon, "live must use the exact paper-selected margin");
+assert.equal(seenPlanArgs.maxTradeMarginMon, paperSizing.maxMarginMon, "live max margin must come from paper sizing");
+assert.equal(seenPlanArgs.reserveMon, 0, "a separate LeverUp reserve must not shrink paper-sized margin");
+assert.equal(ready.totalAllocationMon, paperSizing.startingBalanceMon);
 assert.ok(seenPlanArgs.stopLossPriceRaw > 0n, "emergency stop remains on live position");
 assert.equal(seenPlanArgs.takeProfitPriceRaw, 0n, "Telegram target is advisory; no fixed TP is submitted");
 assert.equal(seenPersist.options.decision, "PASS");
@@ -165,7 +159,7 @@ assert.equal(ready.ledgerPersisted, true);
 
 const liveWithoutExplicitEntryGrant = await prepareLeverUpAdvisorPlan({
   env: { ...env, LEVERUP_LIVE_TRADING: "true", LEVERUP_KILL_SWITCH: "false" },
-  candidate, reviewed, signalId: "SIG-LIVE-NO-D1-GRANT",
+  candidate, reviewed, paperSizing, signalId: "SIG-LIVE-NO-D1-GRANT",
   now: 1_800_000_000_000, dependencies,
 });
 assert.equal(liveWithoutExplicitEntryGrant.status, "BLOCKED_SAFETY_CONFIGURATION",
@@ -186,13 +180,13 @@ assert.ok(formatLeverUpAdvisorLine(ready).length <= 100,
 
 const below50 = await prepareLeverUpAdvisorPlan({
   env: { ...env }, candidate: { ...candidate, leverage: 25 },
-  reviewed, signalId: "SIG-25", now: 1_800_000_000_000, dependencies,
+  reviewed, paperSizing, signalId: "SIG-25", now: 1_800_000_000_000, dependencies,
 });
-assert.equal(below50.status, "BLOCKED_PREFLIGHT");
-assert.match(below50.reason, /BELOW_50X/);
+assert.equal(below50.status, "PREFLIGHT_PASS_LIVE_DISABLED", "paper-selected leverage controls live preflight");
+assert.equal(below50.selectedLeverage, paperSizing.leverage);
 
 const oneExistingPosition = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate, reviewed,
+  env: { ...env }, candidate, reviewed, paperSizing,
   signalId: "SIG-ONE-OPEN", now: 1_800_000_000_000,
   dependencies: { ...dependencies, readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio), indexedPositions: [{ positionHash: "0xabc" }] }) },
 });
@@ -202,17 +196,20 @@ assert.equal(oneExistingPosition.coordination.status, "DRY_RUN_APPROVED",
   "portfolio risk checks must allow one existing position when the concurrency limit is two");
 
 const atPositionLimit = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate, reviewed,
+  env: { ...env }, candidate, reviewed, paperSizing,
   signalId: "SIG-TWO-OPEN", now: 1_800_000_000_000,
   dependencies: { readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio),
     indexedPositions: [{ positionHash: "0xabc" }, { positionHash: "0xdef" }] }) },
 });
-assert.equal(atPositionLimit.status, "BLOCKED_MAX_CONCURRENT_POSITIONS");
-assert.equal(atPositionLimit.maxConcurrentPositions, 2,
-  "the configured two-position limit must remain enforced");
+assert.equal(atPositionLimit.status, "PREFLIGHT_PASS_LIVE_DISABLED", "distinct symbols must not trigger a live-only global count cap");
+const sameSymbolAlreadyOpen = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate, reviewed, paperSizing, signalId: "SIG-SAME-SYMBOL", now: 1_800_000_000_000,
+  dependencies: { readSnapshot: async ({ collateralRatio }) => ({ ...baseSnapshot(collateralRatio), indexedPositions: [{ symbol: "BTC", pairBase: "0x3333333333333333333333333333333333333333" }] }) },
+});
+assert.equal(sameSymbolAlreadyOpen.status, "BLOCKED_SAME_SYMBOL_ALREADY_OPEN", "same-symbol open rule remains shared with paper");
 
 const missingPositionIndex = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate, reviewed,
+  env: { ...env }, candidate, reviewed, paperSizing,
   signalId: "SIG-POSITIONS-UNKNOWN", now: 1_800_000_000_000,
   dependencies: { readSnapshot: async ({ collateralRatio }) => {
     const snapshot = baseSnapshot(collateralRatio); delete snapshot.indexedPositions; return snapshot;
@@ -222,13 +219,13 @@ assert.equal(missingPositionIndex.status, "BLOCKED_POSITION_SNAPSHOT_UNAVAILABLE
   "unknown position state must fail closed");
 
 const notApproved = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate, reviewed: { verdict: "WAIT" },
+  env: { ...env }, candidate, reviewed: { verdict: "WAIT" }, paperSizing,
   signalId: "SIG-WAIT", now: 1_800_000_000_000, dependencies,
 });
-assert.equal(notApproved.status, "NOT_APPROVED");
+assert.equal(notApproved.status, "PREFLIGHT_PASS_LIVE_DISABLED", "the helper must not add a second live-only approval veto");
 
 const belowScore = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate: { ...candidate, confidence: 0.7799 }, reviewed,
+  env: { ...env }, candidate: { ...candidate, confidence: 0.7799 }, reviewed, paperSizing,
   signalId: "SIG-SCORE-77", now: 1_800_000_000_000, dependencies,
 });
 assert.equal(belowScore.status, "PREFLIGHT_PASS_LIVE_DISABLED");
@@ -236,7 +233,7 @@ assert.ok(Math.abs(belowScore.technicalScore - 77.99) < 1e-9 || belowScore.techn
   "a valid 77.99/100 score must pass preflight without a numerical floor");
 
 const atScoreFloor = await prepareLeverUpAdvisorPlan({
-  env: { ...env }, candidate: { ...candidate, confidence: 0.78 }, reviewed,
+  env: { ...env }, candidate: { ...candidate, confidence: 0.78 }, reviewed, paperSizing,
   signalId: "SIG-SCORE-78", now: 1_800_000_000_000, dependencies,
 });
 assert.equal(atScoreFloor.status, "PREFLIGHT_PASS_LIVE_DISABLED",
@@ -326,7 +323,7 @@ console.log("PASS: CIEL-to-LeverUp preflight is read-only, 50x-minimum, reserve-
 
 const integrationPatch = await readFile(new URL("./apply-leverup-integration.mjs", import.meta.url), "utf8");
 assert.ok(integrationPatch.includes("compactCielSetupMessage"), "trade alerts must use the compact suggestion formatter");
-assert.ok(integrationPatch.includes("compactCielSetupMessage(position, candidate, reviewed, monUsdPrice, forecast, leverUpPlan)"), "the notification must actually call the compact formatter");
+assert.ok(integrationPatch.includes("compactCielSetupMessage(position, candidate, reviewed, paperSizing, monUsdPrice, forecast, leverUpPlan)"), "the notification must actually call the compact formatter");
 assert.ok(integrationPatch.includes('source.replace(coordinatorImport + "\\n"'), "compact formatter must be inserted after the coordinator import");
 assert.ok(integrationPatch.includes("/_internal/leverup-diagnostics-once"), "one-time read-only diagnostics route must be included in the build patcher");
 assert.ok(integrationPatch.includes("ciel:leverup:diagnostics:one-time-token"), "the diagnostics route must require and consume a one-time KV token");
