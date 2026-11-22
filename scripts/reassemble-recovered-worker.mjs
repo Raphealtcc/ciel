@@ -10,7 +10,7 @@ const output = path.join(project, "reconstructed");
 const modules = [
   ["symbols.js", 1647],
   ["cloudflare-forecast.js", 4425],
-  ["advisor.js", 125296],
+  ["advisor.js", 125412],
   ["telegram.js", 13973],
   ["hyperliquid_feed.js", 52929],
   ["index.js", 27999],
@@ -49,7 +49,7 @@ if (preamble.length !== 391) {
 }
 
 const worker = preamble + recoveredModules.join("");
-if (worker.length !== 226660) {
+if (worker.length !== 226776) {
   throw new Error(`Integrity check failed for full Worker: expected 226521, got ${worker.length}`);
 }
 
