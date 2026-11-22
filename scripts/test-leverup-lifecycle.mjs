@@ -216,7 +216,7 @@ assert.equal(dryRunLedger.orderSubmitted, false);
 assert.equal(dryRunLedger.intentClaimed, true);
 assert.equal(dryRunLedger.duplicateBlocked, true);
 assert.equal(dryRunLedger.statusReconciled, true);
-assert.equal(db.rows.size, 2, "diagnostic intent must be deleted after verification; the two live-entry lifecycle rows remain");
+assert.equal(db.rows.size, 3, "diagnostic intent must be deleted after verification; the three distinct live-entry lifecycle rows remain");
 
 assert.equal(leverUpTradeInstanceId({ signalId: "entry-A", positionHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }), "entry-A");
 assert.equal(leverUpTradeInstanceId({ signalId: "entry-B", positionHash: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }), "entry-B",
