@@ -13,7 +13,7 @@ assert.ok(source.includes('this.lastXyzQntRefreshAt = Number(values[25]) || 0;')
 assert.ok(source.includes('this.historyBootstrapDone = values[26] === true;'), "history bootstrap completion flag must restore from its own slot");
 assert.ok(source.includes('this.lastHistoryBootstrapAt = Number(values[27]) || 0;'), "history bootstrap timestamp must restore from its own slot");
 assert.ok(!source.includes("processedCandidateSymbols"), "trend candidates must not reserve a symbol before scalp evaluation");
-assert.ok(source.includes('const reviewCooldownKey = "ciel:advisor:review:trend:" + candidate.symbol;'), "trend strategies share one bounded KV cooldown");
+assert.ok(source.includes('const reviewCooldownKey = "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;'), "opposite directions receive independent bounded KV review cooldowns");\nassert.ok(source.includes('analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side)'), "both directional setups are generated and assessed independently");
 assert.ok(!source.includes('"ciel:advisor:review:ai:" + candidate.symbol'), "trend-only execution does not create a separate scalp/AI cooldown path");
 assert.ok(source.includes('const isScalpMode = false;'), "trend entries use the standard trend review path");
 assert.ok(source.includes("if (!isScalpMode) { if(forecastChecks>=6) continue;"), "trend review budget remains bounded");
@@ -77,7 +77,7 @@ const pullback = [
 for (let j=0;j<pullback.length;j++) Object.assign(validLong[25+j],pullback[j]);
 const longSignal = analyze("BTC",validLong,five,now);
 assert.ok(longSignal, "valid closed-candle long pullback/reclaim should trigger");
-assert.equal(longSignal.side,"LONG");
+assert.equal(longSignal.side,"LONG");\nassert.equal(analyze("BTC",validLong,five,now,"SHORT"),null,"a long-only setup must not be relabelled as a short when the opposite side is evaluated");
 assert.equal(longSignal.mode,"CORE_PULLBACK_SCALP");
 assert.ok(longSignal.stopPct>0 && longSignal.stopPct<=0.45, "long stop must fit the risk ceiling");
 
@@ -112,7 +112,7 @@ const mirror = (rows) => rows.map((c) => ({
 }));
 const shortSignal = analyze("SOL", mirror(validLong), mirror(five), now);
 assert.ok(shortSignal, "valid closed-candle short pullback/reclaim should trigger");
-assert.equal(shortSignal.side, "SHORT");
+assert.equal(shortSignal.side, "SHORT");\nassert.equal(analyze("SOL",validLong,five,now,"SHORT"),null,"a long-only setup must not leak into the short candidate pass");
 assert.equal(shortSignal.mode, "CORE_PULLBACK_SCALP");
 assert.ok(shortSignal.stopPct > 0 && shortSignal.stopPct <= 0.45, "short stop must fit the risk ceiling");
 const thinVolume = validLong.map(c=>({...c}));

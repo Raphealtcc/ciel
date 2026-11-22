@@ -88,7 +88,7 @@ once(
   "refresh 1m core candles only after the background task queue is initialized",
 );
 
-const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, fiveMinuteRows, now) {
+const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, fiveMinuteRows, now, requestedSide = null) {
   const normalize = (rows, intervalMs) => (Array.isArray(rows) ? rows : [])
     .map((row) => ({
       t: Number(row.close_ts_ms || row.open_ts_ms + intervalMs),
@@ -147,8 +147,8 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
     const longTouch=recentTouches.some(c=>c.l<=swingLow+reversalAtr*0.45),shortTouch=recentTouches.some(c=>c.h>=swingHigh-reversalAtr*0.45);
     const declinePct=priorHigh>0?(priorHigh-swingLow)/priorHigh*100:0,rallyPct=priorLow>0?(swingHigh-priorLow)/priorLow*100:0;
     let side=null,pivot=0;
-    if(reversalAtr>0&&declinePct>=0.18&&longTouch&&reversalLatest.c>reversalLatest.o&&reversalLatest.c>reversalPrevious.h&&reversalLatest.c>swingLow+reversalAtr*0.5&&currentRsi>priorRsi&&currentRsi<=58&&volumeOk){side="LONG";pivot=Math.min(swingLow,...m1.slice(-3).map(c=>c.l));}
-    else if(reversalAtr>0&&rallyPct>=0.18&&shortTouch&&reversalLatest.c<reversalLatest.o&&reversalLatest.c<reversalPrevious.l&&reversalLatest.c<swingHigh-reversalAtr*0.5&&currentRsi<priorRsi&&currentRsi>=42&&volumeOk){side="SHORT";pivot=Math.max(swingHigh,...m1.slice(-3).map(c=>c.h));}
+    if((!requestedSide||requestedSide==="LONG")&&reversalAtr>0&&declinePct>=0.18&&longTouch&&reversalLatest.c>reversalLatest.o&&reversalLatest.c>reversalPrevious.h&&reversalLatest.c>swingLow+reversalAtr*0.5&&currentRsi>priorRsi&&currentRsi<=58&&volumeOk){side="LONG";pivot=Math.min(swingLow,...m1.slice(-3).map(c=>c.l));}
+    else if((!requestedSide||requestedSide==="SHORT")&&reversalAtr>0&&rallyPct>=0.18&&shortTouch&&reversalLatest.c<reversalLatest.o&&reversalLatest.c<reversalPrevious.l&&reversalLatest.c<swingHigh-reversalAtr*0.5&&currentRsi<priorRsi&&currentRsi>=42&&volumeOk){side="SHORT";pivot=Math.max(swingHigh,...m1.slice(-3).map(c=>c.h));}
     if(side){
       const entry=reversalLatest.c,rawStop=side==="LONG"?(entry-pivot)/entry*100:(pivot-entry)/entry*100,stopPct=Math.max(0.12,rawStop+0.04);
       if(stopPct>0&&stopPct<=0.45){
@@ -160,7 +160,7 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
       }
     }
   }
-  if (!trendUp && !trendDown) return null;
+  if (requestedSide && !((requestedSide === "LONG" && trendUp) || (requestedSide === "SHORT" && trendDown))) return null;\n  if (!trendUp && !trendDown) return null;
   const recent=m1.slice(-4,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
   const ranges=m1.slice(-15).map(c=>c.h-c.l).filter(v=>v>0);
   const atr=ranges.reduce((a,b)=>a+b,0)/Math.max(1,ranges.length);
