@@ -410,12 +410,6 @@ replaceExactlyOnce(
   "block known connected-account and production hosts from manual Telegram webhook registration"
 );
 
-replaceExactlyOnce(
-  'req: { coin: symbol, interval: "5m", startTime, endTime }',
-  'req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime, endTime }',
-  "request Hyperliquid 5m candles with the venue's exact case-sensitive kPEPE name"
-);
-
 await writeFile(output, source);
 console.log(`Wrote patched staging candidate: ${output}`);
 console.log("Recovered source fragments and exact-bundle reconstruction remain unchanged.");

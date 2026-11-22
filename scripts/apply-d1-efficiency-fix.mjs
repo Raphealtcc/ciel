@@ -366,5 +366,11 @@ replaceOnceInSource(
   "reduce D1 history warm-up reads to once daily"
 );
 
+replaceExactlyOnce(
+  'req: { coin: symbol, interval: "5m", startTime, endTime }',
+  'req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime, endTime }',
+  "request Hyperliquid 5m candles with the venue's exact case-sensitive kPEPE name"
+);
+
 await writeFile(file, source);
 console.log("D1 efficiency patch complete: the core scalp still receives fresh closed 1m candles every minute; its candle cache is Durable Object-persistent, and D1 retains 5m history and all other market history.");
