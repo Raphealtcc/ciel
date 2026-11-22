@@ -286,9 +286,11 @@ assert.ok(source.includes("const collateral = Number.isFinite(selectedPaperMargi
 assert.ok(source.includes('const marginSizingSource = Number.isFinite(selectedPaperMargin) ?'));
 assert.ok(source.includes('"PAPER_SIZE_UNAVAILABLE"'));
 assert.ok(source.includes('? "GEMINI_AI" : "MINIMUM_FALLBACK"'));
-assert.ok(source.includes("if (paperTradingEnabled && sizingLimits.feasible && sharedVenueSizingEligible)"));
+assert.ok(source.includes("if (paperTradingEnabled && sizingLimits.feasible)"));
+assert.ok(!source.includes("sharedVenueSizingEligible"));
+assert.ok(!source.includes("Paper-selected margin "));
 assert.ok(source.includes('(paperTradingEnabled ? " Paper margin sizing: " + marginSizingSource'));
-assert.ok(source.includes('" Paper trading is paused; the unchanged paper-sizing calculation still determines matching live eligibility."'));
+assert.ok(source.includes('" Paper trading is paused; no simulated margin is reserved."'));
 assert.ok(source.includes("PAPER_STARTING_BALANCE_MON = 100"));
 assert.ok(source.includes("TELEGRAM_STAGING_BOT_ID"));
 assert.ok(source.includes("ensureStagingTelegramIdentity"));

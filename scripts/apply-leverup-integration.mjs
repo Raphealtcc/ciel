@@ -150,7 +150,7 @@ once(
 
 once(
   '    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;\n    const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;',
-  '    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;\n    const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;\n    const paperSizing = { ...sizingLimits, feasible: Boolean(sizingLimits.feasible && Number.isFinite(selectedPaperMargin)), selectedMarginMon: selectedPaperMargin, leverage: sizingLeverage, sameSymbolAlreadyOpen: openPaperSymbols.has(candidate.symbol), availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon, proposedStopRiskMon: Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null };\n    const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });',
+  '    const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;\n    const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;\n    const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, signalId: id, now });',
   "run a live read-only LeverUp preflight for fully confirmed CIEL approvals",
 );
 

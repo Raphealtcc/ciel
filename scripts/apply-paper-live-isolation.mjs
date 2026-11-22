@@ -13,7 +13,7 @@ once(
 'const selectedPaperMargin = sizingLimits.feasible ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, sizingLimits) : null;\n    const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin : (Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin : 0);\n    const marginSizingSource = Number.isFinite(selectedPaperMargin) ? (reviewed.verdict === "APPROVE" && typeof reviewed.paperMarginMon === "number" && Number.isFinite(reviewed.paperMarginMon) ? "GEMINI_AI" : "MINIMUM_FALLBACK") : "PAPER_SIZE_UNAVAILABLE";\n    const leverage = marketMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;',"paper margin decoupled");
 once(
 'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary + " Margin sizing: " + marginSizingSource + " selected " + collateral.toFixed(3) + " MON inside a " + sizingLimits.minMarginMon + "–" + sizingLimits.maxMarginMon + " MON range; per-trade stop-risk cap " + sizingLimits.tradeRiskBudgetMon.toFixed(2) + " MON, portfolio cap " + sizingLimits.portfolioRiskBudgetMon.toFixed(2) + " MON. Strategy " + candidate.mode + "; technical strength model v3: " + (candidate.confidence * 100).toFixed(0) + "/100 across " + (candidate.scoreComponents || []).join("+") + "; not a win probability." + (technicalOnly ? " Technical-only fallback; confirmation incomplete." : "");',
-'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary + (paperTradingEnabled ? " Paper margin sizing: " + marginSizingSource + " selected " + collateral.toFixed(3) + " MON inside a " + sizingLimits.minMarginMon + "–" + sizingLimits.maxMarginMon + " MON range." : " Paper trading is paused; the unchanged paper-sizing calculation still determines matching live eligibility.") + " Strategy " + candidate.mode + "; technical strength model v3: " + (candidate.confidence * 100).toFixed(0) + "/100 across " + (candidate.scoreComponents || []).join("+") + "; not a win probability." + (technicalOnly ? " Technical-only fallback; confirmation incomplete." : "");',"proposal copy");
+'const rationale = candidate.reason + " " + forecastSummary + " " + reviewSummary + timingSummary + (paperTradingEnabled ? " Paper margin sizing: " + marginSizingSource + " selected " + collateral.toFixed(3) + " MON inside a " + sizingLimits.minMarginMon + "–" + sizingLimits.maxMarginMon + " MON range." : " Paper trading is paused; no simulated margin is reserved.") + " Strategy " + candidate.mode + "; technical strength model v3: " + (candidate.confidence * 100).toFixed(0) + "/100 across " + (candidate.scoreComponents || []).join("+") + "; not a win probability." + (technicalOnly ? " Technical-only fallback; confirmation incomplete." : "");',"proposal copy");
 once('mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSource, entry_mon_usd: monUsdPrice, manual_entry_at_ms: null };','mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSource, paper_trading_enabled: paperTradingEnabled, entry_mon_usd: monUsdPrice, manual_entry_at_ms: null };',"paper flag on setup object");
 {
   const start = source.indexOf("      let paperResult = null;");
@@ -23,8 +23,8 @@ once('mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSo
   const call = block.match(/paperResult = await openPaperTrade\(paperStorage, \{[\s\S]*?\}\);/);
   if (!call) throw new Error("paper entry call not found after preceding patches");
   if (!block.includes("Automatic paper entry failed for ")) throw new Error("paper entry error handler not found");
-  const gated = `      const venueMinimumMarginMon = Number(leverUpPlan?.venueMinimumMarginMon);\n      const venueMinimumAvailable = leverUpPlan?.venueMinimumMarginMon != null && Number.isFinite(venueMinimumMarginMon) && venueMinimumMarginMon > 0;\n      const venueLeverage = Number(leverUpPlan?.selectedLeverage);\n      const venueLeverageAvailable = leverUpPlan?.selectedLeverage != null && Number.isFinite(venueLeverage);\n      const sharedVenueSizingEligible = venueMinimumAvailable && venueLeverageAvailable && venueLeverage === Number(sizingLeverage) && Number.isFinite(selectedPaperMargin) && selectedPaperMargin + 1e-9 >= venueMinimumMarginMon;\n      let paperResult = null;
-      if (paperTradingEnabled && sizingLimits.feasible && sharedVenueSizingEligible) {
+  const gated = `      let paperResult = null;
+      if (paperTradingEnabled && sizingLimits.feasible) {
         try {
           ${call[0]}
         } catch (error) {
@@ -32,12 +32,9 @@ once('mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSo
         }
       } else if (paperTradingEnabled) {
         const minimumStopRiskMon = Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null;
-         let sizingReason;
-         if (!sizingLimits.feasible) sizingReason = !Number.isFinite(sizingMinimumMargin) ? "MON/USD conversion quote or supported market tier unavailable." : paperCash + 1e-9 < sizingMinimumMargin ? "Minimum collateral requires " + sizingMinimumMargin.toFixed(3) + " MON; only " + paperCash.toFixed(3) + " MON is free." : "Minimum collateral requires " + minimumStopRiskMon.toFixed(3) + " MON stop-risk; per-trade allowance is " + sizingLimits.tradeRiskBudgetMon.toFixed(3) + " MON and remaining portfolio allowance is " + sizingLimits.remainingPortfolioRiskMon.toFixed(3) + " MON.";
-         else if (!venueMinimumAvailable) sizingReason = "LeverUp venue minimum collateral and leverage tier could not be verified; paper entry withheld for paper/live parity.";
-         else if (!venueLeverageAvailable || venueLeverage !== Number(sizingLeverage)) sizingReason = "LeverUp supported leverage tier does not match the paper-selected leverage.";
-         else sizingReason = "Paper-selected margin " + Number(selectedPaperMargin).toFixed(3) + " MON is below the LeverUp venue minimum " + venueMinimumMarginMon.toFixed(3) + " MON.";
-         paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(paperCash) ? paperCash : 0 };
+        let sizingReason;
+        if (!sizingLimits.feasible) sizingReason = !Number.isFinite(sizingMinimumMargin) ? "Paper collateral conversion unavailable." : paperCash + 1e-9 < sizingMinimumMargin ? "Minimum paper margin requires " + sizingMinimumMargin.toFixed(3) + " MON; only " + paperCash.toFixed(3) + " MON is free." : "Minimum paper stop-risk requires " + minimumStopRiskMon.toFixed(3) + " MON; per-trade allowance is " + sizingLimits.tradeRiskBudgetMon.toFixed(3) + " MON and remaining portfolio allowance is " + sizingLimits.remainingPortfolioRiskMon.toFixed(3) + " MON.";
+        paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(paperCash) ? paperCash : 0 };
       }`;
   source = source.slice(0, start) + gated + source.slice(end);
   console.log("Applied paper/live isolation: gate only the paper ledger entry");

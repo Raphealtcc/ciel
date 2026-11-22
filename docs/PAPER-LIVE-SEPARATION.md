@@ -12,7 +12,9 @@
 - Paper fills, marks and simulated P&L remain based on Hyperliquid.
 - Paper balance, open paper positions and paper margin eligibility must not suppress live candidate discovery.
 - Adaptive learning continues to read historical closed paper trades while entries are paused. It uses up to 300 closed trades from the preceding 90 days, requires eight samples before adjusting a strategy, and only changes candidate ranking within a bounded multiplier. It does not set LeverUp margin, leverage or portfolio risk.
-- Live margin is sourced from the LeverUp-specific margin setting and is clamped again by the live account snapshot, venue minimum, available WMON, fees and portfolio-risk coordinator.
+- Paper entry sizing, leverage, simulated fills and the paper ledger use only the paper engine’s own local balance and risk calculation. Paper entries do not query LeverUp venue minima, supported leverage tiers, wallets, balances or preflight status.
+- Live LeverUp preflight and execution use their own venue snapshot, supported leverage tier, collateral, allocation, margin and live portfolio-risk settings. They do not consume paper balances, paper margins, paper open positions or paper risk budgets.
+- When live entry is disabled, LeverUp preflight returns before RPC access, dry-run signing, or per-signal preflight persistence. The paper engine continues independently.
 
 ## Price-source boundary
 

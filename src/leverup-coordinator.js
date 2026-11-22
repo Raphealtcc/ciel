@@ -52,32 +52,6 @@ export function leverUpTradeInstanceId(entry) {
   return id || null;
 }
 
-export async function prepareLeverUpExecution({ signal, preflight, account, portfolio, paperSizing, env, store, now = Date.now() }) {
-  const signalId = String(signal?.id || "");
-  if (!signalId) throw new Error("SIGNAL_ID_REQUIRED");
-  if (!preflight || preflight.status !== "PREFLIGHT_PASS_LIVE_DISABLED") return { status: "REJECTED", signalId, reason: "PREFLIGHT_NOT_PASSED" };
-  if (String(env?.LEVERUP_LIVE_TRADING).toLowerCase() !== "false" || String(env?.LEVERUP_KILL_SWITCH).toLowerCase() !== "true") return { status: "REJECTED", signalId, reason: "UNSAFE_EXECUTION_CONFIGURATION" };
-  const margin = Number(preflight.marginMonUsed), entryBudget = Number(preflight.entryBudgetMon ?? preflight.marginMonUsed);
-  const leverage = Number(preflight.selectedLeverage || preflight.inferredLeverage);
-  const proposedStopRiskMon = Number(preflight.stopRiskMon);
-  const reasons = [];
-  if (!paperSizing || paperSizing.feasible !== true) reasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (!(margin > 0 && Number.isFinite(margin)) || Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) reasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
-  if (!(leverage >= 50) || leverage !== Number(paperSizing?.leverage)) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
-  if (!(Number(account?.collateralBalanceMon) >= entryBudget)) reasons.push("INSUFFICIENT_REAL_COLLATERAL_FOR_MARGIN_AND_FEES");
-  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
-  if (!(proposedStopRiskMon >= 0) || proposedStopRiskMon > Number(paperSizing?.riskBudgetMon) + 1e-9 ||
-      proposedStopRiskMon > Number(paperSizing?.tradeRiskBudgetMon) + 1e-9) reasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (Number(paperSizing?.openRiskMon) + proposedStopRiskMon > Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) reasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (account?.staleFeed) reasons.push("MARKET_DATA_STALE");
-  if (account?.executionUncertain) reasons.push("EXECUTION_STATE_UNCERTAIN");
-  const risk = { allowed: reasons.length === 0, reasons, paperSizing, proposedStopRiskMon,
-    collateralBalanceMon: Number(account?.collateralBalanceMon), entryBudgetMon: entryBudget };
-  const record = { schemaVersion: 1, signalId, status: risk.allowed ? "DRY_RUN_APPROVED" : "REJECTED", createdAt: now, risk, paperSizing, preflight, liveSubmissionPerformed: false };
-  if (store?.put) await store.put("ciel:leverup:execution:v1:" + signalId, JSON.stringify(record), { expirationTtl: 604800 });
-  return record;
-}
-
 async function updateIntent(db, signalId, status, patch = {}) {
   const sets = ["status = ?", "updated_at_ms = ?"];
   const values = [status, Date.now()];
@@ -638,26 +612,26 @@ export async function executeLeverUpEntry({ env, db, candidate, signalId, snapsh
   } catch (error) {
     return { status: "REJECTED_RISK", submitted: false, reason: "PORTFOLIO_RISK_READ_FAILED: " + String(error?.message || error).slice(0, 160) };
   }
-  const paperSizing = executionPlan.paperSizing;
+  const maxTradeMarginMon = Number(executionPlan.maxTradeMarginMon ?? effectiveEnv?.LEVERUP_MAX_TRADE_MARGIN_MON ?? 30);
+  const totalAllocationMon = Number(executionPlan.totalAllocationMon ?? effectiveEnv?.LEVERUP_TOTAL_ALLOCATION_MON ?? 200);
+  const reserveMon = Number(executionPlan.reserveMon ?? effectiveEnv?.LEVERUP_RESERVE_MON ?? 30);
+  const maxAggregateStopRiskMon = Number(effectiveEnv?.LEVERUP_MAX_AGGREGATE_STOP_RISK_MON ?? 200);
+  const aggregateStopRiskMon = Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon;
   const riskReasons = [];
-  if (!paperSizing || paperSizing.feasible !== true) riskReasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) riskReasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
-  if (Number(executionPlan.selectedLeverage) !== Number(paperSizing?.leverage)) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
-  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_PAPER_SIZE_RANGE");
-  if (!(stopRiskMon <= Number(paperSizing?.riskBudgetMon) + 1e-9 &&
-        stopRiskMon <= Number(paperSizing?.tradeRiskBudgetMon) + 1e-9)) riskReasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon >
-      Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) riskReasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
+  if (!(Number.isFinite(margin) && margin > 0 && margin <= maxTradeMarginMon + 1e-8)) riskReasons.push("LIVE_MARGIN_EXCEEDS_CONFIGURED_TRADE_CAP");
+  if (!(Number.isFinite(totalAllocationMon) && totalAllocationMon > reserveMon && reserveMon >= 0 && entryBudgetMon + reserveMon <= totalAllocationMon + 1e-8)) riskReasons.push("LIVE_ENTRY_EXCEEDS_CONFIGURED_ALLOCATION");
+  if (!(Number.isFinite(maxAggregateStopRiskMon) && maxAggregateStopRiskMon > 0) || aggregateStopRiskMon > maxAggregateStopRiskMon + 1e-9) riskReasons.push("LIVE_AGGREGATE_STOP_RISK_LIMIT_EXCEEDED");
   if (!(collateralBalanceMon + 1e-9 >= entryBudgetMon)) riskReasons.push("REAL_COLLATERAL_DOES_NOT_COVER_MARGIN_AND_FEES");
   if (now - Number(snapshot.checkedAt || 0) > 30_000) riskReasons.push("LEVERUP_ACCOUNT_SNAPSHOT_STALE");
   const risk = {
     allowed: riskReasons.length === 0,
     reasons: riskReasons,
-    paperSizing,
     proposedStopRiskMon: stopRiskMon,
-    aggregateStopRiskMon: Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon,
-    portfolioRiskBudgetMon: Number(paperSizing?.portfolioRiskBudgetMon),
+    aggregateStopRiskMon,
+    maxAggregateStopRiskMon,
+    maxTradeMarginMon,
+    totalAllocationMon,
+    reserveMon,
     collateralBalanceMon,
     entryBudgetMon,
   };
