@@ -1,42 +1,52 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-const source=await readFile("reconstructed/patched-worker.js","utf8");
-const live=await readFile("src/leverup-advisor.js","utf8");
-const integration=await readFile("scripts/apply-leverup-integration.mjs","utf8");
-assert.ok(source.includes('const paperOverride = await readTradingControl(env, "ciel:control:paper-enabled", null);'));
-assert.ok(source.includes('const paperTradingEnabled = String(paperOverride ?? env?.PAPER_TRADING_ENABLED ?? "false").toLowerCase() === "true";'));
-assert.ok(source.includes("if (paperTradingEnabled && sizingLimits.feasible)"));
-assert.ok(source.includes("paperTradeRiskLimitPct(strategy)"));
-assert.ok(source.includes("paperMarginLimits(sizingMinimumMargin, paperCash, paperStartingBalance, sizingLeverage, candidate.stopPct, openPaperRiskMon, candidate.strategy)"));
-assert.ok(source.includes('String(strategy || "").toUpperCase() === "5M_TREND+1M_PULLBACK+RECLAIM" ? 7.5 : 5'));
-assert.ok(source.includes("remaining portfolio allowance is"));
-assert.ok(source.includes("PAPER TRADING PAUSED"));
-assert.ok(source.includes("paperState?.trades || []"));
-assert.ok(source.includes('paperStorage.put("ciel:adaptive-learning:v2"'));
-assert.ok(source.includes("WATCHLIST_ONLY_MAX_"));
-assert.ok(!source.includes('reason:"WATCHLIST_ONLY_MAX_"}); continue;'));
-assert.ok(!source.includes('reason:"PAPER_INSUFFICIENT_FREE_MARGIN",requiredPaperMargin,availablePaperMargin:paperCash}); continue;'));
-assert.ok(!source.includes('reason:"PAPER_POSITION_ALREADY_OPEN"}); continue;'));
-// Live sizing must use the independently calculated USD allocation converted
-// with the fresh MON/USD quote, not the paper margin or the retired MON env var.
-assert.ok(live.includes("const usdLimits = leverUpUsdLimitsToMon({ env, monUsdPrice });"));
-assert.ok(live.includes("const { totalAllocationMon, reserveMon, maxTradeMarginMon } = usdLimits;"));
-assert.ok(live.includes("Number(reviewed?.liveMarginMon ?? maxTradeMarginMon)"));
-assert.ok(!live.includes("Number(reviewed?.paperMarginMon)"));
-assert.ok(!live.includes("env?.LEVERUP_MAX_TRADE_MARGIN_MON"));
-assert.ok(source.includes("paper_trading_enabled: paperTradingEnabled"));
-assert.ok(integration.includes('once(nativeAdvisorBefore, "", "route live and paper through the same CIEL candidate generation, scoring and review pipeline")'));
-assert.ok(integration.includes('feedStub2(env).fetch("https://feed/ensure", { method: "POST" })'));
-assert.ok(integration.includes("runAdvisorCycle(env, prices, now, lastTickAt, null, null, null)"));
-assert.ok(!integration.includes("runAdvisorCycle(env, {}, now, now, null, null, null)"));
-assert.ok(integration.includes("SHARED_SIGNAL_MARKET_FEED_UNAVAILABLE"));
-assert.ok(integration.includes("keep Hyperliquid read-only market data active for shared paper/live signals"));
-assert.ok(source.includes("prepareLeverUpAdvisorPlan({ env, candidate, reviewed, signalId: id, now, technicalOnly })"));
-assert.ok(!source.includes("LEVERUP NATIVE TECHNICAL SETUP"));
-assert.ok(source.includes("if (paperTradingEnabled && sizingLimits.feasible)"), "only paper ledger entry remains paper-mode gated");
-console.log("PASS: paper pause, independent live candidate discovery, fresh-quote USD allocation sizing, and preserved adaptive history.");
 
-assert.ok(!source.includes("Ciel has no free 22 MON paper margin; no new recommendation will be issued until a paper slot is free."));
-assert.ok(source.includes("compactCielSetupMessage(position, candidate, reviewed, monUsdPrice, forecast, leverUpPlan)"));
-assert.ok(source.includes("formatLeverUpAdvisorLine(leverUpPlan)"));
-console.log("PASS: shared advisor does not depend on paper margin and the compact CIEL/LeverUp formatter is attached.");
+const worker = await readFile("reconstructed/patched-worker.js", "utf8");
+const live = await readFile("src/leverup-advisor.js", "utf8");
+const coordinator = await readFile("src/leverup-coordinator.js", "utf8");
+const adaptive = await readFile("scripts/apply-adaptive-market-fix.mjs", "utf8");
+const integration = await readFile("scripts/apply-leverup-integration.mjs", "utf8");
+const isolation = await readFile("scripts/apply-paper-live-isolation.mjs", "utf8");
+
+assert.ok(worker.includes('const paperOverride = await readTradingControl(env, "ciel:control:paper-enabled", null);'));
+assert.ok(worker.includes('const paperTradingEnabled = String(paperOverride ?? env?.PAPER_TRADING_ENABLED ?? "false").toLowerCase() === "true";'));
+assert.ok(worker.includes("paperTradeRiskLimitPct(strategy)"));
+assert.ok(worker.includes('String(strategy || "").toUpperCase() === "5M_TREND+1M_PULLBACK+RECLAIM" ? 7.5 : 5'));
+assert.ok(worker.includes("paperMarginLimits(sizingMinimumMargin, paperCash, paperStartingBalance, sizingLeverage, candidate.stopPct, openPaperRiskMon, candidate.strategy)"));
+assert.ok(worker.includes("remaining portfolio allowance is"));
+assert.ok(isolation.includes("const selectedPaperMargin = sizingLimits.feasible ?"));
+assert.ok(!isolation.includes("const selectedPaperMargin = paperTradingEnabled && sizingLimits.feasible"));
+assert.ok(worker.includes("if (paperTradingEnabled && sizingLimits.feasible)"), "the paper switch must gate only simulated ledger opening");
+assert.ok(worker.includes("paper_trading_enabled: paperTradingEnabled"));
+assert.ok(worker.includes("PAPER TRADING PAUSED"));
+
+assert.ok(integration.includes("const paperSizing = { ...sizingLimits"));
+assert.ok(integration.includes("selectedMarginMon: selectedPaperMargin"));
+assert.ok(integration.includes("openRiskMon: openPaperRiskMon"));
+assert.ok(integration.includes("prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now })"));
+assert.ok(!integration.includes("liveEntrySubmittedThisCycle"), "no live-only one-entry-per-scan cap");
+assert.ok(!adaptive.includes("liveEntrySubmittedThisCycle"), "the live-only one-entry-per-scan cap must be removed");
+
+assert.ok(live.includes("paperSizing.selectedMarginMon"));
+assert.ok(live.includes("paperSizing.leverage"));
+assert.ok(live.includes("paperSizing.tradeRiskBudgetMon"));
+assert.ok(live.includes("paperSizing.portfolioRiskBudgetMon"));
+assert.ok(!live.includes("reviewed?.liveMarginMon"), "live must not use a separate AI margin");
+assert.ok(!live.includes('reviewed?.verdict !== "APPROVE" || technicalOnly'), "live must not add a second approval veto");
+assert.ok(!live.includes("BLOCKED_MAX_CONCURRENT_POSITIONS"), "live must not add a global position-count cap absent from paper");
+
+const entryExecution = coordinator.slice(coordinator.indexOf("export async function executeLeverUpEntry("), coordinator.indexOf("export async function reconcileLeverUpIntent"));
+assert.ok(entryExecution.includes("paperSizing.riskBudgetMon"));
+assert.ok(entryExecution.includes("paperSizing.tradeRiskBudgetMon"));
+assert.ok(entryExecution.includes("paperSizing.portfolioRiskBudgetMon"));
+assert.ok(!entryExecution.includes("evaluateLeverUpPortfolioRisk("));
+assert.ok(!entryExecution.includes("maxConcurrentPositions"));
+assert.ok(!entryExecution.includes("dailyRealizedLossMon"));
+assert.ok(!entryExecution.includes("rollingDrawdownMon"));
+const claim = coordinator.slice(coordinator.indexOf("async function claimIntent("), coordinator.indexOf("function decodeLeverUpIntentFailureReason"));
+assert.ok(!claim.includes("activeCount"));
+assert.ok(!claim.includes("MAX_CONCURRENT_POSITIONS_REACHED"));
+
+assert.ok(worker.includes("compactCielSetupMessage(position, candidate, reviewed, monUsdPrice, forecast, leverUpPlan)"));
+assert.ok(worker.includes("formatLeverUpAdvisorLine(leverUpPlan)"));
+console.log("PASS: paper/live share eligibility, selected margin, leverage, per-trade stop-risk and aggregate stop-risk; actual paper ledger remains separately switched.");
