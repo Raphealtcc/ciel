@@ -8,6 +8,7 @@ const methodEnd = source.indexOf("  async writeHistory(rows, alerts, now) {", me
 assert.ok(methodStart >= 0 && methodEnd > methodStart, "core scalp candle writer must exist");
 const writer = source.slice(methodStart, methodEnd);
 assert.ok(writer.includes('interval: "1m"'), "the one-minute Hyperliquid candle feed must remain active");
+assert.ok(writer.includes('coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "1m", startTime: now - 75 * 60e3'), "1m candleSnapshot must use Hyperliquid’s exact kPEPE symbol casing");
 assert.ok(writer.includes("this.coreScalpCandles[symbol]"), "one-minute candles must be merged into the in-memory DO cache");
 assert.ok(writer.includes('this.state.storage.put("coreScalpCandles", this.coreScalpCandles)'), "one-minute candle history must persist across DO restarts");
 assert.ok(writer.includes(".slice(-90)"), "the rolling one-minute candle cache must retain a 90-minute window, enough for the 60-minute forecast context plus buffer");

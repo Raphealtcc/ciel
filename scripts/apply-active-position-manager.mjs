@@ -74,7 +74,7 @@ worker = replaceOnce(worker,
   'if (priorReviewAt && now - priorReviewAt < cooldownMs) {',
   'if (priorReviewAt && now - priorReviewAt < cooldownMs && !candidate.reversalRequestId) {',
   "allow queued reversal candidate to receive a fresh review");
-const liveEntryMarker = "liveEntrySubmittedThisCycle = true;";
+const liveEntryMarker = "const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });";
 const liveEntryAt = worker.indexOf(liveEntryMarker, advisorStart);
 if (liveEntryAt < 0 || worker.indexOf(liveEntryMarker, liveEntryAt + liveEntryMarker.length) >= 0) {
   throw new Error("Expected exactly one live-entry submission state update in advisor cycle");

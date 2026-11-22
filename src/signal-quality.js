@@ -161,7 +161,7 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     else spreadScore = spreadBps <= 3 ? 7 : spreadBps <= 6 ? 6 : spreadBps <= 10 ? 5 : spreadBps <= 15 ? 3 : 1;
   }
   if (depthUsd !== null) {
-    if (depthUsd < 500) vetoes.push("TOP_DEPTH_BELOW_HARD_LIMIT");
+    if (depthUsd < 250) vetoes.push("TOP_DEPTH_BELOW_250_HARD_LIMIT");
     else depthScore = depthUsd >= 5000 ? 8 : depthUsd >= 2500 ? 7 : depthUsd >= 1000 ? 5 : 3;
   }
   if (volumeUsd !== null) {

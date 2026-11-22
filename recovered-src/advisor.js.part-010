@@ -46,7 +46,7 @@ async function getMarketEvidence(env, symbol, now, live) {
   if (Math.abs(market.funding) > 5e-4) return { market, reason: "Funding is unusually crowded for this 50x recommendation." };
   if (Math.abs(market.premiumBps) > 25) return { market, reason: "Mark/oracle divergence exceeds 25 basis points." };
   if (market.spreadBps > 20) return { market, reason: "Top-of-book spread exceeds 20 basis points." };
-  if (market.topDepthUsd < 500) return { market, reason: "Combined top-of-book notional depth is below $500." };
+  if (market.topDepthUsd < 250) return { market, reason: "Combined top-of-book notional depth is below $250." };
   if (Math.abs(market.oiChangePct) > 35) return { market, reason: "Open interest changed more than 35% in the available context window." };
   return { market, reason: null };
 }
