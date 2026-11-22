@@ -22,10 +22,20 @@ assert.equal(shouldQueuePaperReversalWatch({
 assert.equal(shouldQueuePaperReversalWatch({
   strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "MARKET_REVERSAL_EXIT", reverseConfirmed: true,
 }), true, "existing explicitly confirmed Limit Reach reversal-watch behavior must remain unchanged");
+for (const reason of ["EMERGENCY_STOP_LOSS", "PROFIT_LOCKED_TRAILING_STOP", "STOP_LOSS", "MARKET_REVERSAL_EXIT"]) {
+  assert.equal(shouldQueuePaperReversalWatch({
+    strategy: "TREND_HOLD", reason, reverseConfirmed: false,
+  }), true, reason + " must create an opposite-side paper reassessment watch");
+}
 assert.equal(shouldQueuePaperReversalWatch({
-  strategy: "TREND_HOLD", reason: "EMERGENCY_STOP_LOSS", reverseConfirmed: false,
-}), false, "ordinary stop exits must not create reversal watches");
+  strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "EMERGENCY_STOP_LOSS", reverseConfirmed: false,
+}), false, "Limit Reach stop exits retain their original no-watch behavior");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"5M_TREND+1M_PULLBACK+RECLAIM",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),true,"live market-reversal exits must queue an opposite-side watch even before strict reversal confirmation");
+for (const reason of ["STOP_LOSS_TRIGGERED", "PROFIT_LOCKED_TRAILING_STOP", "ADAPTIVE_PROFIT_REVERSAL", "MARKET_REVERSAL_EXIT"]) {
+  assert.equal(shouldQueueLiveReversalWatch({
+    strategy: "DEFAULT", reason, reverseConfirmed: false,
+  }), true, reason + " must create an opposite-side live reassessment watch");
+}
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),false,"Limit Reach live reversal policy must remain unchanged");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),false,"the live trail-profile name must also preserve Limit Reach behaviour");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:true}),true,"existing explicitly confirmed Limit Reach live reversal behaviour must remain unchanged");
