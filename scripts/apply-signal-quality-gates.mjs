@@ -170,5 +170,29 @@ once(
   "persist the evidence score and component breakdown in the existing audit row"
 );
 
+patchFunction("compactCielSetupMessage", "__name(compactCielSetupMessage", (segment) => {
+  const oldForecastValues = [
+    "  const median2 = Number(forecast?.medianReturnPct);",
+    "  const lower = Number(forecast?.lowerReturnPct);",
+    "  const upper = Number(forecast?.upperReturnPct);"
+  ].join("\n");
+  const newForecastValues = [
+    '  const strategyText = String(s?.strategy || p?.strategy || "").toUpperCase();',
+    '  const trendHoldForecast = String(s?.mode || p?.mode || "").toUpperCase() === "TREND_HOLD" && !/(LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL)/.test(strategyText);',
+    "  const return60m = Number(forecast?.components?.return60mPct);",
+    "  const median2 = trendHoldForecast && Number.isFinite(return60m) ? return60m : Number(forecast?.medianReturnPct);",
+    "  const lower = trendHoldForecast ? NaN : Number(forecast?.lowerReturnPct);",
+    "  const upper = trendHoldForecast ? NaN : Number(forecast?.upperReturnPct);",
+    "  const return5m = Number(forecast?.components?.return5mPct);",
+    "  const return15m = Number(forecast?.components?.return15mPct);"
+  ].join("\n");
+  if (!segment.includes(oldForecastValues)) throw new Error("TREND_HOLD Telegram forecast fields not found");
+  let next = segment.replace(oldForecastValues, newForecastValues);
+  const oldLine = '  const forecastLine = forecast?.available && [median2, lower, upper].every(Number.isFinite) ? "Forecast 5m: " + median2.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)" : "Forecast: unavailable";';
+  const newLine = '  const forecastLine = forecast?.available && trendHoldForecast && Number.isFinite(median2) ? "Forecast 60m: " + median2.toFixed(3) + "% directional view; 5m pullback " + (Number.isFinite(return5m) ? return5m.toFixed(3) + "%" : "n/a") + ", 15m " + (Number.isFinite(return15m) ? return15m.toFixed(3) + "%" : "n/a") : forecast?.available && [median2, lower, upper].every(Number.isFinite) ? "Forecast 5m: " + median2.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)" : "Forecast: unavailable";';
+  if (!next.includes(oldLine)) throw new Error("TREND_HOLD Telegram forecast line not found");
+  return next.replace(oldLine, newLine);
+}, "show the 60m trend direction and retain 5m/15m pullback context in Telegram");
+
 await writeFile(file, source);
 console.log("Wrote signal-quality-gated Worker candidate: " + file);
