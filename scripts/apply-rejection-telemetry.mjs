@@ -139,6 +139,10 @@ patchFunction("analyzeTrendPullbackEntry", "__name(analyzeTrendPullbackEntry,", 
   ]
 ]);
 
+const coreFallback = 'if (isCore && !signal && !baseSignals.some((item) => item && item.mode === "TREND_HOLD")) scanDiagnostics.push({ symbol: sym, strategy: "TREND_HOLD", reason: baseSignals.some(Boolean) ? "NO_CORE_TREND_MODE" : "NO_VALID_TREND_SIGNAL" });';
+const preciseFallback = 'if (isCore && !signal && !baseSignals.some((item) => item && item.mode === "TREND_HOLD") && !scanDiagnostics.some((item) => item.symbol === sym && item.strategy === "TREND_HOLD")) scanDiagnostics.push({ symbol: sym, strategy: "TREND_HOLD", reason: baseSignals.some(Boolean) ? "NO_CORE_TREND_MODE" : "NO_VALID_TREND_SIGNAL" });';
+replaceOnce(coreFallback, preciseFallback, "avoid duplicate generic TREND_HOLD rejection");
+
 replaceOnce(
   'const baseSignals = [analyzeCandleLevelReversal(sym, marketRows, candleStructureRows.get(sym), now), analyse(sym, marketRows, now)];',
   'const baseSignals = [analyzeCandleLevelReversal(sym, marketRows, candleStructureRows.get(sym), now), analyse(sym, marketRows, now, scanDiagnostics)];',

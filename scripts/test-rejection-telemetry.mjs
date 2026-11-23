@@ -35,6 +35,7 @@ for (const reason of [
 ]) assert.ok(pullback.includes(reason), "missing pullback diagnostic: " + reason);
 
 assert.ok(worker.includes("analyse(sym, marketRows, now, scanDiagnostics)"));
+assert.ok(worker.includes('!scanDiagnostics.some((item) => item.symbol === sym && item.strategy === "TREND_HOLD")'));
 assert.ok(worker.includes("analyzeTrendPullbackEntry(sym, candles.one, candles.five, now, side, scanDiagnostics)"));
 assert.ok(worker.includes("!scanDiagnostics.some((item) => item.symbol === sym && item.strategy === \"TREND_PULLBACK_ENTRY\")"));
 assert.ok(worker.includes("MINIMUM_STOP_RISK_EXCEEDS_PER_TRADE_ALLOWANCE"));
