@@ -16,6 +16,12 @@ once(
 );
 
 once(
+  '  const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-40);',
+  '  const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-80);',
+  "retain enough points to satisfy the 24-minute TREND_HOLD coverage requirement"
+);
+
+once(
   [
     "  if (recent.length < 25 || recent[recent.length - 1].t - recent[0].t < 24 * 6e4) {",
     "    return { regime: \"NO_TRADE\", reason: \"Not enough contiguous 30-minute data to classify the market.\" };",
@@ -50,4 +56,4 @@ once(
 );
 
 await writeFile(file, source);
-console.log("Applied higher-timeframe-supported pullback continuation and detailed TREND_HOLD history diagnostics. No confidence, volume, stop, AI, liquidity, fee, or risk limits changed.");
+console.log("Applied HTF-supported pullback continuation, consistent TREND_HOLD history coverage, and detailed history diagnostics. No confidence, volume, stop, AI, liquidity, fee, or risk limits changed.");

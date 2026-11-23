@@ -39,11 +39,14 @@ assert.deepEqual(
   "higher-timeframe-aligned short pullbacks can qualify above the 5m slow EMA"
 );
 
+assert.ok(source.includes("const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-80);"));
+assert.ok(!source.includes("const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-40);"));
+assert.ok(source.includes("recentSpanMs < 24 * 6e4"), "the 24-minute coverage requirement remains");
+assert.ok(source.includes("recentSampleCount: recent.length, recentSpanMs"));
 assert.ok(source.includes("regimeReason: regimeData.reason || null"));
 assert.ok(source.includes("recentSampleCount: regimeData.recentSampleCount ?? null"));
 assert.ok(source.includes("recentSpanMs: regimeData.recentSpanMs ?? null"));
 assert.ok(source.includes("maxGapMs: regimeData.maxGapMs ?? null"));
-assert.ok(source.includes("recentSampleCount: recent.length, recentSpanMs"));
 assert.ok(source.includes("const gapMs = recent[i].t - recent[i - 1].t"));
 
 const pullStart = source.indexOf("function analyzeTrendPullbackEntry(");
@@ -58,4 +61,4 @@ assert.ok(source.includes("signalQuality.allowed"), "the shared AI/technical qua
 assert.ok(source.includes("TOP_DEPTH_BELOW_250_HARD_LIMIT") || source.includes("topDepthUsd"), "market-quality checks remain in the worker");
 assert.ok(source.includes("LEVERUP_KILL_SWITCH"), "live execution kill switch remains in the worker");
 
-console.log("PASS: HTF-supported 1m reclaim logic, vetoes, TREND_HOLD history diagnostics, and downstream safety gates.");
+console.log("PASS: HTF-supported 1m reclaim logic, consistent TREND_HOLD history coverage, diagnostics, and downstream safety gates.");
