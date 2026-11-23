@@ -169,7 +169,7 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
 
   if (direction && atr > 0 && ema9m5 > 0) {
     const recentPullback = bars.slice(-7, -1);
-    const pullbackPressure = recentPullback.some((bar) => direction === "LONG" ? bar.c < bar.o || bar.c < ema9m5 : bar.c > bar.o || bar.c > ema9m5);
+    const pullbackPressure = recentPullback.some((bar, index) => direction === "LONG" ? bar.c < bar.o || index > 0 && bar.c < recentPullback[index - 1].c : bar.c > bar.o || index > 0 && bar.c > recentPullback[index - 1].c);
     const touched = pullbackPressure && recentPullback.some((bar) => bar.l <= ema9m5 + atr * 0.45 && bar.h >= ema9m5 - atr * 0.85);
     const reclaim = direction === "LONG"
       ? last.c > ema9m5 && last.c > last.o && last.c > previous.c
