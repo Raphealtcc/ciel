@@ -23,7 +23,7 @@ function clusterPivots(pivots, tolerance) {
       groups.push({ level: pivot.price, touches: 1, lastIndex: pivot.index, firstIndex: pivot.index });
       continue;
     }
-    if (pivot.index - group.lastIndex < 3) continue;
+    if (pivot.index - group.lastIndex < 2) continue;
     group.level = (group.level * group.touches + pivot.price) / (group.touches + 1);
     group.touches += 1;
     group.lastIndex = pivot.index;
@@ -85,7 +85,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   }
 
   // Slightly wider volatility-scaled clustering; repeated pivots are still required.
-  const tolerance = clamp((atr / last.close) * 0.3, 0.0008, 0.0025);
+  const tolerance = clamp((atr / last.close) * 0.35, 0.0008, 0.0025);
   const highs = clusterPivots(pivotHighs, tolerance);
   const lows = clusterPivots(pivotLows, tolerance);
   if (!highs.length || !lows.length) {
@@ -122,16 +122,16 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   const body = Math.abs(last.close - last.open);
   const upperWick = last.high - Math.max(last.open, last.close);
   const lowerWick = Math.min(last.open, last.close) - last.low;
-  const rejectionDistance = 0.0035;
-  const nearHigh = Math.abs(last.close / high.level - 1) <= 0.004 &&
+  const rejectionDistance = 0.005;
+  const nearHigh = Math.abs(last.close / high.level - 1) <= 0.006 &&
     Math.abs(recentHigh / high.level - 1) <= rejectionDistance;
-  const nearLow = Math.abs(last.close / low.level - 1) <= 0.004 &&
+  const nearLow = Math.abs(last.close / low.level - 1) <= 0.006 &&
     Math.abs(recentLow / low.level - 1) <= rejectionDistance;
   const shortRejection = nearHigh && last.close < last.open &&
-    upperWick >= Math.max(body * 0.35, last.close * 0.0002) &&
+    upperWick >= Math.max(body * 0.25, last.close * 0.0002) &&
     last.close < high.level && low.level < last.close;
   const longRejection = nearLow && last.close > last.open &&
-    lowerWick >= Math.max(body * 0.35, last.close * 0.0002) &&
+    lowerWick >= Math.max(body * 0.25, last.close * 0.0002) &&
     last.close > low.level && high.level > last.close;
 
   let side = null, targetLevel = 0, stopPct = 0, targetPct = 0, touchCount = 0;
