@@ -24,6 +24,17 @@ const feeCovered = evaluateSignalQuality({
   candidate: { ...base.candidate, stopPct: 0.25, targetPct: 0.50 },
 });
 assert.equal(feeCovered.allowed, true, "a setup with sufficient net reward after fees should remain eligible");
+const chartConfluence = evaluateSignalQuality({
+  ...base,
+  candidate: { ...base.candidate,
+    strategy: "5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
+    scoreComponents: ["5M_EMA_TREND","5M_HIGHER_HIGHS_HIGHER_LOWS","5M_MACD_MOMENTUM","5M_RSI_MOMENTUM","5M_BREAKOUT_RETEST","5M_VOLUME_CONFIRMATION"],
+  },
+});
+const chartStructure = chartConfluence.components.find((item) => item.key === "PRICE_STRUCTURE");
+assert.equal(chartStructure.score, 25, "chart-confluence strategy must receive full credit for its six actual required components");
+assert.equal(chartStructure.max, 25);
+
 const good = evaluateSignalQuality(base);
 assert.equal(good.allowed, true);
 assert.ok(good.score >= good.threshold);

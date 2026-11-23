@@ -116,9 +116,10 @@ const newCandidateBuild = `    const beforeCount = candidates.length;
         const limitReach = analyzeLimitReach(sym,candles.five,now);
         if (limitReach) candidates.push(limitReach);
         else scanDiagnostics.push({symbol:sym,strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"NO_REPEATED_LEVEL_REJECTION_OR_TARGET_RANGE"});
-        const continuation = analyzeCoreTrendContinuation(sym,candles.five,now);
+        const continuationDiagnosticStart = scanDiagnostics.length;
+        const continuation = analyzeCoreTrendContinuation(sym,candles.five,now,scanDiagnostics);
         if (continuation) candidates.push(continuation);
-        else scanDiagnostics.push({symbol:sym,strategy:"TREND_BREAKOUT_RETEST",reason:"EMA_BREAKOUT_RETEST_VOLUME_OR_FRESHNESS_GATE"});
+        else if (scanDiagnostics.length === continuationDiagnosticStart) scanDiagnostics.push({symbol:sym,strategy:"TREND_BREAKOUT_RETEST",reason:"CONTINUATION_REJECTED_WITHOUT_DETAIL"});
       }
     }
     if (candidates.length === beforeCount) scanDiagnostics.push({symbol:sym,reason:"NO_QUALIFIED_CANDIDATE"});`;

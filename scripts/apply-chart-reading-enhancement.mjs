@@ -8,14 +8,15 @@ const endMarker = '__name(analyzeCoreTrendContinuation,"analyzeCoreTrendContinua
 const end = source.indexOf(endMarker, start);
 if (start < 0 || end < 0) throw new Error("Existing core trend-continuation detector not found; refusing to patch.");
 const after = end + endMarker.length;
-const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRows, now) {
+const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRows, now, diagnostics = null) {
+  const reject=(reason,details={})=>{if(Array.isArray(diagnostics))diagnostics.push({symbol,strategy:"TREND_BREAKOUT_RETEST",reason,...details});return null;};
   const rows=(Array.isArray(fiveMinuteRows)?fiveMinuteRows:[]).map(row=>({
     t:Number(row.close_ts_ms||row.open_ts_ms+300e3),o:Number(row.open_price),h:Number(row.high_price),
     l:Number(row.low_price),c:Number(row.close_price),v:Number(row.volume)||0
   })).filter(c=>c.t>0&&[c.o,c.h,c.l,c.c].every(v=>Number.isFinite(v)&&v>0)&&c.h>=c.l).sort((a,b)=>a.t-b.t);
-  if(rows.length<40)return null;
+  if(rows.length<40)return reject("CONTINUATION_INSUFFICIENT_CLOSED_5M_HISTORY",{closedBars:rows.length});
   const last=rows[rows.length-1],breakout=rows[rows.length-2];
-  if(now-last.t>7*60e3||last.t>now+15e3)return null;
+  if(now-last.t>7*60e3||last.t>now+15e3)return reject("CONTINUATION_STALE_OR_FUTURE_5M_CANDLE",{candleAgeMs:now-last.t});
   const emaSeries=(values,period)=>{
     if(values.length<period)return [];
     const k=2/(period+1),out=[values[0]];
@@ -23,14 +24,14 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     return out;
   };
   const closes=rows.map(c=>c.c),fastSeries=emaSeries(closes,9),slowSeries=emaSeries(closes,21);
-  if(fastSeries.length!==rows.length||slowSeries.length!==rows.length)return null;
+  if(fastSeries.length!==rows.length||slowSeries.length!==rows.length)return reject("CONTINUATION_EMA_SERIES_UNAVAILABLE");
   const fast=fastSeries.at(-1),slow=slowSeries.at(-1),priorFast=fastSeries.at(-2);
   const trueRanges=rows.slice(-15).map((c,i)=>{
     const previous=rows[Math.max(0,rows.length-15+i-1)]?.c??c.c;
     return Math.max(c.h-c.l,Math.abs(c.h-previous),Math.abs(c.l-previous));
   });
   const atr=trueRanges.reduce((a,b)=>a+b,0)/trueRanges.length;
-  if(!(atr>0))return null;
+  if(!(atr>0))return reject("CONTINUATION_ATR_UNAVAILABLE");
 
   // Confirm actual swing structure, not merely a rising/falling moving average.
   const pivotsHigh=[],pivotsLow=[],structureRows=rows.slice(-32,-2);
@@ -39,7 +40,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     if(left.every(x=>c.h>=x.h)&&right.every(x=>c.h>x.h))pivotsHigh.push(c.h);
     if(left.every(x=>c.l<=x.l)&&right.every(x=>c.l<x.l))pivotsLow.push(c.l);
   }
-  if(pivotsHigh.length<2||pivotsLow.length<2)return null;
+  if(pivotsHigh.length<2||pivotsLow.length<2)return reject("CONTINUATION_INSUFFICIENT_SWING_PIVOTS",{pivotHighCount:pivotsHigh.length,pivotLowCount:pivotsLow.length});
   const higherHighs=pivotsHigh.at(-1)>pivotsHigh.at(-2);
   const higherLows=pivotsLow.at(-1)>pivotsLow.at(-2);
   const lowerHighs=pivotsHigh.at(-1)<pivotsHigh.at(-2);
@@ -55,13 +56,13 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
   const ema12=emaSeries(closes,12),ema26=emaSeries(closes,26);
   const macd=ema12.map((v,i)=>i>=25?v-ema26[i]:null).filter(v=>v!==null);
   const signal=emaSeries(macd,9);
-  if(signal.length<2)return null;
+  if(signal.length<2)return reject("CONTINUATION_MACD_SERIES_UNAVAILABLE");
   const histogram=macd.at(-1)-signal.at(-1),priorHistogram=macd.at(-2)-signal.at(-2);
   const base=rows.slice(-25,-5);
   const resistance=Math.max(...base.map(c=>c.h)),support=Math.min(...base.map(c=>c.l));
   const averageVolume=rows.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;
   const volumeOk=averageVolume<=0||breakout.v>=averageVolume*1.05&&last.v>=averageVolume*0.65;
-  if(!volumeOk)return null;
+  if(!volumeOk)return reject("CONTINUATION_BREAKOUT_VOLUME_CONFIRMATION_FAILED",{averageVolume,breakoutVolume:breakout.v,retestVolume:last.v});
 
   let side=null,pivot=0;
   const longTrend=fast>slow&&fast>priorFast&&higherHighs&&higherLows;
@@ -72,11 +73,19 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
   const shortBreakout=breakout.c<support-atr*0.05&&last.h>=support-atr*0.2&&last.h<=support+atr*0.4&&last.c<support&&last.c<last.o;
   if(longTrend&&longMomentum&&longBreakout){side="LONG";pivot=Math.min(last.l,breakout.l);}
   else if(shortTrend&&shortMomentum&&shortBreakout){side="SHORT";pivot=Math.max(last.h,breakout.h);}
-  if(!side)return null;
+  if(!side){
+    const emaUp=fast>slow&&fast>priorFast,emaDown=fast<slow&&fast<priorFast;
+    const structureUp=higherHighs&&higherLows,structureDown=lowerHighs&&lowerLows;
+    if(!emaUp&&!emaDown)return reject("CONTINUATION_EMA_DIRECTION_NOT_CONFIRMED",{ema9:fast,ema21:slow,priorEma9:priorFast});
+    if(!(emaUp&&structureUp)&&!(emaDown&&structureDown))return reject("CONTINUATION_SWING_STRUCTURE_NOT_CONFIRMED",{higherHighs,higherLows,lowerHighs,lowerLows});
+    if(!(longMomentum||shortMomentum))return reject("CONTINUATION_RSI_MACD_MOMENTUM_NOT_CONFIRMED",{rsi,histogram,priorHistogram});
+    if(!(longBreakout||shortBreakout))return reject("CONTINUATION_BREAKOUT_RETEST_NOT_CONFIRMED",{resistance,support,breakoutClose:breakout.c,retestLow:last.l,retestHigh:last.h,retestClose:last.c});
+    return reject("CONTINUATION_DIRECTIONAL_CONFLUENCE_NOT_CONFIRMED");
+  }
 
   const raw=side==="LONG"?(last.c-pivot+atr*0.1)/last.c*100:(pivot-last.c+atr*0.1)/last.c*100;
   const stopPct=Math.max(0.12,raw);
-  if(!(stopPct<=0.45))return null;
+  if(!(stopPct<=0.45))return reject("CONTINUATION_STOP_WIDER_THAN_0_45_PCT",{stopPct});
   const targetPct=Math.max(0.3,stopPct*1.8);
   const bodyStrength=Math.min(0.04,Math.abs(last.c-last.o)/last.c*0.1);
   const confidence=Math.min(0.9,0.78+bodyStrength+0.02);
