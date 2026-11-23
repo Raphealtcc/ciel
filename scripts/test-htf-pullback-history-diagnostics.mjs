@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const source = await readFile("reconstructed/patched-worker.js", "utf8");
+
+assert.ok(source.includes("const higherTrendUp = trend15.up || trend1h.up;"));
+assert.ok(source.includes("const higherTrendDown = trend15.down || trend1h.down;"));
+assert.ok(source.includes("fast5 > slow5 && !trend15.down && !trend1h.down && (last5.c > slow5 || higherTrendUp)"));
+assert.ok(source.includes("fast5 < slow5 && !trend15.up && !trend1h.up && (last5.c < slow5 || higherTrendDown)"));
+assert.ok(!source.includes("fast5 > slow5 && last5.c > slow5 && !trend15.down && !trend1h.down"));
+
+function pullbackTrend({ fast5, slow5, close5, trend15, trend1h }) {
+  const higherUp = trend15.up || trend1h.up;
+  const higherDown = trend15.down || trend1h.down;
+  return {
+    long: fast5 > slow5 && !trend15.down && !trend1h.down && (close5 > slow5 || higherUp),
+    short: fast5 < slow5 && !trend15.up && !trend1h.up && (close5 < slow5 || higherDown),
+  };
+}
+
+assert.deepEqual(
+  pullbackTrend({ fast5: 101, slow5: 100, close5: 99.8, trend15: { up: true, down: false }, trend1h: { up: true, down: false } }),
+  { long: true, short: false },
+  "higher-timeframe-aligned long pullbacks can qualify below the 5m slow EMA"
+);
+assert.deepEqual(
+  pullbackTrend({ fast5: 101, slow5: 100, close5: 99.8, trend15: { up: true, down: false }, trend1h: { up: false, down: true } }),
+  { long: false, short: false },
+  "an opposing higher timeframe still vetoes the pullback"
+);
+assert.deepEqual(
+  pullbackTrend({ fast5: 101, slow5: 100, close5: 99.8, trend15: { up: false, down: false }, trend1h: { up: false, down: false } }),
+  { long: false, short: false },
+  "a 5m pullback below its slow EMA still needs aligned higher-timeframe evidence"
+);
+assert.deepEqual(
+  pullbackTrend({ fast5: 99, slow5: 100, close5: 100.2, trend15: { up: false, down: true }, trend1h: { up: false, down: true } }),
+  { long: false, short: true },
+  "higher-timeframe-aligned short pullbacks can qualify above the 5m slow EMA"
+);
+
+assert.ok(source.includes("regimeReason: regimeData.reason || null"));
+assert.ok(source.includes("recentSampleCount: regimeData.recentSampleCount ?? null"));
+assert.ok(source.includes("recentSpanMs: regimeData.recentSpanMs ?? null"));
+assert.ok(source.includes("maxGapMs: regimeData.maxGapMs ?? null"));
+assert.ok(source.includes("recentSampleCount: recent.length, recentSpanMs"));
+assert.ok(source.includes("const gapMs = recent[i].t - recent[i - 1].t"));
+
+const pullStart = source.indexOf("function analyzeTrendPullbackEntry(");
+const pullEnd = source.indexOf("__name(analyzeTrendPullbackEntry,", pullStart);
+assert.ok(pullStart >= 0 && pullEnd > pullStart, "pullback detector remains present");
+const pullback = source.slice(pullStart, pullEnd);
+assert.ok(pullback.includes("PULLBACK_TOUCH_RECLAIM_NOT_CONFIRMED"), "the 1m reclaim remains a mandatory trigger");
+assert.ok(pullback.includes("PULLBACK_VOLUME_BELOW_0_8_AVERAGE"), "the existing pullback volume gate remains");
+assert.ok(pullback.includes("PULLBACK_STOP_DISTANCE_OUTSIDE_0_45_PCT"), "the existing stop-distance gate remains");
+
+assert.ok(source.includes("signalQuality.allowed"), "the shared AI/technical quality gate remains");
+assert.ok(source.includes("TOP_DEPTH_BELOW_250_HARD_LIMIT") || source.includes("topDepthUsd"), "market-quality checks remain in the worker");
+assert.ok(source.includes("LEVERUP_KILL_SWITCH"), "live execution kill switch remains in the worker");
+
+console.log("PASS: HTF-supported 1m reclaim logic, vetoes, TREND_HOLD history diagnostics, and downstream safety gates.");
