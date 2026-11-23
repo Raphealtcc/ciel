@@ -33,7 +33,12 @@ assert.ok(bullish.coverage.hourlyBars >= 22);
 assert.ok(bullish.coverage.fourHourBars >= 4);
 assert.equal(bullish.trend.state, "BULLISH_1H_4H_ALIGNED");
 assert.ok(Array.isArray(bullish.setups));
+assert.equal(bullish.setups.find((setup) => setup.strategy === "HOURLY_TREND_PULLBACK").status, "WAITING_FOR_PULLBACK");
 assert.ok(bullish.bars.length <= 300);
+
+const partialNow = now + 30 * 60_000;
+const partialHour = analyzeOpportunityAwareness("BTC", makeCandles(300, 100, 0.001), partialNow);
+assert.ok(partialHour.coverage.hourlyBars <= 25, "incomplete current hourly bar must not enter trend calculations");
 
 const summary = summarizeOpportunityAwareness([bullish]);
 assert.equal(summary.evaluatedSymbols, 1);

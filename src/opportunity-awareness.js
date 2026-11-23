@@ -25,11 +25,11 @@ function normalizeFiveMinuteCandles(rows, now) {
   return [...byTime.values()].sort((a, b) => a.t - b.t).slice(-300);
 }
 
-function aggregateCandles(bars, intervalMs, minimumCoverage) {
+function aggregateCandles(bars, intervalMs, minimumCoverage, now) {
   const grouped = new Map();
   for (const bar of bars) {
     const bucket = Math.floor(bar.openTime / intervalMs) * intervalMs;
-    if (!Number.isFinite(bucket)) continue;
+    if (!Number.isFinite(bucket) || bucket + intervalMs > now + 1) continue;
     const current = grouped.get(bucket) || {
       t: bucket + intervalMs, openTime: bucket, o: bar.o,
       h: bar.h, l: bar.l, c: bar.c, v: 0, count: 0
@@ -90,8 +90,8 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
   });
   if (bars.length < 60) return insufficient("Fewer than 60 fresh closed five-minute candles are available.");
 
-  const hourly = aggregateCandles(bars, HOUR, 10);
-  const fourHourly = aggregateCandles(bars, FOUR_HOURS, 40);
+  const hourly = aggregateCandles(bars, HOUR, 10, now);
+  const fourHourly = aggregateCandles(bars, FOUR_HOURS, 42, now);
   const closes1h = hourly.map((bar) => bar.c);
   const ema9Series = emaValues(closes1h, 9);
   const ema21Series = emaValues(closes1h, 21);
@@ -163,7 +163,8 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
 
   if (direction && atr > 0 && ema9m5 > 0) {
     const recentPullback = bars.slice(-7, -1);
-    const touched = recentPullback.some((bar) => bar.l <= ema9m5 + atr * 0.45 && bar.h >= ema9m5 - atr * 0.85);
+    const pullbackPressure = recentPullback.some((bar) => direction === "LONG" ? bar.c < bar.o || bar.c < ema9m5 : bar.c > bar.o || bar.c > ema9m5);
+    const touched = pullbackPressure && recentPullback.some((bar) => bar.l <= ema9m5 + atr * 0.45 && bar.h >= ema9m5 - atr * 0.85);
     const reclaim = direction === "LONG"
       ? last.c > ema9m5 && last.c > last.o && last.c > previous.c
       : last.c < ema9m5 && last.c < last.o && last.c < previous.c;
@@ -217,7 +218,7 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
           strategy: "HOURLY_BREAKOUT_RETEST", side: "LONG",
           status: retest ? "WAITING_FOR_VOLUME" : "WAITING_FOR_RETEST",
           reason: retest && volumeRatio != null && volumeRatio < 0.7
-            ? "Breakout retest is visible but volume is below the shadow confirmation threshold."
+            ? (volumeRatio == null ? "Breakout retest is visible but volume history is unavailable." : "Breakout retest is visible but volume is below the shadow confirmation threshold.")
             : "Breakout has occurred; a retest and reclaim candle are still required.",
           level: resistance, volumeRatio, minimumVolumeRatio: 0.7
         });
@@ -238,7 +239,7 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
           strategy: "HOURLY_BREAKOUT_RETEST", side: "SHORT",
           status: retest ? "WAITING_FOR_VOLUME" : "WAITING_FOR_RETEST",
           reason: retest && volumeRatio != null && volumeRatio < 0.7
-            ? "Breakdown retest is visible but volume is below the shadow confirmation threshold."
+            ? (volumeRatio == null ? "Breakdown retest is visible but volume history is unavailable." : "Breakdown retest is visible but volume is below the shadow confirmation threshold.")
             : "Breakdown has occurred; a retest and rejection candle are still required.",
           level: support, volumeRatio, minimumVolumeRatio: 0.7
         });
