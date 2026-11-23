@@ -6,10 +6,10 @@ import {
 } from "../src/opportunity-awareness.js";
 
 const now = Date.UTC(2026, 10, 23, 16, 0, 0);
-function makeCandles(count, startPrice, driftPctPerBar = 0.001) {
+function makeCandles(count, startPrice, driftPctPerBar = 0.001, endAt = now) {
   const rows = [];
   let price = startPrice;
-  const start = now - count * 5 * 60_000;
+  const start = endAt - count * 5 * 60_000;
   for (let i = 0; i < count; i++) {
     const open = price;
     price = price * (1 + driftPctPerBar);
@@ -37,8 +37,8 @@ assert.equal(bullish.setups.find((setup) => setup.strategy === "HOURLY_TREND_PUL
 assert.ok(bullish.bars.length <= 300);
 
 const partialNow = now + 30 * 60_000;
-const partialHour = analyzeOpportunityAwareness("BTC", makeCandles(300, 100, 0.001), partialNow);
-assert.ok(partialHour.coverage.hourlyBars <= 25, "incomplete current hourly bar must not enter trend calculations");
+const partialHour = analyzeOpportunityAwareness("BTC", makeCandles(300, 100, 0.001, partialNow), partialNow);
+assert.equal(partialHour.coverage.hourlyBars, 24, "incomplete current hourly bar must not enter trend calculations");
 
 const summary = summarizeOpportunityAwareness([bullish]);
 assert.equal(summary.evaluatedSymbols, 1);
