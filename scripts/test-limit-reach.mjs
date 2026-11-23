@@ -25,14 +25,16 @@ function fixture(side = "SHORT") {
   return rows;
 }
 
-const shortDiagnostics = [];\nconst short = analyzeLimitReach("BTC", fixture("SHORT"), now, shortDiagnostics);
+const shortDiagnostics = [];
+const short = analyzeLimitReach("BTC", fixture("SHORT"), now, shortDiagnostics);
 assert.ok(short, "repeated high/low levels plus a rejection should produce a short candidate");
 assert.equal(short.side, "SHORT");
 assert.equal(short.strategy, "LIMIT_REACH_RANGE_REVERSAL");
 assert.equal(short.regime, "COUNTER_TREND_REVERSAL");
 assert.ok(short.repeatedTouches.high >= 2 && short.repeatedTouches.low >= 2);
 assert.ok(short.targetPct > short.stopPct * 1.35);
-assert.ok(short.scoreComponents.includes("LIMIT_REACH_OPPOSITE_ZONE_TARGET"));\nassert.equal(shortDiagnostics.length, 0, "a valid Limit Reach candidate should not emit rejection diagnostics");
+assert.ok(short.scoreComponents.includes("LIMIT_REACH_OPPOSITE_ZONE_TARGET"));
+assert.equal(shortDiagnostics.length, 0, "a valid Limit Reach candidate should not emit rejection diagnostics");
 
 const long = analyzeLimitReach("ETH", fixture("LONG"), now);
 assert.ok(long, "a repeated low rejection should produce a long candidate");
@@ -41,10 +43,14 @@ assert.equal(long.strategy, "LIMIT_REACH_RANGE_REVERSAL");
 
 const oneTouch = fixture("SHORT");
 for (const i of [80, 130, 180, 230]) Object.assign(oneTouch[i], { open_price: 100, high_price: 100.12, low_price: 99.88, close_price: 100 });
-const oneTouchDiagnostics = [];\nassert.equal(analyzeLimitReach("BTC", oneTouch, now, oneTouchDiagnostics), null, "one high touch is not enough to establish a repeated resistance zone");\nassert.ok(oneTouchDiagnostics.some((item) => item.reason === "LIMIT_REACH_NO_REPEATED_PIVOT_CLUSTERS"));
+const oneTouchDiagnostics = [];
+assert.equal(analyzeLimitReach("BTC", oneTouch, now, oneTouchDiagnostics), null, "one high touch is not enough to establish a repeated resistance zone");
+assert.ok(oneTouchDiagnostics.some((item) => item.reason === "LIMIT_REACH_NO_REPEATED_PIVOT_CLUSTERS"));
 
 const stale = fixture("SHORT").map((row) => ({ ...row, close_ts_ms: row.close_ts_ms - 20 * 60_000 }));
-const staleDiagnostics = [];\nassert.equal(analyzeLimitReach("BTC", stale, now, staleDiagnostics), null, "stale 5m candles must not generate a candidate");\nassert.ok(staleDiagnostics.some((item) => item.reason === "LIMIT_REACH_STALE_OR_FUTURE_CANDLE"));
+const staleDiagnostics = [];
+assert.equal(analyzeLimitReach("BTC", stale, now, staleDiagnostics), null, "stale 5m candles must not generate a candidate");
+assert.ok(staleDiagnostics.some((item) => item.reason === "LIMIT_REACH_STALE_OR_FUTURE_CANDLE"));
 
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(source.includes('import { analyzeLimitReach } from "../src/limit-reach.js"'));
