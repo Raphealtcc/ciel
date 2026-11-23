@@ -41,6 +41,19 @@ assert.deepEqual(
 
 assert.ok(source.includes("const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-80);"));
 assert.ok(!source.includes("const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-40);"));
+
+const syntheticHistory = Array.from({ length: 61 }, (_, index) => ({
+  t: index * 30_000,
+  p: 100 + index * 0.01,
+}));
+const syntheticRecent = syntheticHistory
+  .filter((point) => point.t >= syntheticHistory.at(-1).t - 30 * 60_000)
+  .slice(-80);
+assert.equal(syntheticRecent.length, 61, "the expanded window retains all 30 minutes of 30-second samples");
+assert.ok(
+  syntheticRecent.at(-1).t - syntheticRecent[0].t >= 24 * 60_000,
+  "the expanded history window satisfies the existing 24-minute minimum coverage"
+);
 assert.ok(source.includes("recentSpanMs < 24 * 6e4"), "the 24-minute coverage requirement remains");
 assert.ok(source.includes("recentSampleCount: recent.length, recentSpanMs"));
 assert.ok(source.includes("regimeReason: regimeData.reason || null"));
