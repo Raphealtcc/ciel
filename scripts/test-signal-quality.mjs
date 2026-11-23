@@ -229,7 +229,8 @@ const swing = evaluateSignalQuality({
 assert.equal(swing.allowed, true);
 
 const worker = await readFile(new URL("../reconstructed/patched-worker.js", import.meta.url), "utf8");
-assert.ok(worker.includes("evaluateSignalQuality({candidate,forecast:forecastForReview,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats})"));\nassert.ok(worker.includes("primaryHorizonMinutes: 60"));
+assert.ok(worker.includes("evaluateSignalQuality({candidate,forecast:forecastForReview,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats})"));
+assert.ok(worker.includes("primaryHorizonMinutes: 60"));
 assert.ok(worker.includes("Forecast 60m: "));
 assert.ok(worker.includes("REPEATED_SETUP_SUPPRESSED"));
 assert.ok(worker.includes("ciel:advisor:duplicate:v1:"));
