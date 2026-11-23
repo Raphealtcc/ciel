@@ -50,6 +50,35 @@ assert.ok(!opposedPremium.vetoes.includes("DIRECTIONAL_DERIVATIVES_CROWDING"), "
 const alignedWidePremium = evaluateSignalQuality({ ...base, market: { ...base.market, premiumBps: 12, funding: 0.00001 } });
 assert.equal(alignedWidePremium.score, good.score, "aligned premium is not penalised for being wider than 5 bps");
 
+const trendHoldPullback = evaluateSignalQuality({
+  ...base,
+  candidate: { ...base.candidate, mode: "TREND_HOLD", holdMinutes: 180 },
+  forecast: {
+    available: true,
+    medianReturnPct: -0.1026,
+    lowerReturnPct: -0.3458,
+    upperReturnPct: 0.1407,
+    components: { return5mPct: -0.1591, return15mPct: -0.3263, return60mPct: 0.2352, trendProjection5mPct: -0.0734 },
+  },
+});
+assert.equal(trendHoldPullback.allowed, true, "a short pullback must not veto TREND_HOLD if the 60m direction remains aligned");
+assert.ok(!trendHoldPullback.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
+assert.ok(trendHoldPullback.forecastPenalty >= 3, "short-horizon opposition must still lower confidence");
+
+const trendHoldHourlyConflict = evaluateSignalQuality({
+  ...base,
+  candidate: { ...base.candidate, mode: "TREND_HOLD", holdMinutes: 180 },
+  forecast: {
+    available: true,
+    medianReturnPct: 0.12,
+    lowerReturnPct: -0.1,
+    upperReturnPct: 0.25,
+    components: { return5mPct: -0.15, return15mPct: -0.2, return60mPct: -0.30, trendProjection5mPct: -0.1 },
+  },
+});
+assert.equal(trendHoldHourlyConflict.allowed, false, "a materially opposing 60m projection must still veto TREND_HOLD");
+assert.ok(trendHoldHourlyConflict.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
+
 const missingForecast = evaluateSignalQuality({ ...base, forecast: { available: false, medianReturnPct: null } });
 assert.equal(missingForecast.allowed, true, "a missing statistical forecast should reduce confidence, not suppress a valid technical setup");
 assert.ok(missingForecast.score < good.score);
@@ -200,7 +229,7 @@ const swing = evaluateSignalQuality({
 assert.equal(swing.allowed, true);
 
 const worker = await readFile(new URL("../reconstructed/patched-worker.js", import.meta.url), "utf8");
-assert.ok(worker.includes("evaluateSignalQuality({candidate,forecast,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats})"));
+assert.ok(worker.includes("evaluateSignalQuality({candidate,forecast:forecastForReview,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats})"));\nassert.ok(worker.includes("primaryHorizonMinutes: 60"));
 assert.ok(worker.includes("REPEATED_SETUP_SUPPRESSED"));
 assert.ok(worker.includes("ciel:advisor:duplicate:v1:"));
 assert.ok(worker.includes("pullbackDirectionSubmittedThisCycle"));

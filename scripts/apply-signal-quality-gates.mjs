@@ -25,6 +25,30 @@ function patchFunction(name, endMarker, transform, label) {
   console.log("Applied signal-quality patch: " + label);
 }
 
+const trendHoldGateBefore = [
+  '      const minimumForecastMovePct = Math.max(0.08, candidate.stopPct * 0.30);',
+  '      const stronglyOpposed = candidate.side === "LONG" ? Number(forecast.medianReturnPct) <= -minimumForecastMovePct : Number(forecast.medianReturnPct) >= minimumForecastMovePct;'
+].join("\n");
+const trendHoldGateAfter = [
+  '      const minimumForecastMovePct = Math.max(0.08, candidate.stopPct * 0.30);',
+  '      const trendHoldHorizonEligible = candidate.mode === "TREND_HOLD" && !/(LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL)/.test(String(candidate.strategy || "").toUpperCase());',
+  '      const return60mPct = Number(forecast.components?.return60mPct);',
+  '      const directionalForecastPct = trendHoldHorizonEligible && Number.isFinite(return60mPct) ? return60mPct : Number(forecast.medianReturnPct);',
+  '      const forecastHorizonMinutes = trendHoldHorizonEligible && Number.isFinite(return60mPct) ? 60 : 5;',
+  '      const stronglyOpposed = candidate.side === "LONG" ? directionalForecastPct <= -minimumForecastMovePct : directionalForecastPct >= minimumForecastMovePct;'
+].join("\n");
+once(trendHoldGateBefore, trendHoldGateAfter, "use 60m directional forecast for TREND_HOLD vetoes");
+once(
+  '        const reason = "The five-minute forecast did not support a sufficiently meaningful move in this direction; required magnitude " + minimumForecastMovePct.toFixed(3) + "% for this stop distance."; ',
+  '        const reason = "The " + forecastHorizonMinutes + "-minute direction forecast opposed this setup; required magnitude " + minimumForecastMovePct.toFixed(3) + "% for this stop distance."; ',
+  "identify the forecast horizon used for the veto"
+);
+once(
+  'await review(env, candidate, forecast, reviewerMarket, intraday, eventIntel, candleStructure, sizingLimits)',
+  'await review(env, candidate, forecastForReview, reviewerMarket, intraday, eventIntel, candleStructure, sizingLimits)',
+  "pass the horizon-matched trend forecast to AI review"
+);
+
 patchFunction("analyzeTrendPullbackEntry", "__name(analyzeTrendPullbackEntry", (segment) => {
   const anchor = '    if(side){\n      const entry=reversalLatest.c';
   const replacement = `    const fiveContext=m5.slice(-4,-1);
@@ -118,7 +142,18 @@ once(
 );
 
 const qualityAnchor = "    const intraday = isScalpMode ? null : await getIntradayPattern";
-const qualityCode = `    const signalQuality = evaluateSignalQuality({candidate,forecast,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats});
+const qualityCode = `    const trendHoldHorizonEligible = candidate.mode === "TREND_HOLD" && !/(LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL)/.test(String(candidate.strategy || "").toUpperCase());
+    const reviewReturn60mPct = Number(forecast.components?.return60mPct);
+    const use60mTrendReview = trendHoldHorizonEligible && Number.isFinite(reviewReturn60mPct);
+    const forecastForReview = use60mTrendReview ? {
+      ...forecast,
+      medianReturnPct: reviewReturn60mPct,
+      lowerReturnPct: null,
+      upperReturnPct: null,
+      primaryHorizonMinutes: 60,
+      reason: "TREND_HOLD direction uses the 60m projection; 5m and 15m projections remain pullback context."
+    } : forecast;
+    const signalQuality = evaluateSignalQuality({candidate,forecast:forecastForReview,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats});
     if (!signalQuality.allowed) {
       scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:"SIGNAL_QUALITY_GATE",score:signalQuality.score,threshold:signalQuality.threshold,flags:signalQuality.vetoes});
       continue;

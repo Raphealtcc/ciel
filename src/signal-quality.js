@@ -87,7 +87,10 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
   const flowStatus = String(orderFlow.status || "").toUpperCase();
   const tradeCount = finite(orderFlow.tradeCount);
   const tradeImbalance = finite(orderFlow.tradeImbalance);
-  const medianReturnPct = finite(forecast?.medianReturnPct);
+  const counter = isCounterTrend(candidate);
+  const forecastParts = forecast?.components || {};
+  const trendHorizonReturnPct = candidate?.mode === "TREND_HOLD" && !counter ? finite(forecastParts.return60mPct) : null;
+  const medianReturnPct = trendHorizonReturnPct ?? finite(forecast?.medianReturnPct);
 
   if (!["LONG","SHORT"].includes(side)) vetoes.push("INVALID_DIRECTION");
   if (!market || [spreadBps,depthUsd,volumeUsd].some((value) => value === null)) vetoes.push("INCOMPLETE_EXECUTION_MARKET_EVIDENCE");
@@ -103,8 +106,6 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     const minimumMovePct = Math.max(0.08, stopPct * 0.30);
     const aligned = side === "LONG" ? medianReturnPct > 0 : medianReturnPct < 0;
     const opposedMagnitude = Math.abs(medianReturnPct);
-    const counter = isCounterTrend(candidate);
-    const forecastParts = forecast?.components || {};
     const r5 = finite(forecastParts.return5mPct), r15 = finite(forecastParts.return15mPct), r60 = finite(forecastParts.return60mPct);
     const direction = side === "LONG" ? 1 : -1;
     const f5 = r5 === null ? null : r5 * direction;
@@ -130,6 +131,13 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     if (reversal && f60 !== null && fTrend !== null && f60 <= -0.75 && fTrend <= -0.25) {
       vetoes.push("COUNTERTREND_REVERSAL_LACKS_60M_TREND_BREAK");
     }
+    // Penalize a short pullback, but do not veto while the 60m trend still agrees.
+    if (trendHorizonReturnPct !== null && f60 !== null && f60 > 0 && f5 !== null && f15 !== null) {
+      const pullback5Opposes = f5 <= -minimumMovePct * 0.5;
+      const pullback15Opposes = f15 <= -minimumMovePct * 0.5;
+      if (pullback5Opposes && pullback15Opposes) forecastPenalty += 3;
+      else if (pullback5Opposes || pullback15Opposes) forecastPenalty += 1;
+    }
     if (!aligned && opposedMagnitude >= minimumMovePct) {
       vetoes.push("FORECAST_STRONGLY_OPPOSES_ENTRY");
     } else if (aligned && opposedMagnitude >= minimumMovePct) {
@@ -144,7 +152,7 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
   }
   if (medianReturnPct === null) forecastScore = 10;
   const lowerForecast = finite(forecast?.lowerReturnPct), upperForecast = finite(forecast?.upperReturnPct);
-  if (lowerForecast !== null && upperForecast !== null && lowerForecast <= 0 && upperForecast >= 0) forecastPenalty += 4;
+  if (trendHorizonReturnPct === null && lowerForecast !== null && upperForecast !== null && lowerForecast <= 0 && upperForecast >= 0) forecastPenalty += 4;
   forecastScore = Math.max(0, forecastScore - forecastPenalty);
   const flowUsable = !["STALE", "UNAVAILABLE"].includes(flowStatus);
   const flowOpposes = tradeImbalance !== null &&
@@ -155,7 +163,7 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     vetoes.push("SIGNED_TRADE_FLOW_STRONGLY_OPPOSES_ENTRY");
   }
   components.push({ key: "STATISTICAL_FORECAST", score: forecastScore, max: 25,
-    detail: medianReturnPct === null ? "unavailable" : medianReturnPct.toFixed(3) + "% median; 5m/15m/60m and 30m slope checked" });
+    detail: medianReturnPct === null ? "unavailable" : trendHorizonReturnPct !== null ? medianReturnPct.toFixed(3) + "% 60m directional median; 5m/15m pullback context" : medianReturnPct.toFixed(3) + "% 5m median; 15m/60m and 30m slope checked" });
 
   let spreadScore = 0, depthScore = 0, volumeScore = 0;
   if (spreadBps !== null) {
