@@ -39,7 +39,7 @@ const trendHoldGateAfter = [
 ].join("\n");
 once(trendHoldGateBefore, trendHoldGateAfter, "use 60m directional forecast for TREND_HOLD vetoes");
 once(
-  '        const reason = "The five-minute forecast did not support a sufficiently meaningful move in this direction; required magnitude " + minimumForecastMovePct.toFixed(3) + "% for this stop distance."; ',
+  '        const reason = "The five-minute forecast did not support a sufficiently meaningful move in this direction; required magnitude " + minimumForecastMovePct.toFixed(3) + "% for this stop distance.";',
   '        const reason = "The " + forecastHorizonMinutes + "-minute direction forecast opposed this setup; required magnitude " + minimumForecastMovePct.toFixed(3) + "% for this stop distance."; ',
   "identify the forecast horizon used for the veto"
 );
