@@ -9,7 +9,7 @@ for (const marker of [
   "proposedSymbolsThisCycle",
   "SYMBOL_ALREADY_HAS_PROPOSAL_THIS_CYCLE",
   "ciel:advisor:review:v2:",
-  "ciel:telegram:advisor-scan-heartbeat:v1",
+  "ciel:telegram:advisor-scan-heartbeat:v1",\n  "ciel:telegram:last-proposal-delivery:v1",\n  "proposalDeliveryStatus",
   "await notify(env, heartbeatLines.join",
   '>= 60 * 60 * 1e3',
 ]) assert.ok(source.includes(marker), "missing recovery marker: " + marker);
