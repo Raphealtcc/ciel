@@ -63,7 +63,7 @@ assert.equal(first.summary.newlyRecordedCount, 1);
 const laterBars = [{ t: candle.close_ts_ms + 5 * 60_000, h: entryPrice * 1.012, l: entryPrice * 1.002, c: entryPrice * 1.01 }];
 const nextAnalysis = { ...shadowAnalysis, at: now + 5 * 60_000, bars: [...shadowAnalysis.bars, ...laterBars] };
 const second = advanceOpportunityShadowState(first.journal, [nextAnalysis], now + 65 * 60_000);
-assert.equal(second.summary.activeCount, 1);
-assert.equal(second.journal.active[0].exitReason, "TARGET_FIRST");
+assert.equal(second.summary.activeCount, 0);
+assert.equal(second.journal.history[0].exitReason, "TARGET_FIRST");
 
 console.log("PASS: hourly/four-hour trend detection, insufficient-history handling, independent diagnostics, and shadow-journal stop/target tracking.");

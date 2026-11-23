@@ -29,7 +29,7 @@ function aggregateCandles(bars, intervalMs, minimumCoverage) {
   const grouped = new Map();
   for (const bar of bars) {
     const bucket = Math.floor(bar.openTime / intervalMs) * intervalMs;
-    if (bucket + intervalMs > bar.t + 1 || !Number.isFinite(bucket)) continue;
+    if (!Number.isFinite(bucket)) continue;
     const current = grouped.get(bucket) || {
       t: bucket + intervalMs, openTime: bucket, o: bar.o,
       h: bar.h, l: bar.l, c: bar.c, v: 0, count: 0
@@ -206,7 +206,7 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
     if (direction === "LONG") {
       const breakoutSeen = retestBars.some((bar) => bar.c > resistance);
       const retest = last.l <= resistance + atr * 0.3 && last.l >= resistance - atr * 0.55 && last.c > resistance && last.c > last.o;
-      if (breakoutSeen && retest && (volumeRatio == null || volumeRatio >= 0.7)) {
+      if (breakoutSeen && retest && (volumeRatio != null && volumeRatio >= 0.7)) {
         const pivot = Math.min(...bars.slice(-6).map((bar) => bar.l));
         setups.push(buildShadowSetup(symbol, "HOURLY_BREAKOUT_RETEST", "LONG", last.c, pivot, atr, last, {
           trigger: "Prior range breakout followed by retest and reclaim",
@@ -227,7 +227,7 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
     } else {
       const breakoutSeen = retestBars.some((bar) => bar.c < support);
       const retest = last.h >= support - atr * 0.3 && last.h <= support + atr * 0.55 && last.c < support && last.c < last.o;
-      if (breakoutSeen && retest && (volumeRatio == null || volumeRatio >= 0.7)) {
+      if (breakoutSeen && retest && (volumeRatio != null && volumeRatio >= 0.7)) {
         const pivot = Math.max(...bars.slice(-6).map((bar) => bar.h));
         setups.push(buildShadowSetup(symbol, "HOURLY_BREAKOUT_RETEST", "SHORT", last.c, pivot, atr, last, {
           trigger: "Prior range breakdown followed by retest and rejection",
@@ -253,7 +253,7 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
     });
   }
 
-  if (bars.length >= 80 && atr > 0) {
+  if (bars.length >= 145 && atr > 0) {
     const priorRange = bars.slice(-145, -1);
     const priorLow = Math.min(...priorRange.map((bar) => bar.l));
     const priorHigh = Math.max(...priorRange.map((bar) => bar.h));
