@@ -31,6 +31,8 @@ const bullish = analyzeOpportunityAwareness("BTC", rising, now);
 assert.equal(bullish.trend.direction, "LONG");
 assert.ok(bullish.coverage.hourlyBars >= 22);
 assert.ok(bullish.coverage.fourHourBars >= 4);
+assert.ok(Number.isFinite(bullish.coverage.return24hPct), "24h return should use the existing 5m candles");
+assert.ok(Number.isFinite(bullish.trend.return24hPct));
 assert.equal(bullish.trend.state, "BULLISH_1H_4H_ALIGNED");
 assert.ok(Array.isArray(bullish.setups));
 assert.equal(bullish.setups.find((setup) => setup.strategy === "HOURLY_TREND_PULLBACK").status, "WAITING_FOR_PULLBACK");

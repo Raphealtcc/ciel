@@ -109,7 +109,13 @@ export function analyzeOpportunityAwareness(symbol, candleRows, now = Date.now()
   const ema21 = ema21Series[ema21Series.length - 1];
   const priorEma9 = ema9Series[ema9Series.length - 4];
   const return6h = percentageReturn(lastHour.c, hourly[hourly.length - 7]?.c);
-  const return24h = percentageReturn(lastHour.c, hourly[hourly.length - 25]?.c);
+  const latestFiveMinute = bars[bars.length - 1];
+  const target24hTimestamp = latestFiveMinute.t - 24 * HOUR;
+  const return24hBase = bars.reduce((closest, bar) =>
+    !closest || Math.abs(bar.t - target24hTimestamp) < Math.abs(closest.t - target24hTimestamp) ? bar : closest, null);
+  const return24h = return24hBase && Math.abs(return24hBase.t - target24hTimestamp) <= 10 * 60_000
+    ? percentageReturn(latestFiveMinute.c, return24hBase.c)
+    : null;
   const bullish1h = ema9 > ema21 && ema9 > priorEma9 && lastHour.c > ema9 && return6h != null && return6h > 0.15;
   const bearish1h = ema9 < ema21 && ema9 < priorEma9 && lastHour.c < ema9 && return6h != null && return6h < -0.15;
 
