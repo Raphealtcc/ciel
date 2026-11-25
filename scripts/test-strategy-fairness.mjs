@@ -60,10 +60,7 @@ assert.deepEqual(fairReviewOrder(["5M_TREND+1M_PULLBACK+RECLAIM"],0),[
   "5M_TREND+1M_PULLBACK+RECLAIM:first","5M_TREND+1M_PULLBACK+RECLAIM:second"
 ]);
 
-const runAdvisor=source.indexOf("async function runAdvisorCycle(");
-const liveGuard=source.indexOf("if (liveMode)",runAdvisor);
-const liveReturn=source.indexOf("return;",liveGuard);
-assert.ok(runAdvisor>=0&&liveGuard>runAdvisor&&liveReturn>liveGuard&&liveReturn-runAdvisor<700,
-  "Hyperliquid-derived paper scanner must exit before candidate review when live mode is enabled");
+assert.ok(source.includes("async function runAdvisorCycle("),
+  "the shared advisor candidate-generation pipeline must remain available");
 
 console.log("PASS: selected strategies rotate, all other strategies remain eligible, and no token receives any strategy-specific preference.");

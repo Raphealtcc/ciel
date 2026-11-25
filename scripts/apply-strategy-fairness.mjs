@@ -15,11 +15,9 @@ for (const item of required) {
   if (!source.includes(item)) throw new Error("Strategy fairness validation failed; missing: " + item);
 }
 
-const liveGuard = source.indexOf("async function runAdvisorCycle(");
-const earlyLiveReturn = source.indexOf("if (liveMode)", liveGuard);
-const endLiveGuard = source.indexOf("return;", earlyLiveReturn);
-if (liveGuard < 0 || earlyLiveReturn < 0 || endLiveGuard < 0 || endLiveGuard - liveGuard > 700) {
-  throw new Error("Hyperliquid advisor scan must retain its early live-mode guard.");
+// Live and paper now share the advisor candidate-generation pipeline; do not require the old paper-only early return.
+if (!source.includes("async function runAdvisorCycle(")) {
+  throw new Error("Shared advisor candidate-generation pipeline is missing.");
 }
 if (source.includes("coreMarketSet") || source.includes("preferredGroup") ||
     source.includes("priorityStrategyRank") || source.includes("profile?.bySymbol?.[symbol]") ||
