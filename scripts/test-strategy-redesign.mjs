@@ -67,6 +67,9 @@ assert.ok(sweep.levelConfluence >= 2);
 assert.ok(sweep.levelsSwept.includes("5M_SWING_LOW"));
 assert.ok(sweep.stopPct <= 0.45);
 assert.ok(sweep.targetPct >= sweep.stopPct * 1.35);
+assert.ok(sweep.targetPct <= 0.85 * ((102.0 / 100.65 - 1) * 100));
+assert.ok(100.65 * (1 + sweep.targetPct / 100) < 102.0,
+  "sweep target must remain before the nearest opposing liquidity level");
 
 const qualitySource = await readFile("src/signal-quality.js", "utf8");
 assert.ok(qualitySource.includes('strategy.includes("LIMIT_REACH_RANGE_REVERSAL")'));

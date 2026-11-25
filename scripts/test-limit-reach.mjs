@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { analyzeLimitReach } from "../src/limit-reach.js";
-import { evaluateSignalQuality } from "../src/signal-quality.js";
+import { evaluateSignalQuality, shouldSuppressDuplicateSignal } from "../src/signal-quality.js";
 
 const now = 1_800_000_000_000;
 function candles(closes) {
@@ -76,6 +76,18 @@ const opposedRange = quality(range, -0.12, {
 });
 assert.equal(opposedRange.allowed, false, "a strongly opposing forecast must still veto the range reversal");
 assert.ok(opposedRange.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
+
+const prior = { created_at_ms: now - 5 * 60_000, entry_price: 100 };
+const narrowLimitReach = { symbol: "BTC", side: "LONG", entry: 100.10,
+  stopPct: 0.25, strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD" };
+assert.equal(shouldSuppressDuplicateSignal({ candidate: narrowLimitReach, priorSignal: prior, now }).suppress, true,
+  "a near-identical Limit Reach setup must still be deduplicated");
+const repeatedLimitReach = { ...narrowLimitReach, entry: 100.20 };
+assert.equal(shouldSuppressDuplicateSignal({ candidate: repeatedLimitReach, priorSignal: prior, now }).suppress, false,
+  "Limit Reach can re-arm after a meaningful 0.20% movement within the same pattern");
+const ordinaryTrend = { ...repeatedLimitReach, strategy: "5M_TREND+1M_PULLBACK+RECLAIM" };
+assert.equal(shouldSuppressDuplicateSignal({ candidate: ordinaryTrend, priorSignal: prior, now }).suppress, true,
+  "the narrower re-arm rule must not loosen other strategies");
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(worker.includes('import { analyzeLimitReach } from "../src/limit-reach.js"'));
