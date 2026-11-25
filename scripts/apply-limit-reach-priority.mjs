@@ -1,25 +1,12 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
 const file = "reconstructed/patched-worker.js";
-let source = await readFile(file, "utf8");
+const source = await readFile(file, "utf8");
 
-const anchor = '    strategyCandidateQueues.get(strategyKey).push(candidate);\n  }\n  const strategyQueueOrder =';
-const replacement = `    strategyCandidateQueues.get(strategyKey).push(candidate);
-  }
-  // Prioritize Limit Reach majors only; all other eligible markets remain queued.
-  const limitReachQueue = strategyCandidateQueues.get("LIMIT_REACH_RANGE_REVERSAL");
-  if (limitReachQueue) {
-    const limitReachPriority = new Map([["BTC", 0], ["SOL", 1], ["ETH", 2]]);
-    limitReachQueue.sort((a, b) => {
-      const left = String(a.symbol || "").toUpperCase();
-      const right = String(b.symbol || "").toUpperCase();
-      return (limitReachPriority.get(left) ?? 3) - (limitReachPriority.get(right) ?? 3) ||
-        left.localeCompare(right);
-    });
-  }
-  const strategyQueueOrder =`;
-const count = source.split(anchor).length - 1;
-if (count !== 1) throw new Error("Limit Reach queue anchor: expected one match, found " + count);
-source = source.replace(anchor, replacement);
-await writeFile(file, source);
-console.log("Applied Limit Reach-only BTC, SOL, ETH priority; non-major candidates and fair strategy scheduling are retained.");
+if (!source.includes("strategyCandidateQueues.get(strategyKey).push(candidate);")) {
+  throw new Error("Limit Reach candidate queue insertion is missing.");
+}
+if (source.includes("limitReachPriority") || source.includes("limitReachQueue.sort")) {
+  throw new Error("Token-specific Limit Reach ordering remains in the generated Worker.");
+}
+console.log("PASS: Limit Reach candidates use the same fair market order as every other strategy.");

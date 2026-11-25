@@ -35,8 +35,8 @@ if (methodStart < 0 || methodEnd <= methodStart) throw new Error("Core scalp can
 let method = source.slice(methodStart, methodEnd);
 method = replaceOnce(
   method,
-  '    const symbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "ADA", "PUMP"].filter((symbol) => Number(this.latest[symbol]) > 0);',
-  '    const symbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "ADA", "PUMP"].filter((symbol) => Number(this.latest[symbol]) > 0);',
+  '    const symbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => Number(this.latest[symbol]) > 0);',
+  '    const symbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => Number(this.latest[symbol]) > 0);',
   "fetch 1m candles only for markets executable at the configured leverage floor",
 );
 method = replaceOnce(

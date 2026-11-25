@@ -20,15 +20,6 @@ once(
   "keep supplemental 1H strategies paper-only; never generate them in live mode"
 );
 
-once(
-  '        if (isPullback) {\n' +
-    '          scanDiagnostics.push({ symbol, strategy: "1H_TREND+5M_PULLBACK+RECLAIM", reason: "SUPPLEMENTAL_PAPER_PULLBACK_SHADOW_ONLY_AFTER_NEGATIVE_LEDGER", side: setup.side || null, stopPct: setup.stopPct ?? null, targetPct: setup.targetPct ?? null });\n' +
-    '          continue;\n' +
-    '        }\n' +
-    '        if (!isBreakout) continue;',
-  '        if (!isPullback && !isBreakout) continue;',
-  "remove the permanent 1H pullback shadow-only ban and re-enable validated paper candidates"
-);
 
 const strategyQueueAnchor = "  const strategyQueueOrder = [...strategyCandidateQueues.entries()].sort((a, b) => Number(b[1][0]?.adaptiveScore || b[1][0]?.confidence || 0) - Number(a[1][0]?.adaptiveScore || a[1][0]?.confidence || 0));";
 const strategyQueueReplacement = [
