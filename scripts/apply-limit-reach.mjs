@@ -55,11 +55,9 @@ once(
   "pass the full 25h cached 5m window to strategy candidates"
 );
 
-once(
-  'if (strategy === "MULTI_MARKET_LEVEL_SWEEP_RECLAIM") return -0.06;',
-  'if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.07;\n  if (strategy === "MULTI_MARKET_LEVEL_SWEEP_RECLAIM") return -0.06;',
-  "include Limit Reach in adaptive strategy ranking without restricting other strategies"
-);
+if (!source.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;')) {
+  throw new Error("Token-neutral strategy ranking does not include Limit Reach at the selected strategy level.");
+}
 
 await writeFile(file, source);
 console.log("Limit Reach candidate integration applied: cached 5m data only, independent of other strategy candidates.");

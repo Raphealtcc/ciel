@@ -1,12 +1,18 @@
 import { readFile } from "node:fs/promises";
 
-const file = "reconstructed/patched-worker.js";
-const source = await readFile(file, "utf8");
+const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 
-if (!source.includes("strategyCandidateQueues.get(strategyKey).push(candidate);")) {
-  throw new Error("Limit Reach candidate queue insertion is missing.");
+if (!worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)")) {
+  throw new Error("The independent Limit Reach detector is not connected to the all-market 5m scan.");
 }
-if (source.includes("limitReachPriority") || source.includes("limitReachQueue.sort")) {
-  throw new Error("Token-specific Limit Reach ordering remains in the generated Worker.");
+if (!worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;')) {
+  throw new Error("Limit Reach is missing from the selected strategy-level review group.");
 }
-console.log("PASS: Limit Reach candidates use the same fair market order as every other strategy.");
+if (!worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)")) {
+  throw new Error("Market review order must rotate across the eligible catalog.");
+}
+if (worker.includes("limitReachPriority") || worker.includes("limitReachQueue.sort") ||
+    worker.includes('new Map([["BTC", 0], ["SOL", 1], ["ETH", 2]])')) {
+  throw new Error("A token-specific Limit Reach sort remains in the Worker.");
+}
+console.log("PASS: Limit Reach uses the normal rotating market scan; no token is privileged.");
