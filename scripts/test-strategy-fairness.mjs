@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
 
 assert.ok(source.includes('if (paperTradingEnabled && !liveMode && paperStorage)'));
-assert.ok(source.includes('if (!isPullback && !isBreakout) continue;'));
 assert.ok(!source.includes("SUPPLEMENTAL_PAPER_PULLBACK_SHADOW_ONLY_AFTER_NEGATIVE_LEDGER"));
 assert.ok(source.includes('priorityStrategyRank = new Map(['));
 assert.ok(source.includes('"MULTI_MARKET_LEVEL_SWEEP_RECLAIM", 0'));

@@ -40,11 +40,14 @@ assert.ok(weakFactor<0.9 && weakFactor>=0.70);
 const strongRecent=buildAdaptiveLearningProfile(Array.from({length:24},(_,i)=>trade(i,2,"TREND_HOLD","PUMP","TREND+MOMENTUM+BREAKOUT","LONG","TREND_UP")),now);
 const strongFactor=adaptiveCandidateMultiplier(strongRecent,{symbol:"PUMP",mode:"TREND_HOLD",strategy:"TREND+MOMENTUM+BREAKOUT",side:"LONG",regime:"TREND_UP"});
 assert.ok(strongFactor>1.05 && strongFactor<=1.30);
-const marketOnlyPenalty = adaptiveCandidateMultiplier({
-  bySymbol: { SOL: { trades: 24, multiplier: 0.72 } },
-  bySymbolStrategy: {}, byStrategy: {}, byMode: {}, bySide: {}, byRegime: {},
-}, { symbol: "SOL", mode: "TREND_HOLD", strategy: "5M_TREND+1M_PULLBACK+RECLAIM", side: "LONG", regime: "TREND_UP" });
-assert.ok(marketOnlyPenalty < 0.8, "net market-level losses must lower ranking without blocking the market");
+const tokenNeutralProfile = {
+  bySymbol: { BTC: { trades: 24, multiplier: 0.70 }, SOL: { trades: 24, multiplier: 1.30 } },
+  bySymbolStrategy: { "BTC|5M_TREND+1M_PULLBACK+RECLAIM": { trades: 24, multiplier: 0.70 }, "SOL|5M_TREND+1M_PULLBACK+RECLAIM": { trades: 24, multiplier: 1.30 } },
+  byStrategy: {}, byMode: {}, bySide: {}, byRegime: {},
+};
+const btcTokenFactor = adaptiveCandidateMultiplier(tokenNeutralProfile,{symbol:"BTC",mode:"TREND_HOLD",strategy:"5M_TREND+1M_PULLBACK+RECLAIM",side:"LONG",regime:"TREND_UP"});
+const solTokenFactor = adaptiveCandidateMultiplier(tokenNeutralProfile,{symbol:"SOL",mode:"TREND_HOLD",strategy:"5M_TREND+1M_PULLBACK+RECLAIM",side:"LONG",regime:"TREND_UP"});
+assert.equal(btcTokenFactor,solTokenFactor,"market-level and symbol/strategy results must not create token preferences");
 const insufficient=buildAdaptiveLearningProfile(Array.from({length:7},(_,i)=>trade(i,1)),now);
 assert.equal(adaptiveCandidateMultiplier(insufficient,{symbol:"BTC",mode:"TREND_HOLD"}),1);
 const profitable=buildAdaptiveLearningProfile(Array.from({length:20},(_,i)=>trade(i,1)),now);
@@ -60,7 +63,7 @@ assert.ok(source.includes("candidate.strategyPriority=adaptiveStrategyPriority(c
 assert.ok(source.includes("candidate.feeAdjustedRewardRisk"),"candidate ranking must account for net reward/risk after round-trip fees");
 assert.ok(source.includes("const netRewardPct=targetPct-0.06,netRiskPct=stopPct+0.06"),"ranking must account for 3 bps entry and exit fees");
 assert.ok(source.includes('"BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL", ...configuredWatchSymbols(env.WATCH_SYMBOLS)]'));
-assert.ok(source.includes("orderedSymbols"));
+assert.ok(source.includes("rotatedSymbols") && source.includes("symbolReviewRank"), "all symbols must be scanned in a rotating order without token ranking");
 assert.ok(source.includes('const trendEntryMarketSet = new Set(["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL"])'));
 assert.ok(!source.includes("signal.confidence >= minimumConfidence"));
 assert.ok(!source.includes("scalp.confidence >= minimumConfidence"));
@@ -69,7 +72,7 @@ assert.ok(source.includes("Math.max(0.08, candidate.stopPct * 0.30)"));
 assert.ok(source.includes("stronglyOpposed"));
 assert.ok(source.includes('candidate.mode === "TREND_HOLD"'));
 assert.ok(source.includes("candidate.rsi < 10") && source.includes("candidate.rsi > 90"));
-assert.ok(source.includes('const preferredGroup = Math.floor(now / (5 * 60e3)) % 3 === 2 ? "WATCHLIST" : "CORE"'));
+assert.ok(source.includes("marketOrderOffset:symbolRotationOffset") && !source.includes("preferredGroup"), "no token group may receive extra review cycles");
 assert.ok(source.includes('signal.mode === "TREND_HOLD"'));
 assert.ok(source.includes("1M_SWING_REVERSAL+RECLAIM"));
 assert.ok(source.includes("var CYCLE = 6e4;"));
@@ -123,7 +126,7 @@ assert.ok(source.includes("5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST"));
 assert.ok(source.includes('const strategyStats = { trendHold: modeStats("TREND_HOLD") }'));
 assert.ok(!source.includes("strategyStats.rangeScalp") && !source.includes("strategyStats.corePullbackScalp") && !source.includes("strategyStats.coreTrendContinuation"));
 assert.ok(source.includes('"PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE"'));
-assert.ok(source.includes("coreForecastChecks>=Math.min(3,coreTrendCandidateCount)")&&source.includes("otherForecastChecks>=6-Math.min(3,coreTrendCandidateCount)"));
+assert.ok(source.includes("if (forecastChecks >= 6) continue"), "all markets share one forecast review limit");
 assert.ok(source.includes('paperStorage.put("ciel:adaptive-learning:v2"'));
 assert.ok(source.includes("advisorScanRaw"));
 assert.ok(source.includes("advisorScan") && source.includes("feed:"), "protected diagnostics must include advisor scan data and feed status");
@@ -141,7 +144,7 @@ assert.ok(source.includes("LOCAL_TREND_BREAKOUT_RETEST"));
 
 assert.ok(!source.includes('paperStorage.put("ciel:adaptive-learning:v2").bind'));
 
-assert.ok(source.includes("candidate.strategy") && source.includes("profile?.bySymbol?.[symbol]") && source.includes("profile?.bySide?.[side]") && source.includes("profile?.byRegime?.[regime]"));
+assert.ok(source.includes("candidate.strategy") && !source.includes("profile?.bySymbol?.[symbol]") && !source.includes("profile?.bySymbolStrategy?.[symbol") && source.includes("profile?.bySide?.[side]") && source.includes("profile?.byRegime?.[regime]"), "adaptive weights are token-neutral");
 console.log("PASS: recent strategy/side/regime learning adjusts ranking only; all 18 eligible markets remain available.");
 
 assert.ok(source.includes("const baseSignals = [analyzeCandleLevelReversal"), "both base signal generators must be evaluated independently");
