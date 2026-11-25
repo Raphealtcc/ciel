@@ -10,9 +10,9 @@ function replaceFunction(name, endMarker, replacement) {
   const start = source.indexOf("function " + name + "(");
   const end = source.indexOf(endMarker, start);
   if (start < 0 || end < 0) throw new Error("Missing function boundary: " + name);
-  source = source.slice(0, start) + replacement + source.slice(end + endMarker.length);
+  source = source.slice(0, start) + replacement + "\\n__name(" + name + ",\\\"" + name + "\\\");" + source.slice(end + endMarker.length);
 }
-replaceFunction("aggregateCachedCandleLevels", '__name(aggregateCachedCandleLevels, "aggregateCachedCandleLevels");', `function aggregateCachedCandleLevels(candles, now) {
+replaceFunction("aggregateCachedCandleLevels", '__name(aggregateCachedCandleLevels,"aggregateCachedCandleLevels");', `function aggregateCachedCandleLevels(candles, now) {
   const rows = (Array.isArray(candles) ? candles : [])
     .filter((c) => Number(c?.close_ts_ms) <= now && Number(c?.open_ts_ms) > 0 &&
       Number(c?.low_price) > 0 && Number(c?.high_price) >= Number(c?.low_price))
