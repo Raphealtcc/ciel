@@ -10,8 +10,8 @@ function once(before, after, label) {
 }
 
 once(
-  "  let proposalCountThisCycle=0;",
-  "  let proposalCountThisCycle=0;\n  const candidateReviewDiagnostics = [];\n  const recordCandidateReview = (candidate, stage, reason, details = {}) => {\n    candidateReviewDiagnostics.push({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, mode: candidate.mode, stage, reason, ...details });\n  };",
+  "  let proposalCountThisCycle = 0;",
+  "  let proposalCountThisCycle = 0;\n  const candidateReviewDiagnostics = [];\n  const recordCandidateReview = (candidate, stage, reason, details = {}) => {\n    candidateReviewDiagnostics.push({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, mode: candidate.mode, stage, reason, ...details });\n  };",
   "initialize downstream candidate-review diagnostics"
 );
 once(

@@ -30,7 +30,7 @@ const diagnosticSection = source.slice(start, end + 200);
 assert.ok(diagnosticSection.includes("proposalCountThisCycle++"));
 assert.ok(diagnosticSection.includes("if (proposalCountThisCycle >= maxProposalsPerCycle) break;"));
 
-assert.ok(source.includes("const maxProposalsPerCycle=3;"));
+assert.ok(source.includes("const maxProposalsPerCycle = 5;"));
 assert.ok(source.includes("const signalQuality = evaluateSignalQuality("));
 assert.ok(source.includes("const reviewed = candidate.strategy"));
 assert.ok(source.includes("LEVERUP_KILL_SWITCH"));
