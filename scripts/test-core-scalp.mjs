@@ -30,6 +30,8 @@ assert.ok(!source.includes('mode:"RANGE_SCALP"'), "range strategy cannot generat
 assert.ok(!source.includes("function analyzeMicroMomentumContinuation"), "micro-momentum breakout strategy is removed");
 assert.ok(source.includes("const baseSignals = [analyzeCandleLevelReversal"), "level-reversal and trend analyzers must run independently; a truthy first result must not hide the second");
 assert.ok(source.includes("latest.v>=averageVolume*0.65"), "trend pullbacks retain a 65% average-volume confirmation without waiting for full average volume");
+assert.ok(source.includes("const recent=m1.slice(-9,-1)"), "pullback touches remain visible across the ten-minute advisor review cadence");
+assert.ok(source.includes("const touchedBars=recent.filter"), "stop placement must use the actual pullback/rejection touch candles");
 assert.ok(source.includes('"5M_TREND_FILTER","1M_PULLBACK","1M_RECLAIM","VOLUME_CONFIRMATION"'));
 assert.ok(source.includes('requiredPaperMargin === null'));
 assert.ok(source.includes('candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM"'));

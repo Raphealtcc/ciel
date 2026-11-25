@@ -162,7 +162,9 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   }
   if (requestedSide && !((requestedSide === "LONG" && trendUp) || (requestedSide === "SHORT" && trendDown))) return null;
   if (!trendUp && !trendDown) return null;
-  const recent=m1.slice(-4,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
+  // The advisor reviews every 10 minutes. Keep a bounded 8-bar pullback window,
+  // then require the newest closed candle to reclaim and hold the trend.
+  const recent=m1.slice(-9,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
   const ranges=m1.slice(-15).map(c=>c.h-c.l).filter(v=>v>0);
   const atr=ranges.reduce((a,b)=>a+b,0)/Math.max(1,ranges.length);
   if (!(atr>0)) return null;
@@ -173,16 +175,16 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   if (!volumeOk) return null;
   let side=null, pivot=0;
   if (trendUp) {
-    const touched=recent.some(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
+    const touchedBars=recent.filter(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
     const notExtended=latest.c-fast1<=atr*2.0;
-    if (touched && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
-      side="LONG"; pivot=Math.min(...recent.map(c=>c.l),latest.l);
+    if (touchedBars.length && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
+      side="LONG"; pivot=Math.min(...touchedBars.map(c=>c.l),latest.l);
     }
   } else {
-    const touched=recent.some(c=>c.c>c.o && c.h>=priorFast1-atr*0.25 && c.h<=priorFast1+atr*0.9);
+    const touchedBars=recent.filter(c=>c.c>c.o && c.h>=priorFast1-atr*0.25 && c.h<=priorFast1+atr*0.9);
     const notExtended=fast1-latest.c<=atr*2.0;
-    if (touched && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
-      side="SHORT"; pivot=Math.max(...recent.map(c=>c.h),latest.h);
+    if (touchedBars.length && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
+      side="SHORT"; pivot=Math.max(...touchedBars.map(c=>c.h),latest.h);
     }
   }
   if (!side) return null;

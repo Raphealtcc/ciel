@@ -15,7 +15,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     l:Number(row.low_price),c:Number(row.close_price),v:Number(row.volume)||0
   })).filter(c=>c.t>0&&[c.o,c.h,c.l,c.c].every(v=>Number.isFinite(v)&&v>0)&&c.h>=c.l).sort((a,b)=>a.t-b.t);
   if(rows.length<40)return reject("CONTINUATION_INSUFFICIENT_CLOSED_5M_HISTORY",{closedBars:rows.length});
-  const last=rows[rows.length-1],breakout=rows[rows.length-2];
+  const last=rows[rows.length-1];
   if(now-last.t>7*60e3||last.t>now+15e3)return reject("CONTINUATION_STALE_OR_FUTURE_5M_CANDLE",{candleAgeMs:now-last.t});
   const emaSeries=(values,period)=>{
     if(values.length<period)return [];
@@ -61,25 +61,32 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
   const base=rows.slice(-25,-5);
   const resistance=Math.max(...base.map(c=>c.h)),support=Math.min(...base.map(c=>c.l));
   const averageVolume=rows.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;
-  const volumeOk=averageVolume<=0||breakout.v>=averageVolume*1.05&&last.v>=averageVolume*0.65;
-  if(!volumeOk)return reject("CONTINUATION_BREAKOUT_VOLUME_CONFIRMATION_FAILED",{averageVolume,breakoutVolume:breakout.v,retestVolume:last.v});
+  // A valid retest often prints less volume than the breakout. Search the
+  // previous five closed 5m bars for the breakout, and require the breakout
+  // itself to carry at least 1.05x its 20-bar average volume.
+  const breakoutWindow=rows.slice(-6,-1);
+  const longBreakoutCandle=[...breakoutWindow].reverse().find(c=>c.c>resistance+atr*0.05&&c.c>c.o);
+  const shortBreakoutCandle=[...breakoutWindow].reverse().find(c=>c.c<support-atr*0.05&&c.c<c.o);
+  const longVolumeOk=!longBreakoutCandle||averageVolume<=0||longBreakoutCandle.v>=averageVolume*1.05;
+  const shortVolumeOk=!shortBreakoutCandle||averageVolume<=0||shortBreakoutCandle.v>=averageVolume*1.05;
 
-  let side=null,pivot=0;
+  let side=null,pivot=0,breakout=null;
   const longTrend=fast>slow&&fast>priorFast&&higherHighs&&higherLows;
   const shortTrend=fast<slow&&fast<priorFast&&lowerHighs&&lowerLows;
   const longMomentum=rsi>=52&&rsi<=76&&histogram>0&&histogram>=priorHistogram;
   const shortMomentum=rsi>=24&&rsi<=48&&histogram<0&&histogram<=priorHistogram;
-  const longBreakout=breakout.c>resistance+atr*0.05&&last.l<=resistance+atr*0.2&&last.l>=resistance-atr*0.4&&last.c>resistance&&last.c>last.o;
-  const shortBreakout=breakout.c<support-atr*0.05&&last.h>=support-atr*0.2&&last.h<=support+atr*0.4&&last.c<support&&last.c<last.o;
-  if(longTrend&&longMomentum&&longBreakout){side="LONG";pivot=Math.min(last.l,breakout.l);}
-  else if(shortTrend&&shortMomentum&&shortBreakout){side="SHORT";pivot=Math.max(last.h,breakout.h);}
+  const longBreakout=Boolean(longBreakoutCandle)&&last.l<=resistance+atr*0.2&&last.l>=resistance-atr*0.4&&last.c>resistance&&last.c>last.o;
+  const shortBreakout=Boolean(shortBreakoutCandle)&&last.h>=support-atr*0.2&&last.h<=support+atr*0.4&&last.c<support&&last.c<last.o;
+  if(longTrend&&longMomentum&&longBreakout&&longVolumeOk){side="LONG";breakout=longBreakoutCandle;pivot=Math.min(last.l,breakout.l);}
+  else if(shortTrend&&shortMomentum&&shortBreakout&&shortVolumeOk){side="SHORT";breakout=shortBreakoutCandle;pivot=Math.max(last.h,breakout.h);}
   if(!side){
+    if(longBreakout&&!longVolumeOk||shortBreakout&&!shortVolumeOk)return reject("CONTINUATION_BREAKOUT_VOLUME_CONFIRMATION_FAILED",{averageVolume,breakoutVolume:longBreakout?longBreakoutCandle?.v:shortBreakoutCandle?.v,retestVolume:last.v});
     const emaUp=fast>slow&&fast>priorFast,emaDown=fast<slow&&fast<priorFast;
     const structureUp=higherHighs&&higherLows,structureDown=lowerHighs&&lowerLows;
     if(!emaUp&&!emaDown)return reject("CONTINUATION_EMA_DIRECTION_NOT_CONFIRMED",{ema9:fast,ema21:slow,priorEma9:priorFast});
     if(!(emaUp&&structureUp)&&!(emaDown&&structureDown))return reject("CONTINUATION_SWING_STRUCTURE_NOT_CONFIRMED",{higherHighs,higherLows,lowerHighs,lowerLows});
     if(!(longMomentum||shortMomentum))return reject("CONTINUATION_RSI_MACD_MOMENTUM_NOT_CONFIRMED",{rsi,histogram,priorHistogram});
-    if(!(longBreakout||shortBreakout))return reject("CONTINUATION_BREAKOUT_RETEST_NOT_CONFIRMED",{resistance,support,breakoutClose:breakout.c,retestLow:last.l,retestHigh:last.h,retestClose:last.c});
+    if(!(longBreakout||shortBreakout))return reject("CONTINUATION_BREAKOUT_RETEST_NOT_CONFIRMED",{resistance,support,breakoutClose:null,retestLow:last.l,retestHigh:last.h,retestClose:last.c,breakoutWindowBars:breakoutWindow.length});
     return reject("CONTINUATION_DIRECTIONAL_CONFLUENCE_NOT_CONFIRMED");
   }
 
@@ -95,7 +102,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     scoreModel:"core-5m-chart-confluence-v2",strategy:"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
     regime:side==="LONG"?"TREND_UP":"TREND_DOWN",mode:"TREND_HOLD",holdMinutes:180,
     rsi,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
-    chartEvidence:{higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:side==="LONG"?resistance:support,averageVolume,breakoutVolume:breakout.v,retestVolume:last.v},
+    chartEvidence:{higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:side==="LONG"?resistance:support,averageVolume,breakoutVolume:breakout.v,retestVolume:last.v,breakoutAgeBars:rows.length-1-rows.indexOf(breakout)},
     reason:"Closed 5m candles confirm swing structure, EMA9/EMA21 direction, MACD momentum, RSI regime, a volume-backed range break and a successful retest. Mixed evidence is rejected."
   };
 }
