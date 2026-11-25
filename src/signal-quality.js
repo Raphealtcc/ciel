@@ -152,7 +152,8 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
   }
   if (medianReturnPct === null) forecastScore = 10;
   const lowerForecast = finite(forecast?.lowerReturnPct), upperForecast = finite(forecast?.upperReturnPct);
-  if (trendHorizonReturnPct === null && lowerForecast !== null && upperForecast !== null && lowerForecast <= 0 && upperForecast >= 0) forecastPenalty += 4;
+  // The envelope is the 5m statistical band. Keep its uncertainty penalty even when a TREND_HOLD uses the 60m directional projection for its veto.
+  if (lowerForecast !== null && upperForecast !== null && lowerForecast <= 0 && upperForecast >= 0) forecastPenalty += 4;
   forecastScore = Math.max(0, forecastScore - forecastPenalty);
   const flowUsable = !["STALE", "UNAVAILABLE"].includes(flowStatus);
   const flowOpposes = tradeImbalance !== null &&
