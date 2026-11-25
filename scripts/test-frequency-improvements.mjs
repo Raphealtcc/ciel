@@ -16,7 +16,7 @@ const compactPull = pull.replace(/\s+/g, "");
 assert.ok(compactPull.includes("currentRsi<=62") && compactPull.includes("currentRsi>=38"));
 assert.ok(compactPull.includes("declinePct>=0.12") && compactPull.includes("rallyPct>=0.12"));
 assert.ok(compactPull.includes("latest.v>=averageVolume*0.65"));
-assert.ok(compactPull.includes("last5.c>m5[m5.length-2].c") && compactPull.includes("last5.c<m5[m5.length-2].c"));
+assert.ok(compactPull.includes("fast5>slow5&&last5.c>slow5") && compactPull.includes("fast5<slow5&&last5.c<slow5"), "5m EMA trend plus price above/below EMA21 must confirm direction without requiring the latest 5m candle to extend the trend");
 assert.ok(compactPull.includes("latest.c-fast1<=atr*2.0") && compactPull.includes("fast1-latest.c<=atr*2.0"));
 assert.ok(compactPull.includes("stopPct<=0.45"));
 const end = worker.indexOf("__name(analyzeCoreTrendContinuation", c), trend = worker.slice(c, end);
