@@ -197,7 +197,7 @@ function patchContextMethod() {
     "metaAndAssetCtxs 429 backoff"
   );
   onceContext(
-    '      const missingBooks = perpSymbols.filter((symbol) => now - (this.bookLastWrite[symbol] || 0) > 15e4);\n      for (let offset = 0; offset < missingBooks.length; offset += 4) {\n        await Promise.all(missingBooks.slice(offset, offset + 4).map(async (symbol) => {',
+    '      const missingBooks = perpAssets.filter(({ symbol }) => now - (this.bookLastWrite[symbol] || 0) > 9e4);\n      let bookRateLimited = false;\n      for (let offset = 0; offset < missingBooks.length; offset += 2) {\n        if (bookRateLimited) break;\n        await Promise.all(missingBooks.slice(offset, offset + 2).map(async ({ symbol, coin }) => {',
     '      const missingBooks = perpSymbols.filter((symbol) => now - (this.bookLastWrite[symbol] || 0) > 15e4);\n      let bookRateLimited = false;\n      for (let offset = 0; offset < missingBooks.length; offset += 2) {\n        if (bookRateLimited) break;\n        await Promise.all(missingBooks.slice(offset, offset + 2).map(async (symbol) => {',
     "REST book fallback reduces concurrency to two"
   );
