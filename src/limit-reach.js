@@ -67,7 +67,10 @@ function baseCandidate(symbol, side, entry, stopPct, targetPct, patternType, con
   return {
     symbol: String(symbol || "").toUpperCase(), side, entry, stopPct, targetPct,
     confidence: Number(clamp(confidence, 0.72, 0.89).toFixed(3)),
-    scoreComponents: evidence, scoreModel: "limit-reach-recurrent-pattern-v2",
+    scoreComponents: patternType === "OSCILLATION"
+      ? ["LIMIT_REACH_HIGH_REPEATED_TOUCHES","LIMIT_REACH_LOW_REPEATED_TOUCHES","LIMIT_REACH_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET",...evidence]
+      : evidence,
+    scoreModel: "limit-reach-recurrent-pattern-v2",
     strategy: patternType === "OSCILLATION" ? "LIMIT_REACH_RANGE_REVERSAL" : "LIMIT_REACH_DIRECTIONAL_BURST",
     patternType, regime: patternType === "OSCILLATION" ? "LIMIT_REACH_OSCILLATION" : "LIMIT_REACH_BURST_TREND",
     mode: "TREND_HOLD", holdMinutes: 180, rsi: null, bounce: null, cci: null,

@@ -8,6 +8,7 @@ const REQUIRED_COMPONENTS = Object.freeze({
   "5M_TREND_CONTINUATION+BREAKOUT_RETEST": ["5M_EMA_TREND","5M_RANGE_BREAKOUT","5M_BREAKOUT_RETEST","VOLUME_CONFIRMATION"],
   "5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST": ["5M_EMA_TREND","5M_HIGHER_HIGHS_HIGHER_LOWS","5M_MACD_MOMENTUM","5M_RSI_MOMENTUM","5M_BREAKOUT_RETEST","5M_VOLUME_CONFIRMATION"],
   "LIMIT_REACH_RANGE_REVERSAL": ["LIMIT_REACH_HIGH_REPEATED_TOUCHES","LIMIT_REACH_LOW_REPEATED_TOUCHES","LIMIT_REACH_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+  "LIMIT_REACH_DIRECTIONAL_BURST": ["THREE_30M_OBSERVATION_WINDOWS","REPEATED_DIRECTIONAL_30M_BURSTS","INTERVENING_5M_PULLBACK","EMA9_TREND_RECOVERY","CLOSED_5M_CONTINUATION_CANDLE"],
 });
 
 function componentSet(candidate) {
@@ -43,7 +44,7 @@ function isCounterTrend(candidate) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
   return strategy.includes("LEVEL_SWEEP") ||
     strategy.includes("SWING_REVERSAL") ||
-    strategy.includes("LIMIT_REACH");
+    strategy.includes("LIMIT_REACH_RANGE_REVERSAL");
 }
 
 function regimeEvidence(candidate, eventIntel) {
@@ -60,10 +61,16 @@ function regimeEvidence(candidate, eventIntel) {
   if (strategy.includes("SWING_REVERSAL") && regime !== "COUNTER_TREND_REVERSAL") {
     return { score: 0, allowed: false, reason: "SWING_REVERSAL_REGIME_MISMATCH" };
   }
-  if (strategy.includes("LIMIT_REACH") && regime !== "COUNTER_TREND_REVERSAL") {
-    return { score: 0, allowed: false, reason: "LIMIT_REACH_REGIME_MISMATCH" };
+  const limitReachRange = strategy.includes("LIMIT_REACH_RANGE_REVERSAL");
+  const limitReachBurst = strategy.includes("LIMIT_REACH_DIRECTIONAL_BURST");
+  if (limitReachRange && !["LIMIT_REACH_OSCILLATION","COUNTER_TREND_REVERSAL"].includes(regime)) {
+    return { score: 0, allowed: false, reason: "LIMIT_REACH_RANGE_REGIME_MISMATCH" };
   }
-  if (!counter && (side === "LONG" && regime !== "TREND_UP" || side === "SHORT" && regime !== "TREND_DOWN")) {
+  if (limitReachBurst && regime !== "LIMIT_REACH_BURST_TREND") {
+    return { score: 0, allowed: false, reason: "LIMIT_REACH_BURST_REGIME_MISMATCH" };
+  }
+  if (!counter && !(limitReachBurst && regime === "LIMIT_REACH_BURST_TREND") &&
+      (side === "LONG" && regime !== "TREND_UP" || side === "SHORT" && regime !== "TREND_DOWN")) {
     return { score: 0, allowed: false, reason: "TREND_REGIME_DIRECTION_MISMATCH" };
   }
   if (counter) return { score: 3, allowed: true, reason: "COUNTER_TREND_STRUCTURE_REQUIRED" };
@@ -113,9 +120,11 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     const f60 = r60 === null ? null : r60 * direction;
     const trendProjection = finite(forecastParts.trendProjection5mPct);
     const fTrend = trendProjection === null ? null : trendProjection * direction;
-    const isLimitReach = strategy.includes("LIMIT_REACH");
-    const continuation = !isLimitReach && (strategy.includes("CONTINUATION") || strategy.includes("PULLBACK") || candidate?.mode === "TREND_HOLD");
-    const reversal = isLimitReach || strategy.includes("LEVEL_SWEEP") || strategy.includes("SWING_REVERSAL");
+    const isLimitReachRange = strategy.includes("LIMIT_REACH_RANGE_REVERSAL");
+    const isLimitReachBurst = strategy.includes("LIMIT_REACH_DIRECTIONAL_BURST");
+    const isLimitReach = isLimitReachRange || isLimitReachBurst;
+    const continuation = isLimitReachBurst || (!isLimitReach && (strategy.includes("CONTINUATION") || strategy.includes("PULLBACK") || candidate?.mode === "TREND_HOLD"));
+    const reversal = isLimitReachRange || strategy.includes("LEVEL_SWEEP") || strategy.includes("SWING_REVERSAL");
     if ((continuation || reversal) && (f5 === null || f15 === null)) {
       forecastPenalty += 5;
     } else if (continuation && f60 === null) {
@@ -141,7 +150,7 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
     const opposedByShortHorizons = f5 !== null && f15 !== null &&
       f5 <= -minimumMovePct * 0.5 && f15 <= -minimumMovePct * 0.5;
     // Reversal strategies use their dedicated 5m/15m/60m confirmation gates below; a single 5m median must not veto the reversal on its own.
-    if ((!reversal || isLimitReach) && !aligned && opposedMagnitude >= minimumMovePct &&
+    if (!reversal && !aligned && opposedMagnitude >= minimumMovePct &&
       (trendHorizonReturnPct === null || opposedByShortHorizons)) {
       vetoes.push("FORECAST_STRONGLY_OPPOSES_ENTRY");
     } else if (aligned && opposedMagnitude >= minimumMovePct) {

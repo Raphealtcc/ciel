@@ -140,7 +140,7 @@ replaceFunction("analyzeCandleLevelReversal", '__name(analyzeCandleLevelReversal
   return {
     symbol:String(symbol||"").toUpperCase(),side,entry:last.p,stopPct,targetPct,confidence,
     marketSelectionScore,levelsSwept:sweeps.map(x=>x.name),levelConfluence:sweeps.length,
-    scoreComponents:["MULTI_TIMEFRAME_LIQUIDITY_SWEEP","LEVEL_RECLAIM","3M_REVERSAL_CONFIRMATION","5M_DIRECTION_CONFIRMATION",...(sweeps.length>1?["MULTIPLE_LEVEL_CONFLUENCE"]:[])],
+    scoreComponents:["MULTI_TIMEFRAME_LIQUIDITY_SWEEP","LEVEL_RECLAIM","3M_REVERSAL","5M_CONFIRMATION",...(sweeps.length>1?["MULTIPLE_LEVEL_CONFLUENCE"]:[])],
     scoreModel:"multi-timeframe-liquidity-sweep-v2",strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
     regime:"LEVEL_REVERSAL",mode:"TREND_HOLD",holdMinutes:180,rsi:null,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
     reason:side+" swept and reclaimed "+selected.name.replaceAll("_"," ").toLowerCase()+
