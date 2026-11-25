@@ -32,10 +32,10 @@ assert.ok(worker.includes("dayLow") && worker.includes("priorHourLow"), "Level S
 assert.ok(worker.includes("ciel:advisor:duplicate:v1:") && worker.includes("REPEATED_SETUP_SUPPRESSED"), "duplicate suppression remains in place without a cross-market strategy lock");
 assert.ok(worker.includes("paperTradingEnabled && sizingLimits.feasible"));
 assert.ok(limit.includes("pivot.index - group.lastIndex < 3"));
-assert.ok(limit.includes("* 0.25, 0.0008, 0.0020"));
-assert.ok(limit.includes("rejectionDistance = 0.0035"));
-assert.ok(limit.includes("<= 0.004"));
-assert.ok(limit.includes("body * 0.35"));
+assert.ok(limit.includes("observationMinutes: 90") && limit.includes("observationWindows: 3"));
+assert.ok(limit.includes("reassessmentMinutes: 30"));
+assert.ok(limit.includes("REPEAT_VALID_OCCURRENCES"));
+assert.ok(limit.includes("body * 0.30"));
 assert.ok(limit.includes("targetPct >= stopPct * 1.35"));
 const base = {
   candidate: { symbol:"BTC",side:"LONG",entry:100,stopPct:0.25,targetPct:0.5,strategy:"5M_TREND_CONTINUATION+BREAKOUT_RETEST",mode:"TREND_HOLD",holdMinutes:180,regime:"TREND_UP",scoreComponents:["5M_EMA_TREND","5M_RANGE_BREAKOUT","5M_BREAKOUT_RETEST","VOLUME_CONFIRMATION"] },

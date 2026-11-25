@@ -50,13 +50,14 @@ function pivots(candles, kind) {
 }
 function clusterCount(points, tolerancePct) {
   const clusters = [];
-  for (const point of points) {
-    let group = clusters.find((g) => Math.abs(point.price / g.level - 1) * 100 <= tolerancePct);
-    if (!group) clusters.push({ level: point.price, count: 1, lastIndex: point.index });
-    else if (point.index - group.lastIndex >= 2) {
-      group.level = (group.level * group.count + point.price) / (group.count + 1);
+  for (const pivot of points) {
+    let group = clusters.find((g) => Math.abs(pivot.price / g.level - 1) * 100 <= tolerancePct);
+    if (!group) clusters.push({ level: pivot.price, count: 1, lastIndex: pivot.index });
+    else if (pivot.index - group.lastIndex < 3) continue;
+    else {
+      group.level = (group.level * group.count + pivot.price) / (group.count + 1);
       group.count++;
-      group.lastIndex = point.index;
+      group.lastIndex = pivot.index;
     }
   }
   return clusters.filter((g) => g.count >= 2);
