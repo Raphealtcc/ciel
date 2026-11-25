@@ -152,6 +152,10 @@ function onceInMethod(from, to, description) {
   trendCandleMethod = trendCandleMethod.replace(from, to);
 }
 onceInMethod('    const statements = [];', '    const statements = [];\n    let coreTrendUpdated = false;', "track 5m cache updates");
+onceInMethod('    const startTime = now - 20 * 60 * 1e3;', '    const backoffUntil = Number(await this.state.storage.get("hyperliquidInfoBackoffUntil") || 0);\n    if (now < backoffUntil) return;\n    const startTime = now - 20 * 60 * 1e3;', "5m writer respects shared INFO backoff");
+onceInMethod('    for (let offset = 0; offset < symbols.length; offset += 6) {\n      const batchSymbols = symbols.slice(offset, offset + 6);', '    let rateLimited = false;\n    for (let offset = 0; offset < symbols.length; offset += 2) {\n      if (rateLimited) break;\n      const batchSymbols = symbols.slice(offset, offset + 2);', "5m writer reduces batches to two");
+onceInMethod('          if (!response.ok) throw new Error("candleSnapshot returned HTTP " + response.status);', '          if (response.status === 429) { rateLimited = true; await this.state.storage.put("hyperliquidInfoBackoffUntil", now + 120e3); console.warn("Hyperliquid INFO 429 during 5m candles; shared refresh paused for 120 seconds."); return; }\n          if (!response.ok) throw new Error("candleSnapshot returned HTTP " + response.status);', "5m writer backs off on HTTP 429");
+onceInMethod('      }));\n    }\n    if (statements.length) {', '      }));\n      if (offset + 2 < symbols.length && !rateLimited) await new Promise((resolve) => setTimeout(resolve, 350));\n    }\n    if (statements.length) {', "5m writer spaces request batches");
 onceInMethod('    const refreshRangeSummaries = now - this.lastHourlySummaryAt >= 15 * 60 * 1e3;', '    const refreshRangeSummaries = now - this.lastHourlySummaryAt >= 60 * 60 * 1e3;\n    if (refreshRangeSummaries) { this.lastHourlySummaryAt = now; await this.state.storage.put("lastHourlySummaryAt", now).catch(() => void 0); }', "refresh hourly candle summaries once per hour");
 onceInMethod('req: { coin: symbol, interval: "5m", startTime, endTime }',
   'req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime: (["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL"].includes(symbol) && (this.coreTrendCandles[symbol] || []).length < 252) ? now - 26 * 60 * 60 * 1e3 : startTime, endTime }',
@@ -169,6 +173,47 @@ if (hourlySummaryStart >= 0) {
 }
 source = source.slice(0, trendCandleMethodStart) + trendCandleMethod + source.slice(trendCandleMethodEnd);
 
+
+// De-burst derivatives context and REST book fallback work. The scheduled refresh
+// coordinator serializes this method with the 1m and 5m candle jobs.
+function patchContextMethod() {
+  const start = source.indexOf("  async writeMarketContexts(now) {");
+  const end = source.indexOf("  async writeCandleSnapshots(now) {", start);
+  if (start < 0 || end <= start) throw new Error("Could not locate derivatives context method.");
+  let method = source.slice(start, end);
+  function onceContext(before, after, label) {
+    const count = method.split(before).length - 1;
+    if (count !== 1) throw new Error(label + ": expected one match, got " + count);
+    method = method.replace(before, after);
+  }
+  onceContext(
+    '  async writeMarketContexts(now) {\n    try {',
+    '  async writeMarketContexts(now) {\n    const infoBackoffUntil = Number(await this.state.storage.get("hyperliquidInfoBackoffUntil") || 0);\n    if (now < infoBackoffUntil) return;\n    try {',
+    "context method observes shared INFO backoff"
+  );
+  onceContext(
+    '      if (!response.ok) throw new Error("metaAndAssetCtxs returned HTTP " + response.status);',
+    '      if (response.status === 429) { await this.state.storage.put("hyperliquidInfoBackoffUntil", now + 120e3); console.warn("Hyperliquid INFO 429 on derivatives context; shared refresh paused for 120 seconds."); return; }\n      if (!response.ok) throw new Error("metaAndAssetCtxs returned HTTP " + response.status);',
+    "metaAndAssetCtxs 429 backoff"
+  );
+  onceContext(
+    '      const missingBooks = perpSymbols.filter((symbol) => now - (this.bookLastWrite[symbol] || 0) > 15e4);\n      for (let offset = 0; offset < missingBooks.length; offset += 4) {\n        await Promise.all(missingBooks.slice(offset, offset + 4).map(async (symbol) => {',
+    '      const missingBooks = perpSymbols.filter((symbol) => now - (this.bookLastWrite[symbol] || 0) > 15e4);\n      let bookRateLimited = false;\n      for (let offset = 0; offset < missingBooks.length; offset += 2) {\n        if (bookRateLimited) break;\n        await Promise.all(missingBooks.slice(offset, offset + 2).map(async (symbol) => {',
+    "REST book fallback reduces concurrency to two"
+  );
+  onceContext(
+    '              if (attempt === 0 && (status === 408 || status === 429 || status >= 500)) {',
+    '              if (status === 429) { bookRateLimited = true; await this.state.storage.put("hyperliquidInfoBackoffUntil", now + 120e3); lastBookFailure = "l2Book HTTP 429; shared INFO refresh paused for 120 seconds"; break; }\n              if (attempt === 0 && (status === 408 || status >= 500)) {',
+    "REST book fallback stops retrying 429"
+  );
+  onceContext(
+    '        }));\n      }\n      for (let i = 0; i < Math.min(universe.length, contexts.length); i++) {',
+    '        }));\n        if (offset + 2 < missingBooks.length && !bookRateLimited) await new Promise((resolve) => setTimeout(resolve, 350));\n      }\n      for (let i = 0; i < Math.min(universe.length, contexts.length); i++) {',
+    "REST book batches are spaced"
+  );
+  source = source.slice(0, start) + method + source.slice(end);
+}
+patchContextMethod();
 
 // Keep the 24-hour 5m structure cache in the Hyperliquid Durable Object.
 // Advisor scans must not repeatedly read D1 hourly aggregates.
