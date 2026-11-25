@@ -135,7 +135,7 @@ function analyzeOscillation(symbol, candles, atr) {
   return baseCandidate(symbol, side, last.close, stopPct, targetPct, "OSCILLATION",
     confidence, selectionScore, evidence,
     "Limit Reach observed a recurring 90-minute oscillation across three 30-minute windows; a closed 5m rejection at the " +
-    (side === "LONG" ? "lower" : "upper") + " range edge targets the range midpoint. Pattern must continue to revalidate.");
+    (side === "LONG" ? "lower" : "upper") + " range edge targets an interior range level. Pattern must continue to revalidate.");
 }
 function analyzeDirectionalBursts(symbol, candles, atr) {
   const windows = [candles.slice(0, 6), candles.slice(6, 12), candles.slice(12, 18)];
