@@ -129,11 +129,11 @@ function hourlyPullbackCandles(direction) {
   const ema=(values,p)=>{const k=2/(p+1);let v=values[0];for(let i=1;i<values.length;i++)v=values[i]*k+v*(1-k);return v;};
   const priorFast=ema(rows.slice(-80,-2).map(x=>x.close_price),9);
   if(direction>0){
-    rows[298]={...rows[298],open_price:priorFast+0.03,high_price:priorFast+0.04,low_price:priorFast-0.10,close_price:priorFast-0.02,volume:100};
-    rows[299]={...rows[299],open_price:priorFast-0.02,high_price:priorFast+0.16,low_price:priorFast-0.04,close_price:priorFast+0.12,volume:100};
+    rows[298]={...rows[298],open_price:priorFast+0.03,high_price:priorFast+0.04,low_price:priorFast-0.10,close_price:priorFast-0.02,volume:50};
+    rows[299]={...rows[299],open_price:priorFast-0.02,high_price:priorFast+0.16,low_price:priorFast-0.04,close_price:priorFast+0.12,volume:60};
   }else{
-    rows[298]={...rows[298],open_price:priorFast-0.03,high_price:priorFast+0.10,low_price:priorFast-0.04,close_price:priorFast+0.02,volume:100};
-    rows[299]={...rows[299],open_price:priorFast+0.02,high_price:priorFast+0.04,low_price:priorFast-0.16,close_price:priorFast-0.12,volume:100};
+    rows[298]={...rows[298],open_price:priorFast-0.03,high_price:priorFast+0.10,low_price:priorFast-0.04,close_price:priorFast+0.02,volume:50};
+    rows[299]={...rows[299],open_price:priorFast+0.02,high_price:priorFast+0.04,low_price:priorFast-0.16,close_price:priorFast-0.12,volume:60};
   }
   return rows;
 }
@@ -144,6 +144,12 @@ assert.equal(hourlyShort?.side,"SHORT","aligned 1h downtrend and fresh 5m reclai
 assert.equal(hourlyLong?.strategy,"1H_TREND+5M_PULLBACK+RECLAIM");
 assert.equal(hourlyLong?.mode,"TREND_HOLD");
 assert.ok(hourlyLong.stopPct>0&&hourlyLong.stopPct<=0.45);
+const hourlyNoPickup=hourlyPullbackCandles(1);
+hourlyNoPickup[298].volume=50;hourlyNoPickup[299].volume=50;
+assert.equal(analyzeHourlyTrendPullback("BTC",hourlyNoPickup,now),null,"hourly pullback reclaim must pick up at least 10% over the touch-bar volume");
+const hourlyVeryThin=hourlyPullbackCandles(1);
+hourlyVeryThin[298].volume=10;hourlyVeryThin[299].volume=20;
+assert.equal(analyzeHourlyTrendPullback("BTC",hourlyVeryThin,now),null,"hourly pullback reclaim volume must remain above 35% of the 20-bar baseline");
 assert.equal(analyzeHourlyTrendPullback("BTC",hourlyPullbackCandles(1).slice(-80),now),null,"incomplete hourly history must never qualify");
 
 assert.ok(source.includes("cooldown.allKeysFailed === true"));

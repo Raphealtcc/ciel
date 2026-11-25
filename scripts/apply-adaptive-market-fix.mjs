@@ -129,7 +129,9 @@ function analyzeHourlyTrendPullback(symbol,fiveMinuteRows,now,diagnostics=null){
   if(!touched.length)return reject("HOURLY_PULLBACK_5M_EMA9_TOUCH_NOT_FOUND",{side,ema9:priorFast5,atr,lookbackBars:recent.length});
   const reclaimed=side==="LONG"?last.c>last.o&&last.c>previous.h&&last.c>fast5:last.c<last.o&&last.c<previous.l&&last.c<fast5;
   if(!reclaimed)return reject("HOURLY_PULLBACK_5M_RECLAIM_NOT_CONFIRMED",{side,lastClose:last.c,previousHigh:previous.h,previousLow:previous.l,ema9:fast5});
-  if(avgVolume>0&&last.v<avgVolume*0.65)return reject("HOURLY_PULLBACK_RECLAIM_VOLUME_TOO_LOW",{latestVolume:last.v,averageVolume:avgVolume,requiredRatio:0.65});
+  const touchAverageVolume=touched.reduce((sum,x)=>sum+x.v,0)/touched.length;
+  const requiredVolume=avgVolume>0?Math.max(avgVolume*0.35,touchAverageVolume*1.10):touchAverageVolume*1.10;
+  if((avgVolume>0||touchAverageVolume>0)&&last.v<requiredVolume)return reject("HOURLY_PULLBACK_RECLAIM_VOLUME_TOO_LOW",{latestVolume:last.v,averageVolume:avgVolume,touchAverageVolume,requiredVolume,minimumBaselineRatio:0.35,minimumPickupRatio:1.10});
   if(side==="LONG"&&!(fast5>slow5)||side==="SHORT"&&!(fast5<slow5))return reject("HOURLY_PULLBACK_5M_TREND_CONFLICT",{side,ema9:fast5,ema21:slow5});
   const pivot=side==="LONG"?Math.min(...touched.map(x=>x.l),last.l):Math.max(...touched.map(x=>x.h),last.h);
   const raw=side==="LONG"?(last.c-pivot)/last.c*100:(pivot-last.c)/last.c*100;
@@ -142,7 +144,7 @@ function analyzeHourlyTrendPullback(symbol,fiveMinuteRows,now,diagnostics=null){
     scoreComponents:["1H_EMA9_EMA21_TREND","1H_6H_MOMENTUM","5M_EMA9_PULLBACK_TOUCH","5M_RECLAIM","5M_VOLUME_CONFIRMATION",...(fourHourDirection===side?["4H_TREND_ALIGNMENT"]:[])],
     scoreModel:"hourly-trend-5m-pullback-v1",strategy:"1H_TREND+5M_PULLBACK+RECLAIM",regime:side==="LONG"?"TREND_UP":"TREND_DOWN",
     mode:"TREND_HOLD",holdMinutes:180,rsi:null,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
-    chartEvidence:{hourlyEma9:hFast,hourlyEma21:hSlow,hourlyReturn6hPct:return6h,fourHourDirection,ema9m5:fast5,ema21m5:slow5,atr5m:atr,volumeRatio:avgVolume>0?last.v/avgVolume:null,touchCount:touched.length},
+    chartEvidence:{hourlyEma9:hFast,hourlyEma21:hSlow,hourlyReturn6hPct:return6h,fourHourDirection,ema9m5:fast5,ema21m5:slow5,atr5m:atr,volumeRatio:avgVolume>0?last.v/avgVolume:null,touchVolumeRatio:touchAverageVolume>0?last.v/touchAverageVolume:null,touchCount:touched.length},
     reason:"A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh reclaim and volume confirmation."};
 }
 __name(analyzeHourlyTrendPullback,"analyzeHourlyTrendPullback");

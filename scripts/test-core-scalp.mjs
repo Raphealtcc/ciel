@@ -29,7 +29,7 @@ assert.ok(source.includes('mode:"SWING_REVERSAL",holdMinutes:240'));
 assert.ok(!source.includes('mode:"RANGE_SCALP"'), "range strategy cannot generate new entries");
 assert.ok(!source.includes("function analyzeMicroMomentumContinuation"), "micro-momentum breakout strategy is removed");
 assert.ok(source.includes("const baseSignals = [analyzeCandleLevelReversal"), "level-reversal and trend analyzers must run independently; a truthy first result must not hide the second");
-assert.ok(source.includes("latest.v>=averageVolume*0.65"), "trend pullbacks retain a 65% average-volume confirmation without waiting for full average volume");
+assert.ok(source.includes("Math.max(averageVolume*0.35,touchAverageVolume*1.10)"), "trend pullbacks require a 35% baseline floor and 10% pickup over pullback-touch volume");
 assert.ok(source.includes("const recent=m1.slice(-9,-1)"), "pullback touches remain visible across the ten-minute advisor review cadence");
 assert.ok(source.includes("const touchedBars=recent.filter"), "stop placement must use the actual pullback/rejection touch candles");
 assert.ok(source.includes('"5M_TREND_FILTER","1M_PULLBACK","1M_RECLAIM","VOLUME_CONFIRMATION"'));
@@ -79,12 +79,21 @@ const pullback = [
   {open_price:103.580,high_price:103.630,low_price:103.570,close_price:103.609}
 ];
 for (let j=0;j<pullback.length;j++) Object.assign(validLong[25+j],pullback[j]);
+for (let j=25;j<29;j++) validLong[j].volume=50;
+validLong[29].volume=60;
 const longSignal = analyze("BTC",validLong,five,now);
 assert.ok(longSignal, "valid closed-candle long pullback/reclaim should trigger");
 assert.equal(longSignal.side,"LONG");
 assert.equal(analyze("BTC",validLong,five,now,"SHORT"),null,"a long-only setup must not be relabelled as a short when the opposite side is evaluated");
 assert.equal(longSignal.mode,"CORE_PULLBACK_SCALP");
 assert.ok(longSignal.stopPct>0 && longSignal.stopPct<=0.45, "long stop must fit the risk ceiling");
+const noPickup=validLong.map(c=>({...c}));
+noPickup[29].volume=50;
+assert.equal(analyze("BTC",noPickup,five,now),null,"reclaim volume that does not exceed the pullback touch average must be rejected");
+const veryThin=validLong.map(c=>({...c}));
+for(let j=25;j<29;j++)veryThin[j].volume=10;
+veryThin[29].volume=20;
+assert.equal(analyze("BTC",veryThin,five,now),null,"a relative volume pickup below 35% of the broader baseline must be rejected");
 
 // Earlier-entry fixture: the 5m EMA trend remains bullish while the latest
 // 5m close has pulled below EMA9 but remains above EMA21. The 1m reclaim

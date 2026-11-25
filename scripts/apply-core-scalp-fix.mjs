@@ -169,22 +169,24 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   const atr=ranges.reduce((a,b)=>a+b,0)/Math.max(1,ranges.length);
   if (!(atr>0)) return null;
   const averageVolume=m1.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;
-  // The first reclaim candle can be smaller than the preceding impulse.
-  // Keep a volume check, but do not require it to exceed the full 20m average.
-  const volumeOk=averageVolume<=0 || latest.v>=averageVolume*0.65;
-  if (!volumeOk) return null;
-  let side=null, pivot=0;
+  let side=null, pivot=0, volumeConfirmed=false;
   if (trendUp) {
     const touchedBars=recent.filter(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
+    const touchAverageVolume=touchedBars.length?touchedBars.reduce((sum,c)=>sum+c.v,0)/touchedBars.length:0;
+    const requiredVolume=averageVolume>0?Math.max(averageVolume*0.35,touchAverageVolume*1.10):touchAverageVolume*1.10;
+    const volumeOk=(averageVolume<=0&&touchAverageVolume<=0)||latest.v>=requiredVolume;
     const notExtended=latest.c-fast1<=atr*2.0;
-    if (touchedBars.length && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
-      side="LONG"; pivot=Math.min(...touchedBars.map(c=>c.l),latest.l);
+    if (touchedBars.length && volumeOk && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
+      side="LONG"; pivot=Math.min(...touchedBars.map(c=>c.l),latest.l); volumeConfirmed=true;
     }
   } else {
     const touchedBars=recent.filter(c=>c.c>c.o && c.h>=priorFast1-atr*0.25 && c.h<=priorFast1+atr*0.9);
+    const touchAverageVolume=touchedBars.length?touchedBars.reduce((sum,c)=>sum+c.v,0)/touchedBars.length:0;
+    const requiredVolume=averageVolume>0?Math.max(averageVolume*0.35,touchAverageVolume*1.10):touchAverageVolume*1.10;
+    const volumeOk=(averageVolume<=0&&touchAverageVolume<=0)||latest.v>=requiredVolume;
     const notExtended=fast1-latest.c<=atr*2.0;
-    if (touchedBars.length && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
-      side="SHORT"; pivot=Math.max(...touchedBars.map(c=>c.h),latest.h);
+    if (touchedBars.length && volumeOk && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
+      side="SHORT"; pivot=Math.max(...touchedBars.map(c=>c.h),latest.h); volumeConfirmed=true;
     }
   }
   if (!side) return null;
@@ -196,7 +198,7 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   if (!(stopPct>0 && stopPct<=0.45)) return null;
   const targetPct=Math.max(0.25,stopPct*1.6);
   const body=Math.abs(latest.c-latest.o)/entry*100;
-  const confidence=Math.min(0.88,0.76+Math.min(0.07,body*0.12)+(volumeOk?0.02:0));
+  const confidence=Math.min(0.88,0.76+Math.min(0.07,body*0.12)+(volumeConfirmed?0.02:0));
   return {
     symbol,side,entry,stopPct,targetPct,confidence,
     scoreComponents:["5M_TREND_FILTER","1M_PULLBACK","1M_RECLAIM","VOLUME_CONFIRMATION"],
