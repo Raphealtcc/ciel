@@ -18,7 +18,7 @@ assert.ok(source.includes('const reviewCooldownKey = isLimitReachCandidate ? "ci
 assert.ok(source.includes('analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side)'), "both directional setups are generated and assessed independently");
 assert.ok(!source.includes('"ciel:advisor:review:ai:" + candidate.symbol'), "trend-only execution does not create a separate scalp/AI cooldown path");
 assert.ok(source.includes('const isScalpMode = false;'), "trend entries use the standard trend review path");
-assert.ok(source.includes("if (!isScalpMode) { if(forecastChecks>=6) continue;"), "trend review budget remains bounded");
+assert.ok(source.includes("if (!isScalpMode) { if (forecastChecks >= 6) continue;"), "all markets share the same bounded forecast review budget");
 assert.ok(source.includes("const cooldownMs = trendCooldownMs;"), "trend entries use the configured trend cooldown");
 assert.ok(source.includes("1M_SWING_REVERSAL+RECLAIM"), "counter-trend reversal detector must be present");
 const blockedReview = source.match(/if \(reviewed\.verdict === "REJECT" \|\| reviewed\.verdict === "WAIT" && !waitFallback\) \{([\s\S]*?)\n    \}/);

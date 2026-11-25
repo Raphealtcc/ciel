@@ -17,7 +17,7 @@ function once(before, after, label) {
 
 once(
   '    if (!Array.isArray(state.trades)) state.trades = [];\n' +
-    '    if (state.trades.some((trade2) => trade2.signalId === params.signalId)) {',
+    '    if (state.trades.some((trade) => trade.signalId === params.signalId)) {',
   '    if (!Array.isArray(state.trades)) state.trades = [];\n' +
     '    const reentryCooldown = shouldSuppressRecentPaperReentry({\n' +
     '      trades: state.trades,\n' +
@@ -28,9 +28,9 @@ once(
     '      result = { opened: false, reentryCooldown: true, reason: reentryCooldown.reason, ageMs: reentryCooldown.ageMs, displacementPct: reentryCooldown.displacementPct, rearmPct: reentryCooldown.rearmPct, availableBalanceMon: Number(state.availableBalanceMon) || 0 };\n' +
     '      return;\n' +
     '    }\n' +
-    '    if (state.trades.some((trade2) => trade2.signalId === params.signalId)) {',
+    '    if (state.trades.some((trade) => trade.signalId === params.signalId)) {',
   "durable paper-ledger re-entry guard inside the atomic open transaction"
 );
 
 await writeFile(file, source);
-console.log("Applied profitability recovery: paper-ledger re-entry protection and 1h pullback shadow-only routing.");
+console.log("Applied profitability recovery: durable paper-ledger re-entry protection.");
