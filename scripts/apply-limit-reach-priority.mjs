@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 const file = "reconstructed/patched-worker.js";
 let source = await readFile(file, "utf8");
 
-const anchor = '    strategyCandidateQueues.get(strategyKey).push(candidate);\\n  }\\n  const strategyQueueOrder =';
+const anchor = '    strategyCandidateQueues.get(strategyKey).push(candidate);\n  }\n  const strategyQueueOrder =';
 const replacement = `    strategyCandidateQueues.get(strategyKey).push(candidate);
   }
   // Prioritize Limit Reach majors only; all other eligible markets remain queued.

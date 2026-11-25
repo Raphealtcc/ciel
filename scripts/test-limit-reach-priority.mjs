@@ -23,7 +23,7 @@ assert.equal(queue.length,6,"prioritization must not discard non-major markets")
 const analyzerStart = worker.indexOf("function analyzeTrendPullbackEntry");
 const analyzerEnd = worker.indexOf('__name(analyzeTrendPullbackEntry', analyzerStart);
 assert.ok(analyzerStart >= 0 && analyzerEnd > analyzerStart);
-const pull = worker.slice(analyzerStart, analyzerEnd).replace(/\\s+/g, "");
+const pull = worker.slice(analyzerStart, analyzerEnd).replace(/\s+/g, "");
 assert.ok(pull.includes("latest.v>=averageVolume*0.65"));
 assert.ok(pull.includes("latest.c>previous.h") && pull.includes("latest.c<previous.l"));
 assert.ok(pull.includes("latest.c-fast1<=atr*2.0") && pull.includes("fast1-latest.c<=atr*2.0"));

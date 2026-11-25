@@ -12,7 +12,7 @@ assert.ok(quality.includes('strategy.includes("SWING_REVERSAL") ? 78'));
 const p = worker.indexOf("function analyzeTrendPullbackEntry("), c = worker.indexOf("function analyzeCoreTrendContinuation(");
 assert.ok(p >= 0 && c > p);
 const pull = worker.slice(p, c);
-const compactPull = pull.replace(/\\s+/g, "");
+const compactPull = pull.replace(/\s+/g, "");
 assert.ok(compactPull.includes("currentRsi<=62") && compactPull.includes("currentRsi>=38"));
 assert.ok(compactPull.includes("declinePct>=0.12") && compactPull.includes("rallyPct>=0.12"));
 assert.ok(compactPull.includes("latest.v>=averageVolume*0.65"));
