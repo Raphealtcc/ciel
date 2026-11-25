@@ -178,7 +178,7 @@ once(
   "persist the evidence score and component breakdown in the existing audit row"
 );
 
-patchFunction("compactCielSetupMessage", "__name(compactCielSetupMessage", (segment) => {
+patchFunction("compactCielSetupMessage", "async function runAdvisorCycle", (segment) => {
   const oldForecastValues = [
     "  const median2 = Number(forecast?.medianReturnPct);",
     "  const lower = Number(forecast?.lowerReturnPct);",
