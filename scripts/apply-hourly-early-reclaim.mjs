@@ -23,8 +23,10 @@ const freshnessReplacement = `function analyzeHourlyTrendPullback(symbol,fiveMin
     return null;
   }`;
 if(!source.includes(freshnessAnchor)) throw new Error("Hourly detector freshness insertion point missing");
-if(!source.includes('const newestRaw=rawRows.reduce')) {
-  source=source.replace(freshnessAnchor,freshnessReplacement);
+if(!detector.includes('const newestRaw=rawRows.reduce')) {
+  const count=detector.split(freshnessAnchor).length-1;
+  if(count!==1) throw new Error("Hourly freshness guard expected one detector start, found "+count);
+  detector=detector.replace(freshnessAnchor,freshnessReplacement);
 }
 function once(before, after, label) {
   const count = detector.split(before).length - 1;
