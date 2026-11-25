@@ -23,11 +23,11 @@ const end = worker.indexOf("__name(analyzeCoreTrendContinuation", c), trend = wo
 assert.ok(trend.includes("breakout.v>=averageVolume*1.05&&last.v>=averageVolume*0.65"));
 assert.ok(trend.includes("higherHighs&&higherLows") && trend.includes("lowerHighs&&lowerLows"));
 assert.ok(trend.includes("rsi>=52&&rsi<=76") && trend.includes("rsi>=24&&rsi<=48"));
-assert.ok(worker.includes("ciel:advisor:5m-rest-fallback:last:v1"));
-assert.ok(worker.includes("ciel:advisor:5m-rest-fallback:successAt:v1"));
-assert.ok(worker.includes("LEVEL_SWEEP_RECLAIM_OR_MOMENTUM_NOT_CONFIRMED"));
-assert.ok(worker.includes("fourHourLow") && worker.includes("eightHourHigh"));
-assert.ok(worker.includes("proposedSymbolsThisCycle") && worker.includes("ciel:advisor:duplicate:v1:"));
+assert.ok(worker.includes("analyzeCoreTrendContinuation(sym,candles.five,now,scanDiagnostics)"), "eligible markets must run the independent 5m continuation detector with rejection diagnostics");
+assert.ok(worker.includes("candles.five.length<40") || worker.includes("candles.five.length < 40"), "5m trend strategies must retain the closed-candle history gate");
+assert.ok(worker.includes("analyzeCandleLevelReversal") && worker.includes("MULTI_MARKET_LEVEL_SWEEP_RECLAIM"), "Level Sweep remains an eligible independent candidate generator");
+assert.ok(worker.includes("dayLow") && worker.includes("priorHourLow"), "Level Sweep retains its existing 24h and prior-hour liquidity levels");
+assert.ok(worker.includes("ciel:advisor:duplicate:v1:") && worker.includes("REPEATED_SETUP_SUPPRESSED"), "duplicate suppression remains in place without a cross-market strategy lock");
 assert.ok(worker.includes("paperTradingEnabled && sizingLimits.feasible"));
 assert.ok(limit.includes("pivot.index - group.lastIndex < 3"));
 assert.ok(limit.includes("* 0.25, 0.0008, 0.0020"));
@@ -44,4 +44,4 @@ const base = {
 assert.equal(evaluateSignalQuality(base).allowed,true);
 assert.equal(evaluateSignalQuality({...base,market:{...base.market,topDepthUsd:200}}).allowed,false);
 assert.equal(evaluateSignalQuality({...base,market:{...base.market,spreadBps:21}}).allowed,false);
-console.log("PASS: recovered detector tolerances; existing quality thresholds, hard market vetoes and paper risk checks remain.");
+console.log("PASS: current strategy detector tolerances, independent candidates, fair scheduling, hard market vetoes and paper risk checks remain.");
