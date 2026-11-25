@@ -52,9 +52,9 @@ if (!worker.includes("function analyzeRiskAwareOppositeSetup(")) {
 
 worker = replaceOnceOrAlready(
   worker,
-  '  if (strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST") return 0.14;',
-  '  if (strategy === "RISK_AWARE_OPPOSITE_SETUP") return 0.12;\n  if (strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST") return 0.14;',
-  "rank independent opposite-side setups"
+  '  if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.04;\n  return 0;',
+  '  if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.04;\n  if (strategy === "RISK_AWARE_OPPOSITE_SETUP") return 0.02;\n  return 0;',
+  "rank risk-aware alternatives below the three selected primary strategies"
 );
 
 const riskFilter = [
