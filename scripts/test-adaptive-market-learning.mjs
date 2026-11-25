@@ -119,6 +119,43 @@ const lowerVolumeRetest = trendCandles(1);
 lowerVolumeRetest[44] = {...lowerVolumeRetest[44], volume:30};
 assert.equal(analyzeCoreTrendContinuation("BTC",lowerVolumeRetest,now)?.side,"LONG","a volume-confirmed breakout must remain eligible when the later retest has lower volume");
 assert.equal(analyzeCoreTrendContinuation("BTC",trendCandles(1).slice(0,20),now),null);
+function momentumContinuationCandles(direction) {
+  const rows=[],start=now-60*300e3;
+  for(let i=0;i<60;i++){
+    let close,open,high,low,volume=100;
+    if(i<35){
+      close=100+direction*i*0.025;
+      open=close-direction*0.01;
+      high=Math.max(open,close)+0.025;
+      low=Math.min(open,close)-0.025;
+    }else if(i<55){
+      close=100.85+direction*((i%2===0)?0.015:-0.015);
+      open=close-direction*0.005;
+      high=Math.max(open,close)+0.10;
+      low=Math.min(open,close)-0.10;
+    }else{
+      const step=[0.10,0.20,0.29,0.38,0.47][i-55];
+      close=100.95+direction*step;
+      open=close-direction*0.07;
+      high=Math.max(open,close)+0.04;
+      low=Math.min(open,close)-0.04;
+      volume=150;
+    }
+    rows.push({open_ts_ms:start+i*300e3,close_ts_ms:start+(i+1)*300e3,open_price:open,high_price:high,low_price:low,close_price:close,volume});
+  }
+  if(direction<0)return rows.map(c=>({...c,open_price:200-c.open_price,high_price:200-c.low_price,low_price:200-c.high_price,close_price:200-c.close_price}));
+  return rows;
+}
+const momentumLong=analyzeCoreTrendContinuation("HYPE",momentumContinuationCandles(1),now);
+const momentumShort=analyzeCoreTrendContinuation("SOL",momentumContinuationCandles(-1),now);
+assert.equal(momentumLong?.side,"LONG","strong 5m bullish continuation must not require a separate retest");
+assert.equal(momentumShort?.side,"SHORT","strong 5m bearish continuation must not require a separate retest");
+assert.equal(momentumLong?.strategy,"5M_TREND_CONTINUATION+BREAKOUT_RETEST");
+assert.ok(momentumLong.stopPct>0&&momentumLong.stopPct<=0.45&&momentumLong.targetPct>=momentumLong.stopPct*1.8);
+const momentumLowVolume=momentumContinuationCandles(1);
+momentumLowVolume[59].volume=30;
+assert.equal(analyzeCoreTrendContinuation("HYPE",momentumLowVolume,now),null,"momentum continuation must reject a low-volume breakout");
+
 
 function hourlyPullbackCandles(direction) {
   const rows=[],start=now-300*300e3;
@@ -139,6 +176,24 @@ function hourlyPullbackCandles(direction) {
 }
 const hourlyLong=analyzeHourlyTrendPullback("BTC",hourlyPullbackCandles(1),now);
 const hourlyShort=analyzeHourlyTrendPullback("ETH",hourlyPullbackCandles(-1),now);
+function emergingHourlyPullbackCandles() {
+  const rows=[],start=now-300*300e3;
+  for(let i=0;i<300;i++){
+    const close=i<228?150-i*0.05:(150-227*0.05)+(i-228)*0.07;
+    const open=close-0.03;
+    rows.push({open_ts_ms:start+i*300e3,close_ts_ms:start+(i+1)*300e3,open_price:open,high_price:Math.max(open,close)+0.07,low_price:Math.min(open,close)-0.07,close_price:close,volume:100});
+  }
+  const ema=(values,p)=>{const k=2/(p+1);let v=values[0];for(let i=1;i<values.length;i++)v=values[i]*k+v*(1-k);return v;};
+  const priorFast=ema(rows.slice(-80,-2).map(x=>x.close_price),9);
+  rows[298]={...rows[298],open_price:priorFast+0.03,high_price:priorFast+0.04,low_price:priorFast-0.10,close_price:priorFast-0.02,volume:50};
+  rows[299]={...rows[299],open_price:priorFast-0.02,high_price:priorFast+0.16,low_price:priorFast-0.04,close_price:priorFast+0.12,volume:60};
+  return rows;
+}
+const emergingHourlyLong=analyzeHourlyTrendPullback("BTC",emergingHourlyPullbackCandles(),now);
+assert.equal(emergingHourlyLong?.side,"LONG","a rising 1h EMA9 and strong 6h advance may qualify before EMA9 crosses EMA21");
+assert.ok(emergingHourlyLong.chartEvidence.hourlyEma9<emergingHourlyLong.chartEvidence.hourlyEma21,"fixture must exercise the early-trend path, not the mature EMA-cross path");
+assert.ok(emergingHourlyLong.chartEvidence.hourlyReturn6hPct>0.75);
+
 assert.equal(hourlyLong?.side,"LONG","aligned 1h uptrend and fresh 5m reclaim should qualify");
 assert.equal(hourlyShort?.side,"SHORT","aligned 1h downtrend and fresh 5m reclaim should qualify");
 assert.equal(hourlyLong?.strategy,"1H_TREND+5M_PULLBACK+RECLAIM");
