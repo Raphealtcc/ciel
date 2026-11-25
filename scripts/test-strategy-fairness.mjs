@@ -60,6 +60,8 @@ assert.deepEqual(fairReviewOrder(["5M_TREND+1M_PULLBACK+RECLAIM"],0),[
   "5M_TREND+1M_PULLBACK+RECLAIM:first","5M_TREND+1M_PULLBACK+RECLAIM:second"
 ]);
 
+assert.ok(source.includes("var CYCLE = 10 * 60e3;"), "advisor scan cadence is capped at one review every 10 minutes");
+assert.ok(source.includes("Math.min(10 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 10, 10, 240) * 6e4)"), "trend review cooldown cannot exceed 10 minutes");
 assert.ok(source.includes("async function runAdvisorCycle("),
   "the shared advisor candidate-generation pipeline must remain available");
 
