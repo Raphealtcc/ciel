@@ -22,13 +22,13 @@ once(
 );
 
 once(
-  "  const base = rows.slice(-25, -5);\n  const resistance = Math.max(...base.map((c) => c.h)), support = Math.min(...base.map((c) => c.l));\n  const averageVolume = rows.slice(-21, -1).reduce((sum, c) => sum + c.v, 0) / 20;",
+  "  const base=rows.slice(-25,-5);\n  const resistance=Math.max(...base.map(c=>c.h)),support=Math.min(...base.map(c=>c.l));\n  const averageVolume=rows.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;",
   "  const base = rows.slice(-22, -2);\n  const resistance = Math.max(...base.map((c) => c.h)), support = Math.min(...base.map((c) => c.l));\n  const averageVolume = base.reduce((sum, c) => sum + c.v, 0) / base.length;",
   "use exactly the 20 completed pre-breakout candles for levels and volume baseline"
 );
 
 once(
-  '        const limitReach = analyzeLimitReach(sym, candles.five, now);\n        if (limitReach) candidates.push(limitReach);\n        else scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "NO_REPEATED_LEVEL_REJECTION_OR_TARGET_RANGE" });',
+  '        const limitReach = analyzeLimitReach(sym,candles.five,now,scanDiagnostics);\n        if (limitReach) candidates.push(limitReach);\n        else scanDiagnostics.push({symbol:sym,strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"NO_REPEATED_LEVEL_REJECTION_OR_TARGET_RANGE"});',
   '        const limitReach = analyzeLimitReach(sym, candles.five, now, scanDiagnostics);\n        if (limitReach) candidates.push(limitReach);',
   "persist detailed Limit Reach reasons instead of a generic rejection"
 );
