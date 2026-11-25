@@ -137,8 +137,8 @@ quality = replaceOnceOrAlready(
 
 quality = replaceOnceOrAlready(
   quality,
-  '  return strategy.includes("LEVEL_SWEEP") ||\n    strategy.includes("SWING_REVERSAL") ||\n    strategy.includes("LIMIT_REACH");',
-  '  return strategy.includes("LEVEL_SWEEP") ||\n    strategy.includes("SWING_REVERSAL") ||\n    strategy.includes("LIMIT_REACH") ||\n    strategy.includes("RISK_AWARE_OPPOSITE_SETUP");',
+  '  return strategy.includes("LEVEL_SWEEP") ||\n    strategy.includes("SWING_REVERSAL") ||\n    strategy.includes("LIMIT_REACH_RANGE_REVERSAL");',
+  '  return strategy.includes("LEVEL_SWEEP") ||\n    strategy.includes("SWING_REVERSAL") ||\n    strategy.includes("LIMIT_REACH_RANGE_REVERSAL") ||\n    strategy.includes("RISK_AWARE_OPPOSITE_SETUP");',
   "treat the risk-aware alternative as its own countertrend strategy"
 );
 
