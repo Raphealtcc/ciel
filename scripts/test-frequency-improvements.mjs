@@ -20,7 +20,9 @@ assert.ok(compactPull.includes("fast5>slow5&&last5.c>slow5") && compactPull.incl
 assert.ok(compactPull.includes("latest.c-fast1<=atr*2.0") && compactPull.includes("fast1-latest.c<=atr*2.0"));
 assert.ok(compactPull.includes("stopPct<=0.45"));
 const end = worker.indexOf("__name(analyzeCoreTrendContinuation", c), trend = worker.slice(c, end);
-assert.ok(trend.includes("breakout.v>=averageVolume*1.05&&last.v>=averageVolume*0.65"));
+assert.ok(trend.includes("const breakoutWindow=rows.slice(-6,-1)"), "continuation may recognize a recent breakout followed by a later retest");
+assert.ok(trend.includes("longBreakoutCandle.v>=averageVolume*1.05") && trend.includes("shortBreakoutCandle.v>=averageVolume*1.05"), "the breakout candle itself must confirm volume");
+assert.ok(!trend.includes("last.v>=averageVolume*0.65"), "the later retest is not incorrectly required to repeat breakout volume");
 assert.ok(trend.includes("higherHighs&&higherLows") && trend.includes("lowerHighs&&lowerLows"));
 assert.ok(trend.includes("rsi>=52&&rsi<=76") && trend.includes("rsi>=24&&rsi<=48"));
 assert.ok(worker.includes("analyzeCoreTrendContinuation(sym,candles.five,now,scanDiagnostics)"), "eligible markets must run the independent 5m continuation detector with rejection diagnostics");
