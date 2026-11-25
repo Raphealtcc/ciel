@@ -53,7 +53,7 @@ function fairReviewOrder(strategies, cycle) {
 for(let cycle=0;cycle<8;cycle++){
   const ordered=fairReviewOrder(allStrategies,cycle);
   const expected=cyclePrimary.slice(cycle%4).concat(cyclePrimary.slice(0,cycle%4));
-  assert.deepEqual(ordered.slice(0,3).map(x=>x.split(":")[0]),expected);
+  assert.deepEqual(ordered.slice(0,4).map(x=>x.split(":")[0]),expected);
   assert.equal(ordered.length,allStrategies.length*2,"all strategies retain all candidates");
   assert.equal(new Set(ordered).size,ordered.length);
 }
