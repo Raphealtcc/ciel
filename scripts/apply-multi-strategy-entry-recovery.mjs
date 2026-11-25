@@ -44,7 +44,7 @@ function paperOnce(before, after, label) {
 }
 paperOnce(
   "          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, targetPrice: target, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: monUsdPrice2, marginMon: collateral, leverage, holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, now });",
-  "          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, targetPrice: target, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: monUsdPrice2, marginMon: collateral, leverage, holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, now });\n          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null, availableBalanceMon: paperResult?.availableBalanceMon ?? null });",
+  '          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, targetPrice: target, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: monUsdPrice2, marginMon: collateral, leverage, holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, now });\n          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null, availableBalanceMon: paperResult?.availableBalanceMon ?? null });',
   "record automatic paper-entry result"
 );
 paperOnce(
@@ -54,7 +54,7 @@ paperOnce(
 );
 paperOnce(
   "        paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(paperCash) ? paperCash : 0 };",
-  "        paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(paperCash) ? paperCash : 0 };\n        scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason });",
+  '        paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(paperCash) ? paperCash : 0 };\n        scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason });',
   "record paper sizing detail"
 );
 source = source.slice(0, paperStart) + paper +
