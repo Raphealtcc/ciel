@@ -247,12 +247,12 @@ once(
 
 once(
   'const marker = await env.CIEL_STATE.get("ciel:telegram:webhook:auto-registration").catch(() => null);',
-  'const marker = await env.CIEL_STATE.get("ciel:telegram:webhook:auto-registration").catch(() => null);\n        const advisorScanRaw = await env.CIEL_STATE.get("ciel:advisor:last-scan").catch(() => null);\n        let advisorScan = null; try { advisorScan = advisorScanRaw ? JSON.parse(advisorScanRaw) : null; } catch { advisorScan = null; }',
+  'const marker = await env.CIEL_STATE.get("ciel:telegram:webhook:auto-registration").catch(() => null);\n        const advisorScanRaw = await env.CIEL_STATE.get("ciel:advisor:last-scan").catch(() => null);\n        let advisorScan = null; try { advisorScan = advisorScanRaw ? JSON.parse(advisorScanRaw) : null; } catch { advisorScan = null; }\n        const advisorCycleStatusRaw = await env.CIEL_STATE.get("ciel:advisor:last-cycle-status:v1").catch(() => null);\n        let advisorCycleStatus = null; try { advisorCycleStatus = advisorCycleStatusRaw ? JSON.parse(advisorCycleStatusRaw) : null; } catch { advisorCycleStatus = null; }\n        const proposalExpiryErrorRaw = await env.CIEL_STATE.get("ciel:advisor:proposal-expiry:last-error:v1").catch(() => null);\n        let proposalExpiryError = null; try { proposalExpiryError = proposalExpiryErrorRaw ? JSON.parse(proposalExpiryErrorRaw) : null; } catch { proposalExpiryError = null; }',
   "expose the latest advisor scan through protected diagnostics",
 );
 once(
   'telegramWebhookRegistrationMarkerPresent: Boolean(marker)',
-  'telegramWebhookRegistrationMarkerPresent: Boolean(marker), advisorScan',
+  'telegramWebhookRegistrationMarkerPresent: Boolean(marker), advisorScan, advisorCycleStatus, proposalExpiryError',
   "include strategy rejection and adaptive-learning summaries in diagnostics",
 );
 

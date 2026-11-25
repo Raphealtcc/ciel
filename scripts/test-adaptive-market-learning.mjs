@@ -166,6 +166,8 @@ assert.ok(source.includes("if (forecastChecks >= 6) continue"), "all markets sha
 assert.ok(source.includes('paperStorage.put("ciel:adaptive-learning:v2"'));
 assert.ok(source.includes("advisorScanRaw"));
 assert.ok(source.includes("advisorScan") && source.includes("feed:"), "protected diagnostics must include advisor scan data and feed status");
+assert.ok(source.includes("advisorCycleStatusRaw") && source.includes("last-cycle-status:v1"), "diagnostics must expose whether the Durable Object advisor cycle completed or failed");
+assert.ok(source.includes("proposalExpiryErrorRaw") && source.includes("proposal-expiry:last-error:v1"), "diagnostics must expose non-fatal D1 maintenance errors");
 assert.ok(!source.includes("Core pullback scalps: "));
 assert.ok(!source.includes("5m trend continuation: "));
 const helperScopeStart=source.indexOf('__name(analyse, "analyse");');
