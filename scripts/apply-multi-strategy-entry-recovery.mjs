@@ -42,11 +42,11 @@ function paperOnce(before, after, label) {
   if (count !== 1) throw new Error(label + ": expected exactly one match, found " + count);
   paper = paper.replace(before, after);
 }
-paperOnce(
-  "          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, targetPrice: target, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: monUsdPrice2, marginMon: collateral, leverage, holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, now });",
-  '          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, targetPrice: target, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: monUsdPrice2, marginMon: collateral, leverage, holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, now });\n          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null, availableBalanceMon: paperResult?.availableBalanceMon ?? null });',
-  "record automatic paper-entry result"
-);
+const openTradeLines = paper.split("\n").filter((line) => /paperResult\s*=\s*await\s+openPaperTrade\(paperStorage,\s*\{/.test(line) && line.includes("});"));
+if (openTradeLines.length !== 1) throw new Error("Paper openTrade call: expected exactly one line, found " + openTradeLines.length);
+const openTradeLine = openTradeLines[0];
+const openTradeIndent = openTradeLine.match(/^\s*/)?.[0] || "";
+paper = paper.replace(openTradeLine, openTradeLine + "\n" + openTradeIndent + "scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? \"PAPER_ENTRY_OPENED\" : \"PAPER_ENTRY_NOT_OPENED\", signalId: id, detail: paperResult?.reason || null, availableBalanceMon: paperResult?.availableBalanceMon ?? null });");
 paperOnce(
   '          console.error("Automatic paper entry failed for " + candidate.symbol + ": " + String(error).slice(0, 250));',
   '          console.error("Automatic paper entry failed for " + candidate.symbol + ": " + String(error).slice(0, 250));\n          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRY_EXECUTION_FAILED", signalId: id, detail: String(error?.message || error).slice(0, 250) });',
