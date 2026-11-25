@@ -10,7 +10,7 @@ function replaceFunction(name, endMarker, replacement) {
   const start = source.indexOf("function " + name + "(");
   const end = source.indexOf(endMarker, start);
   if (start < 0 || end < 0) throw new Error("Missing function boundary: " + name);
-  source = source.slice(0, start) + replacement + "\\n__name(" + name + ",\\\"" + name + "\\\");" + source.slice(end + endMarker.length);
+  source = source.slice(0, start) + replacement + "\n__name(" + name + ", " + JSON.stringify(name) + ");\n" + source.slice(end + endMarker.length);
 }
 replaceFunction("aggregateCachedCandleLevels", '__name(aggregateCachedCandleLevels,"aggregateCachedCandleLevels");', `function aggregateCachedCandleLevels(candles, now) {
   const rows = (Array.isArray(candles) ? candles : [])
