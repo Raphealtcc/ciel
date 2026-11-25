@@ -180,7 +180,7 @@ once(
 
 patchFunction("compactCielSetupMessage", "async function runAdvisorCycle", (segment) => {
   const oldForecastValues = [
-    "  const median2 = Number(forecast?.medianReturnPct);",
+    "  const median = Number(forecast?.medianReturnPct);",
     "  const lower = Number(forecast?.lowerReturnPct);",
     "  const upper = Number(forecast?.upperReturnPct);"
   ].join("\n");
@@ -196,7 +196,11 @@ patchFunction("compactCielSetupMessage", "async function runAdvisorCycle", (segm
   ].join("\n");
   if (!segment.includes(oldForecastValues)) throw new Error("TREND_HOLD Telegram forecast fields not found");
   let next = segment.replace(oldForecastValues, newForecastValues);
-  const oldLine = '  const forecastLine = forecast?.available && [median2, lower, upper].every(Number.isFinite) ? "Forecast 5m: " + median2.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)" : "Forecast: unavailable";';
+  const oldLine = [
+    '  const forecastLine = forecast?.available && [median, lower, upper].every(Number.isFinite)',
+    '    ? "Forecast 5m: " + median.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)"',
+    '    : "Forecast: unavailable";'
+  ].join("\\n");
   const newLine = '  const forecastLine = forecast?.available && trendHoldForecast && Number.isFinite(median2) ? "Forecast 60m: " + median2.toFixed(3) + "% directional view; 5m pullback " + (Number.isFinite(return5m) ? return5m.toFixed(3) + "%" : "n/a") + ", 15m " + (Number.isFinite(return15m) ? return15m.toFixed(3) + "%" : "n/a") : forecast?.available && [median2, lower, upper].every(Number.isFinite) ? "Forecast 5m: " + median2.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)" : "Forecast: unavailable";';
   if (!next.includes(oldLine)) throw new Error("TREND_HOLD Telegram forecast line not found");
   return next.replace(oldLine, newLine);
