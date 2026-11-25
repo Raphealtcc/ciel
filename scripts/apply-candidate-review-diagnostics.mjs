@@ -10,8 +10,8 @@ function once(before, after, label) {
 }
 
 once(
-  "  let proposalCountThisCycle = 0;",
-  "  let proposalCountThisCycle = 0;\n  const candidateReviewDiagnostics = [];\n  const recordCandidateReview = (candidate, stage, reason, details = {}) => {\n    candidateReviewDiagnostics.push({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, mode: candidate.mode, stage, reason, ...details });\n  };",
+  "  let proposalCountThisCycle=0;",
+  "  let proposalCountThisCycle=0;\n  const candidateReviewDiagnostics = [];\n  const recordCandidateReview = (candidate, stage, reason, details = {}) => {\n    candidateReviewDiagnostics.push({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, mode: candidate.mode, stage, reason, ...details });\n  };",
   "initialize downstream candidate-review diagnostics"
 );
 once(
@@ -95,8 +95,8 @@ once(
   "record positioning and exhaustion veto"
 );
 once(
-  "      if (forecastChecks >= 6) continue;",
-  '      if (forecastChecks >= 6) { recordCandidateReview(candidate, "REVIEW_CAP", "MAX_FORECAST_CHECKS_PER_CYCLE", { forecastChecks, limit: 6 }); continue; }',
+  "      if (forecastChecks >= 10) continue;",
+  '      if (forecastChecks >= 10) { recordCandidateReview(candidate, "REVIEW_CAP", "MAX_FORECAST_CHECKS_PER_CYCLE", { forecastChecks, limit: 10 }); continue; }',
   "record overall forecast review cap"
 );
 once(
