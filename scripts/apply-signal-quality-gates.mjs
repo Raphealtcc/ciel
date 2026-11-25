@@ -196,14 +196,19 @@ patchFunction("compactCielSetupMessage", "async function runAdvisorCycle", (segm
   ].join("\n");
   if (!segment.includes(oldForecastValues)) throw new Error("TREND_HOLD Telegram forecast fields not found");
   let next = segment.replace(oldForecastValues, newForecastValues);
-  const oldLine = [
-    '  const forecastLine = forecast?.available && [median2, lower, upper].every(Number.isFinite)',
-    '    ? "Forecast 5m: " + median2.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)"',
-    '    : "Forecast: unavailable";'
-  ].join("\n");
+  const forecastLineAt = next.indexOf("const forecastLine =");
+  if (forecastLineAt < 0 || next.indexOf("const forecastLine =", forecastLineAt + 1) >= 0) {
+    throw new Error("TREND_HOLD Telegram forecast statement not found uniquely");
+  }
+  const forecastLineStart = next.lastIndexOf(String.fromCharCode(10), forecastLineAt) + 1;
+  const forecastLineEnd = next.indexOf(";", forecastLineAt) + 1;
+  if (forecastLineEnd <= forecastLineAt) throw new Error("TREND_HOLD Telegram forecast statement is unterminated");
+  const existingForecastLine = next.slice(forecastLineStart, forecastLineEnd);
+  if (!existingForecastLine.includes("Forecast 5m:") || !existingForecastLine.includes("Forecast: unavailable")) {
+    throw new Error("TREND_HOLD Telegram forecast statement format changed; refusing an unsafe replacement");
+  }
   const newLine = '  const forecastLine = forecast?.available && trendHoldForecast && Number.isFinite(median2) ? "Forecast 60m: " + median2.toFixed(3) + "% directional view; 5m pullback " + (Number.isFinite(return5m) ? return5m.toFixed(3) + "%" : "n/a") + ", 15m " + (Number.isFinite(return15m) ? return15m.toFixed(3) + "%" : "n/a") : forecast?.available && [median2, lower, upper].every(Number.isFinite) ? "Forecast 5m: " + median2.toFixed(3) + "% (" + lower.toFixed(3) + " to " + upper.toFixed(3) + "%)" : "Forecast: unavailable";';
-  if (!next.includes(oldLine)) throw new Error("TREND_HOLD Telegram forecast line not found");
-  return next.replace(oldLine, newLine);
+  return next.slice(0, forecastLineStart) + newLine + next.slice(forecastLineEnd);
 }, "show the 60m trend direction and retain 5m/15m pullback context in Telegram");
 
 await writeFile(file, source);
