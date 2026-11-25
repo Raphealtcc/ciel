@@ -22,7 +22,7 @@ function pullbackDirection({ fast5, slow5, priorFast5, close5, higherUp, higherD
     short: !trend15Up && !trend1hUp && (fast5 < slow5 && (close5 < slow5 || higherDown) || recoveringShort),
   };
 }
-assert.deepEqual(pullbackDirection({ fast5: 99.9, slow5: 100, priorFast5: 99.85, close5: 99.92, higherUp: true, higherDown: false }), { long: true, short: false });
+assert.deepEqual(pullbackDirection({ fast5: 99.9, slow5: 100, priorFast5: 99.85, close5: 99.92, higherUp: true, higherDown: false, trend15Up: true }), { long: true, short: false });
 assert.deepEqual(pullbackDirection({ fast5: 99.9, slow5: 100, priorFast5: 99.85, close5: 99.92, higherUp: true, higherDown: false, trend1hDown: true }), { long: false, short: false });
 assert.deepEqual(pullbackDirection({ fast5: 99.9, slow5: 100, priorFast5: 99.95, close5: 99.92, higherUp: false, higherDown: false }), { long: false, short: false });
 assert.deepEqual(pullbackDirection({ fast5: 100.1, slow5: 100, priorFast5: 100.05, close5: 100.12, higherUp: false, higherDown: false }), { long: true, short: false });
