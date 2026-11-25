@@ -35,12 +35,18 @@ function buildAdaptiveLearningProfile(trades, now) {
 }
 __name(buildAdaptiveLearningProfile, "buildAdaptiveLearningProfile");
 function adaptiveCandidateMultiplier(profile, candidate) {
-  const symbol = String(candidate?.symbol || "").toUpperCase(), mode = String(candidate?.mode || "LEGACY").toUpperCase(), strategy = String(candidate?.strategy || mode).toUpperCase(), side = String(candidate?.side || "UNKNOWN").toUpperCase(), regime = String(candidate?.regime || "UNKNOWN").toUpperCase();
-  const specific = profile?.bySymbolStrategy?.[symbol + "|" + strategy], marketStats = profile?.bySymbol?.[symbol], strategyStats = profile?.byStrategy?.[strategy], modeStats = profile?.byMode?.[mode];
-  const selected = specific && specific.trades >= 8 ? specific : strategyStats && strategyStats.trades >= 8 ? strategyStats : modeStats, factors = [];
-  if (marketStats && marketStats.trades >= 8) factors.push(Number(marketStats.multiplier) || 1);\n  if (selected && selected.trades >= 8) factors.push(Number(selected.multiplier) || 1);
-  const sideStats = profile?.bySide?.[side]; if (sideStats && sideStats.trades >= 8) factors.push(Number(sideStats.multiplier) || 1);
-  const regimeStats = profile?.byRegime?.[regime]; if (regimeStats && regimeStats.trades >= 8) factors.push(Number(regimeStats.multiplier) || 1);
+  const mode = String(candidate?.mode || "LEGACY").toUpperCase();
+  const strategy = String(candidate?.strategy || mode).toUpperCase();
+  const side = String(candidate?.side || "UNKNOWN").toUpperCase();
+  const regime = String(candidate?.regime || "UNKNOWN").toUpperCase();
+  const strategyStats = profile?.byStrategy?.[strategy], modeStats = profile?.byMode?.[mode];
+  const selected = strategyStats && strategyStats.trades >= 8 ? strategyStats : modeStats;
+  const factors = [];
+  if (selected && selected.trades >= 8) factors.push(Number(selected.multiplier) || 1);
+  const sideStats = profile?.bySide?.[side];
+  if (sideStats && sideStats.trades >= 8) factors.push(Number(sideStats.multiplier) || 1);
+  const regimeStats = profile?.byRegime?.[regime];
+  if (regimeStats && regimeStats.trades >= 8) factors.push(Number(regimeStats.multiplier) || 1);
   return Math.max(0.70, Math.min(1.30, factors.reduce((product, factor) => product * factor, 1)));
 }
 __name(adaptiveCandidateMultiplier, "adaptiveCandidateMultiplier");
@@ -68,7 +74,7 @@ once(
 );
 once(
   "  const candidates = [];\n  for (const sym of symbols) {",
-  '  const candidates = [];\n  const scanDiagnostics = [];\n  const coreMarketSet = new Set(["BTC","ETH","SOL"]);\n  const orderedSymbols = symbols.slice().sort((a,b) => Number(coreMarketSet.has(b))-Number(coreMarketSet.has(a)) || a.localeCompare(b));\n  for (const sym of orderedSymbols) {',
+  '  const candidates = [];\n  const scanDiagnostics = [];\n  const symbolRotationOffset = symbols.length ? Math.floor(now / (5 * 60e3)) % symbols.length : 0;\n  const rotatedSymbols = symbols.slice(symbolRotationOffset).concat(symbols.slice(0, symbolRotationOffset));\n  const symbolReviewRank = new Map(rotatedSymbols.map((symbol, index) => [symbol, index]));\n  for (const sym of rotatedSymbols) {',
   "evaluate core markets first without removing other watchlist markets"
 );
 once(
@@ -90,14 +96,10 @@ const oldCandidateBuild = `    const signal = analyzeCandleLevelReversal(sym,mar
 const newCandidateBuild = `    const beforeCount = candidates.length;
     const baseSignals = [analyzeCandleLevelReversal(sym,marketRows,candleStructureRows.get(sym),now), analyse(sym,marketRows,now)];
     const confidenceFloor = setting(env.ADVISORY_MIN_CONFIDENCE,0.72,0.5,0.95);
-    const isCore = coreMarketSet.has(sym);
     const isTrendEligible = trendEntryMarketSet.has(sym);
-    const signal = baseSignals.find((item) => item && (!isCore || item.mode === "TREND_HOLD"));
-    if (signal && signal.confidence >= confidenceFloor && (!isCore || signal.mode === "TREND_HOLD")) candidates.push(signal);
-    for (const alternateSignal of baseSignals) {
-      if (alternateSignal && alternateSignal !== signal && (!isCore || alternateSignal.mode === "TREND_HOLD")) candidates.push(alternateSignal);
+    for (const baseSignal of baseSignals) {
+      if (baseSignal && baseSignal.confidence >= confidenceFloor) candidates.push(baseSignal);
     }
-    if (isCore && !signal && !baseSignals.some((item) => item && item.mode === "TREND_HOLD")) scanDiagnostics.push({symbol:sym,strategy:"TREND_HOLD",reason:baseSignals.some(Boolean) ? "NO_CORE_TREND_MODE" : "NO_VALID_TREND_SIGNAL"});
     if (isTrendEligible) {
       const candles = coreScalpData.get(sym);
       if (!candles || candles.one.length < 25 || candles.five.length < 40) {
@@ -144,17 +146,17 @@ once(
 
 once(
   '  candidates.sort((x, y) => eventIntel?.marketImpact === "BROAD_RISK_OFF" ? Number(y.side === "SHORT") - Number(x.side === "SHORT") || y.confidence - x.confidence : y.confidence - x.confidence);',
-  '  const adaptiveLearning = buildAdaptiveLearningProfile(paperState?.trades || [], now);\n  for (const candidate of candidates) { candidate.adaptiveMultiplier=adaptiveCandidateMultiplier(adaptiveLearning,candidate); candidate.strategyPriority=adaptiveStrategyPriority(candidate); const stopPct=Math.abs(Number(candidate.stopPct)),targetPct=Math.abs(Number(candidate.targetPct)); const netRewardPct=targetPct-0.06,netRiskPct=stopPct+0.06; candidate.feeAdjustedRewardRisk=stopPct>0&&targetPct>0&&netRewardPct>0?netRewardPct/netRiskPct:0; const feeEdgePriority=Math.max(-0.10,Math.min(0.10,(candidate.feeAdjustedRewardRisk-1)*0.05)); candidate.adaptiveScore=Number(candidate.confidence)*candidate.adaptiveMultiplier+candidate.strategyPriority+feeEdgePriority; }\n  if (paperStorage) { const priorLearning=await paperStorage.get("ciel:adaptive-learning:v2").catch(()=>null); if(priorLearning?.fingerprint!==adaptiveLearning.fingerprint) await paperStorage.put("ciel:adaptive-learning:v2",adaptiveLearning).catch((error)=>console.error("Adaptive paper-learning persistence failed: "+String(error).slice(0,160))); }\n  const preferredGroup = Math.floor(now / (5 * 60e3)) % 3 === 2 ? "WATCHLIST" : "CORE";\n  candidates.sort((x,y)=>Number((coreMarketSet.has(y.symbol)===(preferredGroup==="CORE")))-Number((coreMarketSet.has(x.symbol)===(preferredGroup==="CORE"))) || Number(y.adaptiveScore||y.confidence)-Number(x.adaptiveScore||x.confidence) || (eventIntel?.marketImpact==="BROAD_RISK_OFF"?Number(y.side==="SHORT")-Number(x.side==="SHORT"):0) || Number(y.confidence)-Number(x.confidence));',
+  '  const adaptiveLearning = buildAdaptiveLearningProfile(paperState?.trades || [], now);\n  for (const candidate of candidates) { candidate.adaptiveMultiplier=adaptiveCandidateMultiplier(adaptiveLearning,candidate); candidate.strategyPriority=adaptiveStrategyPriority(candidate); const stopPct=Math.abs(Number(candidate.stopPct)),targetPct=Math.abs(Number(candidate.targetPct)); const netRewardPct=targetPct-0.06,netRiskPct=stopPct+0.06; candidate.feeAdjustedRewardRisk=stopPct>0&&targetPct>0&&netRewardPct>0?netRewardPct/netRiskPct:0; const feeEdgePriority=Math.max(-0.10,Math.min(0.10,(candidate.feeAdjustedRewardRisk-1)*0.05)); candidate.adaptiveScore=Number(candidate.confidence)*candidate.adaptiveMultiplier+candidate.strategyPriority+feeEdgePriority; }\n  if (paperStorage) { const priorLearning=await paperStorage.get("ciel:adaptive-learning:v2").catch(()=>null); if(priorLearning?.fingerprint!==adaptiveLearning.fingerprint) await paperStorage.put("ciel:adaptive-learning:v2",adaptiveLearning).catch((error)=>console.error("Adaptive paper-learning persistence failed: "+String(error).slice(0,160))); }\n  candidates.sort((x,y)=>Number(y.adaptiveScore||y.confidence)-Number(x.adaptiveScore||x.confidence) || (eventIntel?.marketImpact==="BROAD_RISK_OFF"?Number(y.side==="SHORT")-Number(x.side==="SHORT"):0) || (symbolReviewRank.get(x.symbol)??0)-(symbolReviewRank.get(y.symbol)??0) || Number(y.confidence)-Number(x.confidence));',
   "prioritize core markets and apply learned outcome weights to ranking only"
 );
 once(
   "  let forecastChecks = 0;\n  for (const candidate of candidates) {",
-  "  const candidateSymbols = new Set(candidates.map((x) => x.symbol));\n  const noSetupSymbols = symbols.filter((symbol) => symbol !== \"MON\" && !candidateSymbols.has(symbol));\n  const scanSnapshot = {at:now,scanStatus:candidates.length ? \"CANDIDATES_FOUND\" : \"NO_TECHNICAL_SETUP\",watchCount:symbols.length,scannedSymbols:symbols.filter((symbol) => symbol !== \"MON\"),historySymbols:hist.size,candleLevelSymbols:candleStructureRows.size,coreMarkets:[\"BTC\",\"ETH\",\"SOL\"],trendEntryMarkets:[\"BTC\",\"ETH\",\"SOL\",\"BNB\",\"HYPE\",\"XRP\",\"ONDO\",\"KPEPE\",\"TRX\",\"AAVE\",\"ADA\",\"DOGE\",\"LINK\",\"PUMP\",\"SEI\",\"SUI\",\"UNI\",\"VIRTUAL\"],preferredGroup,adaptiveLearning:{closedTradeCount:adaptiveLearning.closedTradeCount,byStrategy:adaptiveLearning.byStrategy},candidateCount:candidates.length,noSetupSymbols,scanDiagnostics:scanDiagnostics.slice(-120),candidates:candidates.map((x)=>({symbol:x.symbol,side:x.side,strategy:x.strategy,mode:x.mode,regime:x.regime,score:x.confidence,adaptiveScore:x.adaptiveScore,adaptiveMultiplier:x.adaptiveMultiplier,strategyPriority:x.strategyPriority,rsi:x.rsi,cci:x.cci}))};\n  for (const rejection of scanDiagnostics.slice(-30)) console.info(\"CIEL_ADVISOR_REJECT \" + JSON.stringify(rejection));\n  await env.CIEL_STATE.put(\"ciel:advisor:last-scan\", JSON.stringify(scanSnapshot), {expirationTtl:86400}).catch(()=>void 0);\n  console.info(\"CIEL_ADVISOR_SCAN \" + JSON.stringify({at:now,scanStatus:scanSnapshot.scanStatus,watchCount:scanSnapshot.watchCount,candidateCount:scanSnapshot.candidateCount,noSetupSymbols:scanSnapshot.noSetupSymbols,diagnosticCount:scanDiagnostics.length}));\n  let forecastChecks=0,coreForecastChecks=0,otherForecastChecks=0;\n  let proposalCountThisCycle=0;\n  const maxProposalsPerCycle=3;\n  const coreTrendCandidateCount=candidates.filter((candidate)=>coreMarketSet.has(candidate.symbol)&&candidate.mode!==\"RANGE_SCALP\"&&candidate.mode!==\"TREND_PULLBACK_ENTRY\").length;\n  for (const candidate of candidates) {",
+  "  const candidateSymbols = new Set(candidates.map((x) => x.symbol));\n  const noSetupSymbols = symbols.filter((symbol) => symbol !== \"MON\" && !candidateSymbols.has(symbol));\n  const scanSnapshot = {at:now,scanStatus:candidates.length ? \"CANDIDATES_FOUND\" : \"NO_TECHNICAL_SETUP\",watchCount:symbols.length,scannedSymbols:symbols.filter((symbol) => symbol !== \"MON\"),historySymbols:hist.size,candleLevelSymbols:candleStructureRows.size,trendEntryMarkets:[\"BTC\",\"ETH\",\"SOL\",\"BNB\",\"HYPE\",\"XRP\",\"ONDO\",\"KPEPE\",\"TRX\",\"AAVE\",\"ADA\",\"DOGE\",\"LINK\",\"PUMP\",\"SEI\",\"SUI\",\"UNI\",\"VIRTUAL\"],marketOrderOffset:symbolRotationOffset,adaptiveLearning:{closedTradeCount:adaptiveLearning.closedTradeCount,byStrategy:adaptiveLearning.byStrategy},candidateCount:candidates.length,noSetupSymbols,scanDiagnostics:scanDiagnostics.slice(-120),candidates:candidates.map((x)=>({symbol:x.symbol,side:x.side,strategy:x.strategy,mode:x.mode,regime:x.regime,score:x.confidence,adaptiveScore:x.adaptiveScore,adaptiveMultiplier:x.adaptiveMultiplier,strategyPriority:x.strategyPriority,rsi:x.rsi,cci:x.cci}))};\n  for (const rejection of scanDiagnostics.slice(-30)) console.info(\"CIEL_ADVISOR_REJECT \" + JSON.stringify(rejection));\n  await env.CIEL_STATE.put(\"ciel:advisor:last-scan\", JSON.stringify(scanSnapshot), {expirationTtl:86400}).catch(()=>void 0);\n  console.info(\"CIEL_ADVISOR_SCAN \" + JSON.stringify({at:now,scanStatus:scanSnapshot.scanStatus,watchCount:scanSnapshot.watchCount,candidateCount:scanSnapshot.candidateCount,noSetupSymbols:scanSnapshot.noSetupSymbols,diagnosticCount:scanDiagnostics.length}));\n  let forecastChecks=0;\n  let proposalCountThisCycle=0;\n  const maxProposalsPerCycle=3;\n  const ;\n  for (const candidate of candidates) {",
   "reserve forecast-review capacity for other watchlist markets"
 );
 once(
   '    if (forecastChecks >= 6 && !isScalpMode) continue;\n    if (!isScalpMode) forecastChecks++;',
-  '    if (!isScalpMode) { if(forecastChecks>=6) continue; if(coreTrendCandidateCount>0&&coreMarketSet.has(candidate.symbol)&&coreForecastChecks>=Math.min(3,coreTrendCandidateCount)) continue; if(coreTrendCandidateCount>0&&!coreMarketSet.has(candidate.symbol)&&otherForecastChecks>=6-Math.min(3,coreTrendCandidateCount)) continue; forecastChecks++; if(coreMarketSet.has(candidate.symbol))coreForecastChecks++; else otherForecastChecks++; }',
+  '    if (!isScalpMode) { if (forecastChecks >= 6) continue; forecastChecks++; }',
   "cap core trend reviews at three so other coins retain review capacity"
 );
 
