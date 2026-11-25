@@ -84,7 +84,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     const recentMomentum=rows.slice(-13,-1);
     const momentumHigh=Math.max(...recentMomentum.map(c=>c.h)),momentumLow=Math.min(...recentMomentum.map(c=>c.l));
     const momentumBody=Math.abs(last.c-last.o);
-    const momentumVolumeOk=averageVolume<=0||last.v>=averageVolume*0.90;
+    const momentumVolumeOk=averageVolume>0&&last.v>=averageVolume*1.10;
     const momentumLong=fast>slow&&fast>priorFast&&last.c>last.o&&last.c>momentumHigh&&last.c>fast&&
       last.c-fast<=atr*1.5&&momentumBody>=atr*0.20&&momentumVolumeOk;
     const momentumShort=fast<slow&&fast<priorFast&&last.c<last.o&&last.c<momentumLow&&last.c<fast&&
