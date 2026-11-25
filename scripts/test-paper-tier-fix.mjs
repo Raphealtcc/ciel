@@ -308,7 +308,7 @@ assert.ok(source.includes("Number(cached.historyDays)>=5"));
 assert.ok(source.includes("paperMarginMon"));
 // Sizing is calculated independently of the paper ledger switch; the actual paper open remains switch-gated.
 assert.ok(source.includes("const perpAssets = universe.map((asset) => ({ symbol: String(asset?.name || \"\").trim().toUpperCase(), coin: String(asset?.name || \"\").trim() }))"));
-assert.ok(source.includes("missingBooks.slice(offset, offset + 4).map(async ({ symbol, coin }) => {"));
+assert.ok(source.includes("missingBooks.slice(offset, offset + 2).map(async ({ symbol, coin }) => {"), "REST book fallback must keep canonical coin casing while limiting parallel requests to two");
 assert.ok(source.includes('JSON.stringify({ type: "l2Book", coin })'));
 assert.ok(source.includes("const missingBooks = perpAssets.filter(({ symbol }) => now - (this.bookLastWrite[symbol] || 0) > 9e4);"));
 assert.ok(source.includes('coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime:'), "5m candle snapshots must use Hyperliquid’s case-sensitive kPEPE coin name while preserving the existing candle bootstrap window");
