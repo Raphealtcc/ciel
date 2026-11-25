@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
 
 const required = [
-  'const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","1H_TREND+5M_PULLBACK+RECLAIM"];',
+  'const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];',
   "const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset)",
   "const strategyCandidateQueues = new Map()",
   "const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)",

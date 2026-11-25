@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
-assert.ok(source.includes('const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","1H_TREND+5M_PULLBACK+RECLAIM"]'));
+assert.ok(source.includes('const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"]'));
 assert.ok(source.includes("rotatedPrimaryStrategies"));
 assert.ok(source.includes("const strategyCandidateQueues = new Map()"));
 assert.ok(source.includes("const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)"));
@@ -19,7 +19,7 @@ assert.ok(!source.includes("profile?.bySymbolStrategy?.[symbol"));
 const cyclePrimary = [
   "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
   "LIMIT_REACH_RANGE_REVERSAL",
-  "1H_TREND+5M_PULLBACK+RECLAIM"
+  "5M_TREND+1M_PULLBACK+RECLAIM"
 ];
 const allStrategies = [
   ...cyclePrimary,

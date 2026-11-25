@@ -17,7 +17,7 @@ const offsets = eligible.map((_,i)=>eligible.slice(i).concat(eligible.slice(0,i)
 assert.equal(new Set(offsets.map((x)=>x[0])).size, eligible.length);
 for (const order of offsets) assert.deepEqual([...order].sort(), [...eligible].sort());
 
-const primary = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","1H_TREND+5M_PULLBACK+RECLAIM"];
+const primary = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];
 for (let cycle=0;cycle<3;cycle++) {
   const offset=cycle%primary.length;
   const order=primary.slice(offset).concat(primary.slice(0,offset));
