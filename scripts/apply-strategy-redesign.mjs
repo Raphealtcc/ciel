@@ -6,11 +6,12 @@ function once(before, after, label) {
   if (count !== 1) throw new Error(label + ": expected exactly one match, found " + count);
   source = source.replace(before, after);
 }
-function replaceFunction(name, endMarker, replacement, appendName = true) {
+function replaceFunction(name, endMarker, replacement, appendName = true, preserveEndMarker = false) {
   const start = source.indexOf("function " + name + "(");
   const end = source.indexOf(endMarker, start);
   if (start < 0 || end < 0) throw new Error("Missing function boundary: " + name);
-  source = source.slice(0, start) + replacement + (appendName ? "\n__name(" + name + ", " + JSON.stringify(name) + ");\n" : "\n") + source.slice(end + endMarker.length);
+  const suffix = source.slice(preserveEndMarker ? end : end + endMarker.length);
+  source = source.slice(0, start) + replacement + (appendName ? "\n__name(" + name + ", " + JSON.stringify(name) + ");\n" : "\n") + suffix;
 }
 replaceFunction("aggregateCachedCandleLevels", "function getCandleStructureMap", `function aggregateCachedCandleLevels(candles, now) {
   const rows = (Array.isArray(candles) ? candles : [])
@@ -64,7 +65,7 @@ replaceFunction("aggregateCachedCandleLevels", "function getCandleStructureMap",
     rolling30mHigh:swing5.length?Math.max(...swing5.map(x=>Number(x.high_price))):null,
     atr5m,latestBucket:hours.length?hours.at(-1).bucket_ms:0,buckets:hours.length
   };
-}`);
+}`, false, true);
 replaceFunction("analyzeCandleLevelReversal", '__name(analyzeCandleLevelReversal,"analyzeCandleLevelReversal");', `function analyzeCandleLevelReversal(symbol, rows, levels, now) {
   const reject=(reason,details={})=>null;
   if(!levels)return null;
