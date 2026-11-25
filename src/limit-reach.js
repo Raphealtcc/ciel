@@ -1,201 +1,250 @@
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const pct = (a, b) => b > 0 ? (a / b - 1) * 100 : null;
+const mean = (xs) => xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : 0;
+const median = (xs) => {
+  if (!xs.length) return 0;
+  const sorted = [...xs].sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
 function normalizeCandles(rows, now) {
-  return (Array.isArray(rows) ? rows : []).map((row) => ({
-    openAt: Number(row?.open_ts_ms),
-    closeAt: Number(row?.close_ts_ms),
-    open: Number(row?.open_price),
-    high: Number(row?.high_price),
-    low: Number(row?.low_price),
-    close: Number(row?.close_price),
-    volume: Number(row?.volume) || 0,
-  })).filter((c) => c.openAt > 0 && c.closeAt > 0 && c.closeAt <= now &&
-    [c.open, c.high, c.low, c.close].every((v) => Number.isFinite(v) && v > 0) &&
-    c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close))
-    .sort((a, b) => a.closeAt - b.closeAt);
-}
-
-function clusterPivots(pivots, tolerance) {
-  const groups = [];
-  for (const pivot of pivots) {
-    let group = groups.find((item) => Math.abs(pivot.price / item.level - 1) <= tolerance);
-    if (!group) {
-      groups.push({ level: pivot.price, touches: 1, lastIndex: pivot.index, firstIndex: pivot.index });
-      continue;
-    }
-    if (pivot.index - group.lastIndex < 3) continue;
-    group.level = (group.level * group.touches + pivot.price) / (group.touches + 1);
-    group.touches += 1;
-    group.lastIndex = pivot.index;
+  const byClose = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const openAt = Number(row?.open_ts_ms);
+    const closeAt = Number(row?.close_ts_ms) || (openAt > 0 ? openAt + 300_000 : 0);
+    const open = Number(row?.open_price), high = Number(row?.high_price);
+    const low = Number(row?.low_price), close = Number(row?.close_price);
+    const volume = Math.max(0, Number(row?.volume) || 0);
+    if (!(openAt > 0 && closeAt > 0 && closeAt <= now &&
+      [open, high, low, close].every(Number.isFinite) &&
+      open > 0 && low > 0 && high >= Math.max(open, close) &&
+      low <= Math.min(open, close))) continue;
+    byClose.set(closeAt, { openAt, closeAt, open, high, low, close, volume });
   }
-  return groups.filter((group) => group.touches >= 2);
+  return [...byClose.values()].sort((a, b) => a.closeAt - b.closeAt);
+}
+function ema(values, period) {
+  if (values.length < period) return NaN;
+  const alpha = 2 / (period + 1);
+  let value = values[0];
+  for (let i = 1; i < values.length; i++) value = values[i] * alpha + value * (1 - alpha);
+  return value;
+}
+function trueRangeAverage(candles) {
+  const rows = candles.slice(-15);
+  const values = [];
+  for (let i = 1; i < rows.length; i++) {
+    const c = rows[i], p = rows[i - 1].close;
+    values.push(Math.max(c.high - c.low, Math.abs(c.high - p), Math.abs(c.low - p)));
+  }
+  return mean(values);
+}
+function pivots(candles, kind) {
+  const out = [];
+  for (let i = 1; i < candles.length - 1; i++) {
+    const v = kind === "HIGH" ? candles[i].high : candles[i].low;
+    const left = kind === "HIGH" ? candles[i - 1].high : candles[i - 1].low;
+    const right = kind === "HIGH" ? candles[i + 1].high : candles[i + 1].low;
+    if (kind === "HIGH" ? v >= left && v > right : v <= left && v < right) out.push({ index: i, price: v });
+  }
+  return out;
+}
+function clusterCount(points, tolerancePct) {
+  const clusters = [];
+  for (const point of points) {
+    let group = clusters.find((g) => Math.abs(point.price / g.level - 1) * 100 <= tolerancePct);
+    if (!group) clusters.push({ level: point.price, count: 1, lastIndex: point.index });
+    else if (point.index - group.lastIndex >= 2) {
+      group.level = (group.level * group.count + point.price) / (group.count + 1);
+      group.count++;
+      group.lastIndex = point.index;
+    }
+  }
+  return clusters.filter((g) => g.count >= 2);
+}
+function baseCandidate(symbol, side, entry, stopPct, targetPct, patternType, confidence, selectionScore, evidence, reason) {
+  if (!(Number.isFinite(stopPct) && stopPct >= 0.12 && stopPct <= 0.45 &&
+    Number.isFinite(targetPct) && targetPct >= stopPct * 1.35 && targetPct <= 2.5)) return null;
+  return {
+    symbol: String(symbol || "").toUpperCase(), side, entry, stopPct, targetPct,
+    confidence: Number(clamp(confidence, 0.72, 0.89).toFixed(3)),
+    scoreComponents: evidence, scoreModel: "limit-reach-recurrent-pattern-v2",
+    strategy: patternType === "OSCILLATION" ? "LIMIT_REACH_RANGE_REVERSAL" : "LIMIT_REACH_DIRECTIONAL_BURST",
+    patternType, regime: patternType === "OSCILLATION" ? "LIMIT_REACH_OSCILLATION" : "LIMIT_REACH_BURST_TREND",
+    mode: "TREND_HOLD", holdMinutes: 180, rsi: null, bounce: null, cci: null,
+    stochRsi: null, rangePositionPct: null,
+    patternEvidence: evidence,
+    marketSelectionScore: Number(clamp(selectionScore, 0, 1).toFixed(3)),
+    observationMinutes: 90, observationWindows: 3, reassessmentMinutes: 30,
+    reentryPolicy: "REPEAT_VALID_OCCURRENCES",
+    reason
+  };
+}
+function analyzeOscillation(symbol, candles, atr) {
+  const high = Math.max(...candles.map((c) => c.high));
+  const low = Math.min(...candles.map((c) => c.low));
+  const mid = (high + low) / 2, widthPct = (high / low - 1) * 100;
+  if (!(widthPct >= 0.22 && widthPct <= 2.4 && mid > 0)) return null;
+  const windows = [candles.slice(0, 6), candles.slice(6, 12), candles.slice(12, 18)];
+  const windowReturns = windows.map((w) => pct(w[w.length - 1].close, w[0].open));
+  const windowRanges = windows.map((w) => (Math.max(...w.map((c) => c.high)) / Math.min(...w.map((c) => c.low)) - 1) * 100);
+  const directionSigns = windowReturns.map((r) => Math.abs(r) < 0.035 ? 0 : Math.sign(r)).filter(Boolean);
+  const directionChanges = directionSigns.slice(1).filter((s, i) => s !== directionSigns[i]).length;
+  const path = candles.slice(1).reduce((s, c, i) => s + Math.abs(pct(c.close, candles[i].close) || 0), 0);
+  const efficiency = path > 0 ? Math.abs(pct(candles[17].close, candles[0].open) || 0) / path : 1;
+  const upper = clusterCount(pivots(candles, "HIGH"), clamp(atr / mid * 100 * 0.35, 0.07, 0.22));
+  const lower = clusterCount(pivots(candles, "LOW"), clamp(atr / mid * 100 * 0.35, 0.07, 0.22));
+  const alternating = directionChanges >= 1 && directionSigns.length >= 2;
+  const rangeConsistency = Math.min(...windowRanges) / Math.max(...windowRanges);
+  const centersConsistent = windows.every((w) => {
+    const center = (Math.max(...w.map((c) => c.high)) + Math.min(...w.map((c) => c.low))) / 2;
+    return Math.abs(center / mid - 1) * 100 <= Math.max(0.18, widthPct * 0.35);
+  });
+  if (upper.length < 1 || lower.length < 1 || !alternating ||
+      efficiency > 0.58 || rangeConsistency < 0.35 || !centersConsistent) return null;
+
+  const last = candles[17], previous = candles[16];
+  const body = Math.abs(last.close - last.open);
+  const upperWick = last.high - Math.max(last.open, last.close);
+  const lowerWick = Math.min(last.open, last.close) - last.low;
+  const position = (last.close - low) / (high - low);
+  let side = null, stopPct = 0, targetPct = 0, targetZone = mid;
+  if (position >= 0.70 && last.close < last.open &&
+      (upperWick >= Math.max(body * 0.30, atr * 0.08) || last.close < previous.close)) {
+    side = "SHORT";
+    stopPct = (last.close - (high + Math.max(atr * 0.18, last.close * 0.0005))) / last.close * 100;
+    targetPct = (last.close - targetZone) / last.close * 100;
+  } else if (position <= 0.30 && last.close > last.open &&
+      (lowerWick >= Math.max(body * 0.30, atr * 0.08) || last.close > previous.close)) {
+    side = "LONG";
+    stopPct = ((low - Math.max(atr * 0.18, last.close * 0.0005)) < 0 ? 0 :
+      (last.close - (low - Math.max(atr * 0.18, last.close * 0.0005))) / last.close * 100);
+    targetPct = (targetZone - last.close) / last.close * 100;
+  }
+  if (!side || !(stopPct > 0 && targetPct >= stopPct * 1.35)) return null;
+  const touchCount = upper.reduce((s, g) => s + g.count, 0) + lower.reduce((s, g) => s + g.count, 0);
+  const consistency = clamp(rangeConsistency, 0, 1);
+  const repeatScore = clamp(touchCount / 8, 0, 1);
+  const selectionScore = 0.45 * consistency + 0.35 * repeatScore + 0.20 * (1 - efficiency);
+  const confidence = 0.74 + consistency * 0.06 + repeatScore * 0.045;
+  const evidence = ["THREE_30M_OBSERVATION_WINDOWS", "REPEATED_RANGE_HIGH_LOW_TOUCHES",
+    "ALTERNATING_30M_PERCENTAGE_MOVES", "RANGE_CENTER_STABILITY", "CLOSED_5M_EDGE_REJECTION"];
+  return baseCandidate(symbol, side, last.close, stopPct, targetPct, "OSCILLATION",
+    confidence, selectionScore, evidence,
+    "Limit Reach observed a recurring 90-minute oscillation across three 30-minute windows; a closed 5m rejection at the " +
+    (side === "LONG" ? "lower" : "upper") + " range edge targets the range midpoint. Pattern must continue to revalidate.");
+}
+function analyzeDirectionalBursts(symbol, candles, atr) {
+  const windows = [candles.slice(0, 6), candles.slice(6, 12), candles.slice(12, 18)];
+  const windowReturns = windows.map((w) => pct(w[w.length - 1].close, w[0].open));
+  const longWindows = windowReturns.filter((r) => r >= 0.10).length;
+  const shortWindows = windowReturns.filter((r) => r <= -0.10).length;
+  const overallMove = pct(candles[17].close, candles[0].open);
+  const closes = candles.map((c) => c.close);
+  const fast = ema(closes, 9), fastPrior = ema(closes.slice(0, -1), 9);
+  const averageVolume = mean(candles.slice(0, 17).map((c) => c.volume));
+  const last = candles[17], previous = candles[16];
+  const body = Math.abs(last.close - last.open);
+  const bodyAtr = atr > 0 ? body / atr : 0;
+  const volumeRatio = averageVolume > 0 ? last.volume / averageVolume : 0;
+  let side = null, pullbackPct = 0, pullbackRatio = 0, pivot = 0, alignedWindows = 0;
+  if (longWindows >= 2 && overallMove >= 0.24 && fast > fastPrior && last.close > fast &&
+      last.close > previous.close && last.close > last.open && bodyAtr >= 0.12 &&
+      (volumeRatio === 0 || volumeRatio >= 0.55)) {
+    const peakIndex = candles.slice(0, 15).reduce((best, c, i, a) =>
+      c.close > a[best].close ? i : best, 0);
+    const pullbackRows = candles.slice(peakIndex + 1, 17);
+    if (pullbackRows.length) {
+      const peak = candles[peakIndex].close;
+      const pullbackLow = Math.min(...pullbackRows.map((c) => c.low));
+      pullbackPct = (peak - pullbackLow) / peak * 100;
+      pullbackRatio = overallMove > 0 ? pullbackPct / overallMove : 1;
+      pivot = Math.min(...pullbackRows.map((c) => c.low));
+      if (pullbackPct >= 0.07 && pullbackRatio >= 0.10 && pullbackRatio <= 0.72) {
+        side = "LONG"; alignedWindows = longWindows;
+      }
+    }
+  }
+  if (!side && shortWindows >= 2 && overallMove <= -0.24 && fast < fastPrior && last.close < fast &&
+      last.close < previous.close && last.close < last.open && bodyAtr >= 0.12 &&
+      (volumeRatio === 0 || volumeRatio >= 0.55)) {
+    const troughIndex = candles.slice(0, 15).reduce((best, c, i, a) =>
+      c.close < a[best].close ? i : best, 0);
+    const pullbackRows = candles.slice(troughIndex + 1, 17);
+    if (pullbackRows.length) {
+      const trough = candles[troughIndex].close;
+      const pullbackHigh = Math.max(...pullbackRows.map((c) => c.high));
+      pullbackPct = (pullbackHigh - trough) / trough * 100;
+      pullbackRatio = Math.abs(overallMove) > 0 ? pullbackPct / Math.abs(overallMove) : 1;
+      pivot = Math.max(...pullbackRows.map((c) => c.high));
+      if (pullbackPct >= 0.07 && pullbackRatio >= 0.10 && pullbackRatio <= 0.72) {
+        side = "SHORT"; alignedWindows = shortWindows;
+      }
+    }
+  }
+  if (!side || !(pivot > 0)) return null;
+  const stopPrice = side === "LONG" ? pivot - atr * 0.15 : pivot + atr * 0.15;
+  const stopPct = Math.abs(last.close - stopPrice) / last.close * 100;
+  const targetPct = Math.max(0.30, stopPct * 1.8);
+  if (!(stopPct >= 0.12 && stopPct <= 0.45 && targetPct <= 2.5)) return null;
+  const retraceFit = 1 - Math.min(1, Math.abs(pullbackRatio - 0.35) / 0.65);
+  const volumeFit = volumeRatio > 0 ? clamp(volumeRatio / 1.2, 0, 1) : 0.5;
+  const selectionScore = 0.45 * (alignedWindows / 3) + 0.35 * retraceFit + 0.20 * volumeFit;
+  const confidence = 0.75 + 0.03 * alignedWindows / 3 + 0.035 * retraceFit + 0.02 * volumeFit;
+  const evidence = ["THREE_30M_OBSERVATION_WINDOWS", "REPEATED_DIRECTIONAL_30M_BURSTS",
+    "INTERVENING_5M_PULLBACK", "EMA9_TREND_RECOVERY", "CLOSED_5M_CONTINUATION_CANDLE"];
+  return baseCandidate(symbol, side, last.close, stopPct, targetPct, "DIRECTIONAL_BURST",
+    confidence, selectionScore, evidence,
+    "Limit Reach observed repeated " + side.toLowerCase() + " percentage bursts in a 90-minute window, an intervening pullback and a fresh 5m recovery. Re-entry remains conditional on a new valid occurrence.");
 }
 
 /**
- * Limit Reach is an independent, bounded range-reversal candidate generator.
- * It consumes only the already-cached, closed 5m candle buffer. It performs no
- * network or D1 reads and never gates or vetoes other strategy candidates.
- * Optional diagnostics describe rejected observations; they do not relax gates.
+ * Limit Reach is a market-pattern observer, not a position manager.
+ * It uses three completed 30-minute windows (18 closed 5m candles) to
+ * classify BOTH recurring oscillations and repeated directional bursts.
+ * The existing common signal/risk/position pipeline remains authoritative.
  */
 export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null) {
   const reject = (reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({
-      symbol: String(symbol || "").toUpperCase(),
-      strategy: "LIMIT_REACH_RANGE_REVERSAL",
-      reason,
-      ...details,
+      symbol: String(symbol || "").toUpperCase(), strategy: "LIMIT_REACH",
+      reason, ...details
     });
     return null;
   };
-
-  const candles = normalizeCandles(rows, Number(now)).slice(-288);
-  if (candles.length < 60) {
-    return reject("LIMIT_REACH_INSUFFICIENT_CLOSED_5M_HISTORY", {
-      closedBars: candles.length, minimumBars: 60,
-    });
+  const candles = normalizeCandles(rows, Number(now)).slice(-18);
+  if (candles.length < 18) return reject("LIMIT_REACH_90M_OBSERVATION_INCOMPLETE", {
+    closedBars: candles.length, requiredBars: 18, observationMinutes: 90
+  });
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].closeAt - candles[i - 1].closeAt > 6 * 60_000) {
+      return reject("LIMIT_REACH_OBSERVATION_HAS_DATA_GAP", { gapMinutes: (candles[i].closeAt - candles[i - 1].closeAt) / 60_000 });
+    }
   }
-
-  const last = candles[candles.length - 1];
-  const candleAgeMs = Number(now) - last.closeAt;
-  if (candleAgeMs > 7 * 60_000 || last.closeAt > Number(now) + 15_000) {
+  const last = candles[17], candleAgeMs = Number(now) - last.closeAt;
+  if (candleAgeMs > 7 * 60_000 || candleAgeMs < -15_000) {
     return reject("LIMIT_REACH_STALE_OR_FUTURE_CANDLE", { candleAgeMs });
   }
-
-  const pivotHighs = [], pivotLows = [];
-  for (let i = 2; i < candles.length - 2; i++) {
-    const current = candles[i];
-    if (current.high >= candles[i - 1].high && current.high >= candles[i - 2].high &&
-        current.high > candles[i + 1].high && current.high > candles[i + 2].high) {
-      pivotHighs.push({ index: i, price: current.high });
-    }
-    if (current.low <= candles[i - 1].low && current.low <= candles[i - 2].low &&
-        current.low < candles[i + 1].low && current.low < candles[i + 2].low) {
-      pivotLows.push({ index: i, price: current.low });
-    }
-  }
-
-  const tr = [];
-  for (let i = Math.max(1, candles.length - 15); i < candles.length; i++) {
-    const c = candles[i], previousClose = candles[i - 1].close;
-    tr.push(Math.max(c.high - c.low, Math.abs(c.high - previousClose), Math.abs(c.low - previousClose)));
-  }
-  const atr = tr.reduce((sum, value) => sum + value, 0) / Math.max(1, tr.length);
-  if (!(atr > 0 && last.close > 0)) {
-    return reject("LIMIT_REACH_ATR_UNAVAILABLE", { atr, lastClose: last.close });
-  }
-
-  // Slightly wider volatility-scaled clustering; repeated pivots are still required.
-  const tolerance = clamp((atr / last.close) * 0.25, 0.0008, 0.0020);
-  const highs = clusterPivots(pivotHighs, tolerance);
-  const lows = clusterPivots(pivotLows, tolerance);
-  if (!highs.length || !lows.length) {
-    return reject("LIMIT_REACH_NO_REPEATED_PIVOT_CLUSTERS", {
-      pivotHighCount: pivotHighs.length,
-      pivotLowCount: pivotLows.length,
-      highClusterCount: highs.length,
-      lowClusterCount: lows.length,
-      tolerancePct: tolerance * 100,
-      atrPct: atr / last.close * 100,
+  if (candles[17].closeAt - candles[0].openAt < 84 * 60_000) {
+    return reject("LIMIT_REACH_90M_OBSERVATION_SPAN_INCOMPLETE", {
+      observedMinutes: (candles[17].closeAt - candles[0].openAt) / 60_000
     });
   }
-
-  const high = highs.filter((g) => g.level > last.close &&
-    (g.level / last.close - 1) <= 0.03)
-    .sort((a, b) => Math.abs(last.close / a.level - 1) - Math.abs(last.close / b.level - 1))[0];
-  const low = lows.filter((g) => g.level < last.close &&
-    (last.close / g.level - 1) <= 0.03)
-    .sort((a, b) => Math.abs(last.close / a.level - 1) - Math.abs(last.close / b.level - 1))[0];
-  if (!high || !low || !(high.level > low.level)) {
-    return reject("LIMIT_REACH_RANGE_LEVELS_DO_NOT_BRACKET_PRICE", {
-      nearestUpperLevel: high?.level ?? null,
-      nearestUpperTouches: high?.touches ?? 0,
-      nearestLowerLevel: low?.level ?? null,
-      nearestLowerTouches: low?.touches ?? 0,
-      currentPrice: last.close,
-      maximumDistancePct: 3,
+  const atr = trueRangeAverage(candles);
+  if (!(atr > 0 && last.close > 0)) return reject("LIMIT_REACH_ATR_UNAVAILABLE", { atr });
+  const oscillation = analyzeOscillation(symbol, candles, atr);
+  const burst = analyzeDirectionalBursts(symbol, candles, atr);
+  if (oscillation && burst && oscillation.side !== burst.side) {
+    return reject("LIMIT_REACH_PATTERN_TYPES_CONFLICT", {
+      oscillationSide: oscillation.side, burstSide: burst.side,
+      oscillationScore: oscillation.marketSelectionScore, burstScore: burst.marketSelectionScore
     });
   }
-
-  const recent = candles.slice(-3);
-  const recentHigh = Math.max(...recent.map((c) => c.high));
-  const recentLow = Math.min(...recent.map((c) => c.low));
-  const body = Math.abs(last.close - last.open);
-  const upperWick = last.high - Math.max(last.open, last.close);
-  const lowerWick = Math.min(last.open, last.close) - last.low;
-  const rejectionDistance = 0.0035;
-  const nearHigh = Math.abs(last.close / high.level - 1) <= 0.004 &&
-    Math.abs(recentHigh / high.level - 1) <= rejectionDistance;
-  const nearLow = Math.abs(last.close / low.level - 1) <= 0.004 &&
-    Math.abs(recentLow / low.level - 1) <= rejectionDistance;
-  const shortRejection = nearHigh && last.close < last.open &&
-    upperWick >= Math.max(body * 0.35, last.close * 0.0002) &&
-    last.close < high.level && low.level < last.close;
-  const longRejection = nearLow && last.close > last.open &&
-    lowerWick >= Math.max(body * 0.35, last.close * 0.0002) &&
-    last.close > low.level && high.level > last.close;
-
-  let side = null, targetLevel = 0, stopPct = 0, targetPct = 0, touchCount = 0;
-  if (shortRejection) {
-    side = "SHORT";
-    targetLevel = low.level;
-    touchCount = high.touches + low.touches;
-    const stopPrice = high.level + Math.max(atr * 0.45, last.close * 0.0008);
-    stopPct = Math.max(0.12, (stopPrice / last.close - 1) * 100);
-    targetPct = (last.close / targetLevel - 1) * 100;
-  } else if (longRejection) {
-    side = "LONG";
-    targetLevel = high.level;
-    touchCount = high.touches + low.touches;
-    const stopPrice = low.level - Math.max(atr * 0.45, last.close * 0.0008);
-    stopPct = Math.max(0.12, (1 - stopPrice / last.close) * 100);
-    targetPct = (targetLevel / last.close - 1) * 100;
-  }
-  if (!side) {
-    return reject("LIMIT_REACH_EDGE_REJECTION_NOT_CONFIRMED", {
-      nearHigh, nearLow,
-      highLevel: high.level, lowLevel: low.level,
-      highTouches: high.touches, lowTouches: low.touches,
-      upperWickToBody: body > 0 ? upperWick / body : null,
-      lowerWickToBody: body > 0 ? lowerWick / body : null,
-      lastOpen: last.open, lastClose: last.close, recentHigh, recentLow,
-    });
-  }
-  if (!(stopPct > 0 && stopPct <= 0.45 && targetPct >= stopPct * 1.35 && targetPct <= 3.0)) {
-    return reject("LIMIT_REACH_RISK_REWARD_OUTSIDE_BOUNDS", {
-      side, stopPct, targetPct,
-      minimumRewardRisk: 1.35, maximumTargetPct: 3.0, maximumStopPct: 0.45,
-    });
-  }
-
-  const confidence = Math.min(0.88, 0.78 + Math.min(0.06, Math.max(0, touchCount - 4) * 0.01) + 0.02);
-  return {
-    symbol: String(symbol || "").toUpperCase(),
-    side,
-    entry: last.close,
-    stopPct,
-    targetPct,
-    confidence,
-    scoreComponents: [
-      "LIMIT_REACH_HIGH_REPEATED_TOUCHES",
-      "LIMIT_REACH_LOW_REPEATED_TOUCHES",
-      "LIMIT_REACH_REJECTION",
-      "LIMIT_REACH_OPPOSITE_ZONE_TARGET",
-    ],
-    scoreModel: "limit-reach-repeated-range-levels-v1",
-    strategy: "LIMIT_REACH_RANGE_REVERSAL",
-    regime: "COUNTER_TREND_REVERSAL",
-    mode: "TREND_HOLD",
-    holdMinutes: 180,
-    rsi: null,
-    bounce: null,
-    cci: null,
-    stochRsi: null,
-    rangePositionPct: null,
-    targetZonePrice: targetLevel,
-    repeatedTouches: { high: high.touches, low: low.touches },
-    reason: "Limit Reach detected " + high.touches + " repeated high touches near " +
-      high.level.toPrecision(8) + " and " + low.touches + " repeated low touches near " +
-      low.level.toPrecision(8) + "; a closed 5m rejection candle supports " + side +
-      " toward the opposite range zone. Levels are historical reference zones, not guaranteed turning points.",
-  };
+  const candidate = [oscillation, burst].filter(Boolean)
+    .sort((a, b) => b.marketSelectionScore - a.marketSelectionScore)[0] || null;
+  if (!candidate) return reject("LIMIT_REACH_NO_REPEATED_PATTERN_CONFIRMED", {
+    observationMinutes: 90, reassessmentMinutes: 30,
+    windowReturnsPct: [0, 6, 12].map((start) => pct(candles[start + 5].close, candles[start].open)),
+    rangePct: (Math.max(...candles.map((c) => c.high)) / Math.min(...candles.map((c) => c.low)) - 1) * 100
+  });
+  return candidate;
 }
