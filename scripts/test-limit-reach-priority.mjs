@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
-assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)"));
+assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") || worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
 assert.ok(worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;'));
 assert.ok(worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)"));
 assert.ok(worker.includes("const strategyCandidateQueues = new Map()"));
