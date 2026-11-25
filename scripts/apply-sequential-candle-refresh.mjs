@@ -8,43 +8,9 @@ if (source.includes(marker)) {
   process.exit(0);
 }
 
-const before = `    const refreshCandles = now - this.lastCandleSnapshotAt >= 5 * 60 * 1e3;
-    const refreshContext = now - this.lastContextWriteAt >= 2 * 60 * 1e3;
-    const background = [];
-    if (now - this.lastCoreScalpCandleAt >= 55e3) background.push(this.writeCoreScalpCandles(now));
-    if (refreshContext) {
-      this.lastContextWriteAt = now;
-      background.push(this.state.storage.put("lastContextWriteAt", now));
-      background.push(this.writeMarketContexts(now));
-    }
-    if (refreshCandles) {
-      this.lastCandleSnapshotAt = now;
-      background.push(this.state.storage.put("lastCandleSnapshotAt", now));
-      background.push(this.writeCandleSnapshots(now));
-    }
-    await Promise.all(background);`;
+const before = "    const refreshCandles = now - this.lastCandleSnapshotAt >= 5 * 60 * 1e3;\n    const refreshContext = now - this.lastContextWriteAt >= 2 * 60 * 1e3;\n    const background = [];\n    if (now - this.lastCoreScalpCandleAt >= 55e3) background.push(this.writeCoreScalpCandles(now));\n    if (refreshContext) {\n      this.lastContextWriteAt = now;\n      background.push(this.state.storage.put(\"lastContextWriteAt\", now));\n      background.push(this.writeMarketContexts(now));\n    }\n    if (refreshCandles) {\n      this.lastCandleSnapshotAt = now;\n      background.push(this.state.storage.put(\"lastCandleSnapshotAt\", now));\n      background.push(this.writeCandleSnapshots(now));\n    }\n    await Promise.all(background);";
 
-const after = `    const refreshCandles = now - this.lastCandleSnapshotAt >= 5 * 60 * 1e3;
-    const refreshContext = now - this.lastContextWriteAt >= 2 * 60 * 1e3;
-    const refreshCoreScalp = now - this.lastCoreScalpCandleAt >= 55e3;
-    const background = [];
-    if (refreshContext) {
-      this.lastContextWriteAt = now;
-      background.push(this.state.storage.put("lastContextWriteAt", now));
-      background.push(this.writeMarketContexts(now));
-    }
-    if (refreshCandles) {
-      this.lastCandleSnapshotAt = now;
-      background.push(this.state.storage.put("lastCandleSnapshotAt", now));
-    }
-    if (refreshCoreScalp || refreshCandles) {
-      background.push((async () => {
-        if (refreshCoreScalp) await this.writeCoreScalpCandles(now);
-        if (refreshCandles) await this.writeCandleSnapshots(now);
-      })());
-    }
-    await Promise.all(background);
-    ${marker}`;
+const after = "    const refreshCandles = now - this.lastCandleSnapshotAt >= 5 * 60 * 1e3;\n    const refreshContext = now - this.lastContextWriteAt >= 2 * 60 * 1e3;\n    const refreshCoreScalp = now - this.lastCoreScalpCandleAt >= 55e3;\n    const background = [];\n    if (refreshContext || refreshCoreScalp || refreshCandles) {\n      background.push((async () => {\n        if (refreshContext) {\n          this.lastContextWriteAt = now;\n          await this.state.storage.put(\"lastContextWriteAt\", now);\n          await this.writeMarketContexts(now);\n        }\n        const infoBackoffUntil = Number(await this.state.storage.get(\"hyperliquidInfoBackoffUntil\") || 0);\n        if (now < infoBackoffUntil) return;\n        if (refreshCoreScalp) await this.writeCoreScalpCandles(now);\n        const afterOneMinuteBackoff = Number(await this.state.storage.get(\"hyperliquidInfoBackoffUntil\") || 0);\n        if (now < afterOneMinuteBackoff) return;\n        if (refreshCandles) {\n          this.lastCandleSnapshotAt = now;\n          await this.state.storage.put(\"lastCandleSnapshotAt\", now);\n          await this.writeCandleSnapshots(now);\n        }\n      })());\n    }\n    await Promise.all(background);\n    ${marker}";
 
 const count = source.split(before).length - 1;
 if (count !== 1) throw new Error("Sequential candle refresh: expected exactly one background block, found " + count);

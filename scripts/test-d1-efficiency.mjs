@@ -77,6 +77,23 @@ assert.ok(source.includes("CIEL_ADVISOR_SCAN"), "successful scans must emit stru
 assert.ok(source.includes("CIEL_ADVISOR_REJECT"), "rejected candidates must emit structured rejection reasons");
 assert.ok(!source.includes("FROM market_context_snapshots WHERE symbol=? AND ts_ms>=?"), "stale market evidence must fail closed without repeated D1 context reads");
 assert.ok(source.includes("now - this.lastHistoryHydrationAt < 24 * 60 * 60 * 1e3"), "D1 history warm-up must run at most once daily");
+assert.ok(writer.includes("coreScalpCandleCursor"), "the one-minute request loop must rotate its start symbol to avoid starving later markets after a 429");
+assert.ok(writer.includes("hyperliquidInfoBackoffUntil"), "the 1m writer must honor and set a shared upstream rate-limit backoff");
+assert.ok(!writer.includes("Promise.all"), "1m candle REST requests must no longer be issued in concurrent bursts");
+assert.ok(writer.includes("setTimeout(resolve, 250)"), "1m candle requests must be spaced apart");
+const trendWriterStart = source.indexOf("  async writeCandleSnapshots(now) {");
+const trendWriterEnd = source.indexOf("  async hydrateHistoryFromD1(now) {", trendWriterStart);
+assert.ok(trendWriterStart >= 0 && trendWriterEnd > trendWriterStart);
+const trendWriter = source.slice(trendWriterStart, trendWriterEnd);
+assert.ok(trendWriter.includes("offset += 2"), "5m snapshots must use two-symbol batches");
+assert.ok(trendWriter.includes("hyperliquidInfoBackoffUntil") && trendWriter.includes("response.status === 429"), "5m snapshots must stop and share the 429 cooldown");
+assert.ok(trendWriter.includes("setTimeout(resolve, 350)"), "5m snapshot batches must be spaced");
+const contextStart = source.indexOf("  async writeMarketContexts(now) {");
+const contextEnd = source.indexOf("  async writeCandleSnapshots(now) {", contextStart);
+assert.ok(contextStart >= 0 && contextEnd > contextStart);
+const contextWriter = source.slice(contextStart, contextEnd);
+assert.ok(contextWriter.includes("offset += 2"), "REST order-book fallback must use two-symbol batches");
+assert.ok(contextWriter.includes("status === 429") && contextWriter.includes("hyperliquidInfoBackoffUntil"), "context/book refresh must back off on 429 rather than retry into the limit");
 console.log("PASS: CIEL keeps full one-minute core scalp candles in persistent DO state, retains the public candle endpoint, 5m candles, live context, alerts and market-sample history, while avoiding unconditional D1 5m reads and duplicate D1 1m candle writes.");
 
 const trendWriterStart = source.indexOf("  async writeCandleSnapshots(now) {");
