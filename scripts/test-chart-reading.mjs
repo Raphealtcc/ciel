@@ -35,6 +35,26 @@ function candles(direction){
   }
   return rows;
 }
+function momentumCandles(direction){
+  const rows=[],start=now-60*300e3;
+  for(let i=0;i<60;i++){
+    let open,high,low,close,volume=100;
+    if(i<35){close=100+i*0.03;open=close-0.01;high=close+0.025;low=open-0.025;}
+    else if(i<56){close=101.02+((i%3)-1)*0.01;open=close-0.005;high=close+0.10;low=open-0.10;}
+    else if(i<59){close=101.05+(i-56)*0.01;open=close-0.005;high=101.17;low=101.00;}
+    else{close=101.40;open=101.20;high=101.45;low=101.18;volume=180;}
+    rows.push({open_ts_ms:start+i*300e3,close_ts_ms:start+(i+1)*300e3,open_price:open,high_price:high,low_price:low,close_price:close,volume});
+  }
+  return direction<0?rows.map(c=>({...c,open_price:200-c.open_price,high_price:200-c.low_price,low_price:200-c.high_price,close_price:200-c.close_price})):rows;
+}
+const momentumLong=analyze("HYPE",momentumCandles(1),now);
+const momentumShort=analyze("SOL",momentumCandles(-1),now);
+assert.equal(momentumLong?.side,"LONG","strong bullish continuation must qualify without a retest");
+assert.equal(momentumShort?.side,"SHORT","strong bearish continuation must qualify without a retest");
+assert.equal(momentumLong?.strategy,"5M_TREND_CONTINUATION+BREAKOUT_RETEST");
+assert.ok(momentumLong.stopPct<=0.45&&momentumLong.targetPct>=momentumLong.stopPct*1.8);
+const weakVolume=momentumCandles(1);weakVolume[59].volume=30;
+assert.equal(analyze("HYPE",weakVolume,now),null,"low relative volume must reject the continuation");
 const long=analyze("BTC",candles(1),now);
 const short=analyze("ETH",candles(-1),now);
 assert.equal(long?.side,"LONG","clear bullish structure should classify long");

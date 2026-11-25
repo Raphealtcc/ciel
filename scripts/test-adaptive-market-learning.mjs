@@ -137,14 +137,6 @@ function momentumContinuationCandles(direction) {
   if(direction<0)return rows.map(c=>({...c,open_price:200-c.open_price,high_price:200-c.low_price,low_price:200-c.high_price,close_price:200-c.close_price}));
   return rows;
 }
-const momentumDebugLong=analyzeCoreTrendContinuation("HYPE",momentumContinuationCandles(1),now);
-const momentumDebugShort=analyzeCoreTrendContinuation("SOL",momentumContinuationCandles(-1),now);
-console.log("DEBUG_CONTINUATION_ANALYZER", JSON.stringify({
-  functionSource: String(analyzeCoreTrendContinuation).slice(0,1600),
-  long: momentumDebugLong,
-  short: momentumDebugShort,
-  fixtureLast: momentumContinuationCandles(1).slice(-5)
-}));
 const momentumLong=analyzeCoreTrendContinuation("HYPE",momentumContinuationCandles(1),now);
 const momentumShort=analyzeCoreTrendContinuation("SOL",momentumContinuationCandles(-1),now);
 assert.equal(momentumLong?.side,"LONG","strong 5m bullish continuation must not require a separate retest");

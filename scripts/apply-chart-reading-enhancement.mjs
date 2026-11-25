@@ -79,6 +79,19 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
   const shortBreakout=Boolean(shortBreakoutCandle)&&last.h>=support-atr*0.2&&last.h<=support+atr*0.4&&last.c<support&&last.c<last.o;
   if(longTrend&&longMomentum&&longBreakout&&longVolumeOk){side="LONG";breakout=longBreakoutCandle;pivot=Math.min(last.l,breakout.l);}
   else if(shortTrend&&shortMomentum&&shortBreakout&&shortVolumeOk){side="SHORT";breakout=shortBreakoutCandle;pivot=Math.max(last.h,breakout.h);}
+  let momentumEntry=false;
+  if(!side){
+    const recentMomentum=rows.slice(-13,-1);
+    const momentumHigh=Math.max(...recentMomentum.map(c=>c.h)),momentumLow=Math.min(...recentMomentum.map(c=>c.l));
+    const momentumBody=Math.abs(last.c-last.o);
+    const momentumVolumeOk=averageVolume<=0||last.v>=averageVolume*0.90;
+    const momentumLong=fast>slow&&fast>priorFast&&last.c>last.o&&last.c>momentumHigh&&last.c>fast&&
+      last.c-fast<=atr*1.5&&momentumBody>=atr*0.20&&momentumVolumeOk;
+    const momentumShort=fast<slow&&fast<priorFast&&last.c<last.o&&last.c<momentumLow&&last.c<fast&&
+      fast-last.c<=atr*1.5&&momentumBody>=atr*0.20&&momentumVolumeOk;
+    if(momentumLong){side="LONG";breakout=last;pivot=Math.min(...rows.slice(-4).map(c=>c.l));momentumEntry=true;}
+    else if(momentumShort){side="SHORT";breakout=last;pivot=Math.max(...rows.slice(-4).map(c=>c.h));momentumEntry=true;}
+  }
   if(!side){
     if(longBreakout&&!longVolumeOk||shortBreakout&&!shortVolumeOk)return reject("CONTINUATION_BREAKOUT_VOLUME_CONFIRMATION_FAILED",{averageVolume,breakoutVolume:longBreakout?longBreakoutCandle?.v:shortBreakoutCandle?.v,retestVolume:last.v});
     const emaUp=fast>slow&&fast>priorFast,emaDown=fast<slow&&fast<priorFast;
@@ -98,12 +111,17 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
   const confidence=Math.min(0.9,0.78+bodyStrength+0.02);
   return {
     symbol,side,entry:last.c,stopPct,targetPct,confidence,
-    scoreComponents:["5M_EMA_TREND","5M_HIGHER_HIGHS_HIGHER_LOWS","5M_MACD_MOMENTUM","5M_RSI_MOMENTUM","5M_BREAKOUT_RETEST","5M_VOLUME_CONFIRMATION"],
-    scoreModel:"core-5m-chart-confluence-v2",strategy:"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
+    scoreComponents:momentumEntry
+      ? ["5M_EMA_TREND","5M_RANGE_EXPANSION","5M_MOMENTUM_CLOSE","RELATIVE_VOLUME_CONFIRMATION"]
+      : ["5M_EMA_TREND","5M_HIGHER_HIGHS_HIGHER_LOWS","5M_MACD_MOMENTUM","5M_RSI_MOMENTUM","5M_BREAKOUT_RETEST","5M_VOLUME_CONFIRMATION"],
+    scoreModel:momentumEntry?"core-5m-momentum-continuation-v1":"core-5m-chart-confluence-v2",
+    strategy:momentumEntry?"5M_TREND_CONTINUATION+BREAKOUT_RETEST":"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
     regime:side==="LONG"?"TREND_UP":"TREND_DOWN",mode:"TREND_HOLD",holdMinutes:180,
     rsi,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
-    chartEvidence:{higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:side==="LONG"?resistance:support,averageVolume,breakoutVolume:breakout.v,retestVolume:last.v,breakoutAgeBars:rows.length-1-rows.indexOf(breakout)},
-    reason:"Closed 5m candles confirm swing structure, EMA9/EMA21 direction, MACD momentum, RSI regime, a volume-backed range break and a successful retest. Mixed evidence is rejected."
+    chartEvidence:{entryType:momentumEntry?"MOMENTUM_BREAKOUT":"BREAKOUT_RETEST",higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:momentumEntry?(side==="LONG"?momentumHigh:momentumLow):(side==="LONG"?resistance:support),averageVolume,breakoutVolume:breakout.v,retestVolume:last.v,breakoutAgeBars:rows.length-1-rows.indexOf(breakout)},
+    reason:momentumEntry
+      ?"Closed 5m candles confirm EMA9/EMA21 trend, a fresh close beyond the prior 12-candle range, minimum body expansion, relative volume and a capped extension. A separate retest is not required."
+      :"Closed 5m candles confirm swing structure, EMA9/EMA21 direction, MACD momentum, RSI regime, a volume-backed range break and a successful retest. Mixed evidence is rejected."
   };
 }
 __name(analyzeCoreTrendContinuation,"analyzeCoreTrendContinuation");`;
