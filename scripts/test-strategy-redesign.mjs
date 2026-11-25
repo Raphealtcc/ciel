@@ -55,8 +55,8 @@ const points = pointOffsets.map((seconds, i) => ({ ts_ms: now + seconds * 1000, 
 const sweepLevels = {
   rolling30mLow: 100.35, prior5mLow: 100.42, prior15mSwingLow: 100.49,
   prior15mLow: 100.56, priorHourLow: 100.63, priorFourHourLow: 100.70, dayLow: 100.77,
-  rolling30mHigh: 101.0, prior5mHigh: 101.1, prior15mSwingHigh: 101.2,
-  prior15mHigh: 101.3, priorHourHigh: 101.4, priorFourHourHigh: 101.5, dayHigh: 101.6,
+  rolling30mHigh: 102.0, prior5mHigh: 102.1, prior15mSwingHigh: 102.2,
+  prior15mHigh: 102.3, priorHourHigh: 102.4, priorFourHourHigh: 102.5, dayHigh: 102.6,
   atr5m: 0.17,
 };
 const sweep = context.analyzeSweep("TEST", points, sweepLevels, now);

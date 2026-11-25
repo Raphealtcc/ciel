@@ -79,7 +79,7 @@ assert.ok(opposedRange.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(worker.includes('import { analyzeLimitReach } from "../src/limit-reach.js"'));
-assert.ok(worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
+assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)"));
 assert.ok(worker.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'));
 assert.ok(worker.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side :'));
 assert.ok(worker.includes('this.coreScalpCandles = values[23] || {};'));

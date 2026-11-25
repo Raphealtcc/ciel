@@ -133,7 +133,9 @@ replaceFunction("analyzeCandleLevelReversal", '__name(analyzeCandleLevelReversal
     (side==="LONG"?x[1]>last.p:x[1]<last.p)).map(x=>x[1]);
   const nextOpposing=side==="LONG"?Math.min(...oppositeLevels):Math.max(...oppositeLevels);
   const structuralTarget=Number.isFinite(nextOpposing)&&nextOpposing>0?Math.abs(nextOpposing/last.p-1)*100:0;
-  const targetPct=Math.min(1.25,Math.max(0.30,stopPct*1.8,structuralTarget>0?Math.min(structuralTarget*0.85,stopPct*2.4):0));
+  const targetPct=structuralTarget>0
+    ? Math.min(1.25,structuralTarget*0.85,stopPct*2.4)
+    : Math.min(1.25,Math.max(0.30,stopPct*1.8));
   if(!(stopPct>=0.12&&stopPct<=0.45&&targetPct>=stopPct*1.35))return null;
   const confluence=clamp(sweeps.length/4,0,1),reaction=clamp((Math.abs(r3)+Math.abs(r5))*0.5/0.30,0,1);
   const marketSelectionScore=clamp(0.48+confluence*0.30+reaction*0.22,0,1);

@@ -293,8 +293,9 @@ export function shouldSuppressDuplicateSignal({ candidate, priorSignal, now }) {
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= windowMs) return { suppress: false, reason: "OUTSIDE_REARM_WINDOW", ageMs, windowMs };
   const displacementPct = Math.abs(entry / priorEntry - 1) * 100;
   const stop = finite(candidate.stopPct) || 0.25;
-  const rearmBase = Math.max(0.35, stop);
-  const rearmPct = clamp(rearmBase, 0.25, 1.0);
+  const isLimitReach = strategy.startsWith("LIMIT_REACH_");
+  const rearmBase = isLimitReach ? Math.max(0.12, stop * 0.65) : Math.max(0.35, stop);
+  const rearmPct = isLimitReach ? clamp(rearmBase, 0.12, 0.35) : clamp(rearmBase, 0.25, 1.0);
   const suppress = displacementPct < rearmPct;
   return { suppress, reason: suppress ? "SAME_SETUP_STILL_ACTIVE" : "PRICE_REARMED",
     ageMs, windowMs, displacementPct, rearmPct };
