@@ -29,8 +29,8 @@ const context=vm.createContext({
     return {efficiency,emaGapPct:e50>0?Math.abs(e20/e50-1)*100:0};
   }
 });
-vm.runInContext(source.slice(helperStart,advisorStart)+"\nglobalThis.learningTests={buildAdaptiveLearningProfile,adaptiveCandidateMultiplier,adaptiveStrategyPriority,analyzeCoreTrendContinuation};",context);
-const {buildAdaptiveLearningProfile,adaptiveCandidateMultiplier,adaptiveStrategyPriority,analyzeCoreTrendContinuation}=context.learningTests;
+vm.runInContext(source.slice(helperStart,advisorStart)+"\nglobalThis.learningTests={buildAdaptiveLearningProfile,adaptiveCandidateMultiplier,adaptiveStrategyPriority,analyzeCoreTrendContinuation,analyzeHourlyTrendPullback};",context);
+const {buildAdaptiveLearningProfile,adaptiveCandidateMultiplier,adaptiveStrategyPriority,analyzeCoreTrendContinuation,analyzeHourlyTrendPullback}=context.learningTests;
 const now=1800000000000;
 const trade=(i,pnl,mode="TREND_HOLD",symbol="BTC",strategy=mode,side="LONG",regime="TREND_UP")=>({status:"CLOSED",closedAtMs:now-i*60000,signalId:"s"+i,symbol,mode,strategy,side,regime,netPnlMon:pnl,marginMon:10,bestFavorableMovePct:Math.max(0,pnl),closeReason:pnl>0?"TAKE_PROFIT":"STOP_LOSS"});
 const weakRecent=buildAdaptiveLearningProfile(Array.from({length:24},(_,i)=>trade(i,-2,"TREND_HOLD","BTC","MULTI_MARKET_LEVEL_SWEEP_RECLAIM","SHORT","LEVEL_REVERSAL")),now);
@@ -56,7 +56,8 @@ assert.ok(good>1&&good<=1.30);
 const losing=buildAdaptiveLearningProfile(Array.from({length:20},(_,i)=>trade(i,-1)),now);
 const bad=adaptiveCandidateMultiplier(losing,{symbol:"BTC",mode:"TREND_HOLD"});
 assert.ok(bad<1&&bad>=0.70);
-assert.ok(adaptiveStrategyPriority({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"})>adaptiveStrategyPriority({strategy:"LIMIT_REACH_RANGE_REVERSAL"}));
+assert.ok(adaptiveStrategyPriority({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"})>adaptiveStrategyPriority({strategy:"1H_TREND+5M_PULLBACK+RECLAIM"}));
+assert.ok(adaptiveStrategyPriority({strategy:"1H_TREND+5M_PULLBACK+RECLAIM"})>adaptiveStrategyPriority({strategy:"LIMIT_REACH_RANGE_REVERSAL"}));
 assert.ok(adaptiveStrategyPriority({strategy:"LIMIT_REACH_RANGE_REVERSAL"})>adaptiveStrategyPriority({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"}));
 assert.ok(adaptiveStrategyPriority({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"})>adaptiveStrategyPriority({strategy:"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST"}));
 assert.ok(source.includes("candidate.strategyPriority=adaptiveStrategyPriority(candidate)"),"strategy performance preference must affect ranking only");
@@ -74,7 +75,7 @@ assert.ok(source.includes('candidate.mode === "TREND_HOLD"'));
 assert.ok(source.includes("candidate.rsi < 10") && source.includes("candidate.rsi > 90"));
 assert.ok(source.includes("marketOrderOffset:symbolRotationOffset") && !source.includes("preferredGroup"), "no token group may receive extra review cycles");
 assert.ok(source.includes("const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)"), "all strategies must be reviewed by a rotating strategy queue");
-assert.ok(source.includes("primaryStrategyOrder = [\"MULTI_MARKET_LEVEL_SWEEP_RECLAIM\",\"LIMIT_REACH_RANGE_REVERSAL\",\"5M_TREND+1M_PULLBACK+RECLAIM\"]"));
+assert.ok(source.includes("primaryStrategyOrder = [\"MULTI_MARKET_LEVEL_SWEEP_RECLAIM\",\"1H_TREND+5M_PULLBACK+RECLAIM\",\"LIMIT_REACH_RANGE_REVERSAL\",\"5M_TREND+1M_PULLBACK+RECLAIM\"]"));
 assert.ok(source.includes("for (const baseSignal of baseSignals)"), "base strategies must be considered on every eligible symbol");
 assert.ok(!source.includes("coreMarketSet"), "no token-specific core market filter may remain");
 assert.ok(source.includes("1M_SWING_REVERSAL+RECLAIM"));
@@ -118,12 +119,41 @@ const lowerVolumeRetest = trendCandles(1);
 lowerVolumeRetest[44] = {...lowerVolumeRetest[44], volume:30};
 assert.equal(analyzeCoreTrendContinuation("BTC",lowerVolumeRetest,now)?.side,"LONG","a volume-confirmed breakout must remain eligible when the later retest has lower volume");
 assert.equal(analyzeCoreTrendContinuation("BTC",trendCandles(1).slice(0,20),now),null);
+
+function hourlyPullbackCandles(direction) {
+  const rows=[],start=now-300*300e3;
+  for(let i=0;i<300;i++){
+    const close=100+direction*i*0.03,open=close-direction*0.01;
+    rows.push({open_ts_ms:start+i*300e3,close_ts_ms:start+(i+1)*300e3,open_price:open,high_price:Math.max(open,close)+0.05,low_price:Math.min(open,close)-0.05,close_price:close,volume:100});
+  }
+  const ema=(values,p)=>{const k=2/(p+1);let v=values[0];for(let i=1;i<values.length;i++)v=values[i]*k+v*(1-k);return v;};
+  const priorFast=ema(rows.slice(-80,-2).map(x=>x.close_price),9);
+  if(direction>0){
+    rows[298]={...rows[298],open_price:priorFast+0.03,high_price:priorFast+0.04,low_price:priorFast-0.10,close_price:priorFast-0.02,volume:100};
+    rows[299]={...rows[299],open_price:priorFast-0.02,high_price:priorFast+0.16,low_price:priorFast-0.04,close_price:priorFast+0.12,volume:100};
+  }else{
+    rows[298]={...rows[298],open_price:priorFast-0.03,high_price:priorFast+0.10,low_price:priorFast-0.04,close_price:priorFast+0.02,volume:100};
+    rows[299]={...rows[299],open_price:priorFast+0.02,high_price:priorFast+0.04,low_price:priorFast-0.16,close_price:priorFast-0.12,volume:100};
+  }
+  return rows;
+}
+const hourlyLong=analyzeHourlyTrendPullback("BTC",hourlyPullbackCandles(1),now);
+const hourlyShort=analyzeHourlyTrendPullback("ETH",hourlyPullbackCandles(-1),now);
+assert.equal(hourlyLong?.side,"LONG","aligned 1h uptrend and fresh 5m reclaim should qualify");
+assert.equal(hourlyShort?.side,"SHORT","aligned 1h downtrend and fresh 5m reclaim should qualify");
+assert.equal(hourlyLong?.strategy,"1H_TREND+5M_PULLBACK+RECLAIM");
+assert.equal(hourlyLong?.mode,"TREND_HOLD");
+assert.ok(hourlyLong.stopPct>0&&hourlyLong.stopPct<=0.45);
+assert.equal(analyzeHourlyTrendPullback("BTC",hourlyPullbackCandles(1).slice(-80),now),null,"incomplete hourly history must never qualify");
+
 assert.ok(source.includes("cooldown.allKeysFailed === true"));
 assert.ok(source.includes("for (let i = 0; i < keys.length; i++)"));
 assert.ok(source.includes("keyIndexUsed: ix + 1"));
 assert.ok(source.includes("ALL_KEYS_RATE_LIMITED"));
 assert.ok(!source.includes("stopped key rotation because quota may be project-wide"));
 assert.ok(source.includes("function analyzeCoreTrendContinuation"));
+assert.ok(source.includes("function analyzeHourlyTrendPullback"));
+assert.ok(source.includes("analyzeHourlyTrendPullback(sym,candles.five,now,scanDiagnostics)"));
 
 
 
