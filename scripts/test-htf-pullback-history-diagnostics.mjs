@@ -66,9 +66,9 @@ const pullStart = source.indexOf("function analyzeTrendPullbackEntry(");
 const pullEnd = source.indexOf("__name(analyzeTrendPullbackEntry,", pullStart);
 assert.ok(pullStart >= 0 && pullEnd > pullStart, "pullback detector remains present");
 const pullback = source.slice(pullStart, pullEnd);
-assert.ok(pullback.includes("latest.c > previous.h") && pullback.includes("latest.c < previous.l"), "the 1m candle must reclaim beyond the prior candle high/low");
+assert.ok(pullback.includes("latest.c>previous.h") && pullback.includes("latest.c<previous.l"), "the 1m candle must reclaim beyond the prior candle high/low");
 assert.ok(pullback.includes("latest.v>=averageVolume*0.65"), "the current 65% average-volume gate remains");
-assert.ok(pullback.includes("stopPct <= 0.45"), "the existing stop-distance gate remains");
+assert.ok(pullback.includes("stopPct<=0.45"), "the existing stop-distance gate remains");
 
 assert.ok(source.includes("signalQuality.allowed"), "the shared AI/technical quality gate remains");
 assert.ok(source.includes("TOP_DEPTH_BELOW_250_HARD_LIMIT") || source.includes("topDepthUsd"), "market-quality checks remain in the worker");
