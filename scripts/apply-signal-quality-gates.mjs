@@ -43,11 +43,19 @@ once(
   '        const reason = "The " + forecastHorizonMinutes + "-minute direction forecast opposed this setup; required magnitude " + minimumForecastMovePct.toFixed(3) + "% for this stop distance."; ',
   "identify the forecast horizon used for the veto"
 );
-once(
-  'await review(env, candidate, forecast, reviewerMarket, intraday, eventIntel, candleStructure, sizingLimits)',
-  'await review(env, candidate, forecastForReview, reviewerMarket, intraday, eventIntel, candleStructure, sizingLimits)',
-  "pass the horizon-matched trend forecast to AI review"
+const reviewCallAnchors = [
+  'await review(env,candidate,forecast,reviewerMarket,intraday,eventIntel,candleStructure,sizingLimits)',
+  'await review(env, candidate, forecast, reviewerMarket, intraday, eventIntel, candleStructure, sizingLimits)'
+];
+const reviewCallMatches = reviewCallAnchors.filter((anchor) => source.includes(anchor));
+if (reviewCallMatches.length !== 1) {
+  throw new Error("pass the horizon-matched trend forecast to AI review: expected exactly one current review call, found " + reviewCallMatches.length);
+}
+source = source.replace(
+  reviewCallMatches[0],
+  reviewCallMatches[0].replace("forecast,", "forecastForReview,")
 );
+console.log("Applied signal-quality patch: pass the horizon-matched trend forecast to AI review");
 
 patchFunction("analyzeTrendPullbackEntry", "__name(analyzeTrendPullbackEntry", (segment) => {
   const anchor = '    if(side){\n      const entry=reversalLatest.c';
