@@ -95,8 +95,8 @@ once(
   "record positioning and exhaustion veto"
 );
 once(
-  "      if (forecastChecks >= 10) continue;",
-  '      if (forecastChecks >= 10) { recordCandidateReview(candidate, "REVIEW_CAP", "MAX_FORECAST_CHECKS_PER_CYCLE", { forecastChecks, limit: 10 }); continue; }',
+  "      if (forecastChecks >= 6) continue;",
+  '      if (forecastChecks >= 6) { recordCandidateReview(candidate, "REVIEW_CAP", "MAX_FORECAST_CHECKS_PER_CYCLE", { forecastChecks, limit: 6 }); continue; }',
   "record overall forecast review cap"
 );
 once(
