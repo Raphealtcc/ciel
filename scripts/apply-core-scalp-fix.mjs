@@ -147,8 +147,8 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
     const longTouch=recentTouches.some(c=>c.l<=swingLow+reversalAtr*0.45),shortTouch=recentTouches.some(c=>c.h>=swingHigh-reversalAtr*0.45);
     const declinePct=priorHigh>0?(priorHigh-swingLow)/priorHigh*100:0,rallyPct=priorLow>0?(swingHigh-priorLow)/priorLow*100:0;
     let side=null,pivot=0;
-    if((!requestedSide||requestedSide==="LONG")&&reversalAtr>0&&declinePct>=0.18&&longTouch&&reversalLatest.c>reversalLatest.o&&reversalLatest.c>reversalPrevious.h&&reversalLatest.c>swingLow+reversalAtr*0.5&&currentRsi>priorRsi&&currentRsi<=58&&volumeOk){side="LONG";pivot=Math.min(swingLow,...m1.slice(-3).map(c=>c.l));}
-    else if((!requestedSide||requestedSide==="SHORT")&&reversalAtr>0&&rallyPct>=0.18&&shortTouch&&reversalLatest.c<reversalLatest.o&&reversalLatest.c<reversalPrevious.l&&reversalLatest.c<swingHigh-reversalAtr*0.5&&currentRsi<priorRsi&&currentRsi>=42&&volumeOk){side="SHORT";pivot=Math.max(swingHigh,...m1.slice(-3).map(c=>c.h));}
+    if((!requestedSide||requestedSide==="LONG")&&reversalAtr>0&&declinePct>=0.12&&longTouch&&reversalLatest.c>reversalLatest.o&&reversalLatest.c>reversalPrevious.h&&reversalLatest.c>swingLow+reversalAtr*0.5&&currentRsi>priorRsi&&currentRsi<=62&&volumeOk){side="LONG";pivot=Math.min(swingLow,...m1.slice(-3).map(c=>c.l));}
+    else if((!requestedSide||requestedSide==="SHORT")&&reversalAtr>0&&rallyPct>=0.12&&shortTouch&&reversalLatest.c<reversalLatest.o&&reversalLatest.c<reversalPrevious.l&&reversalLatest.c<swingHigh-reversalAtr*0.5&&currentRsi<priorRsi&&currentRsi>=38&&volumeOk){side="SHORT";pivot=Math.max(swingHigh,...m1.slice(-3).map(c=>c.h));}
     if(side){
       const entry=reversalLatest.c,rawStop=side==="LONG"?(entry-pivot)/entry*100:(pivot-entry)/entry*100,stopPct=Math.max(0.12,rawStop+0.04);
       if(stopPct>0&&stopPct<=0.45){
@@ -169,18 +169,18 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   const averageVolume=m1.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;
   // The first reclaim candle can be smaller than the preceding impulse.
   // Keep a volume check, but do not require it to exceed the full 20m average.
-  const volumeOk=averageVolume<=0 || latest.v>=averageVolume*0.8;
+  const volumeOk=averageVolume<=0 || latest.v>=averageVolume*0.65;
   if (!volumeOk) return null;
   let side=null, pivot=0;
   if (trendUp) {
     const touched=recent.some(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
-    const notExtended=latest.c-fast1<=atr*1.5;
+    const notExtended=latest.c-fast1<=atr*2.0;
     if (touched && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
       side="LONG"; pivot=Math.min(...recent.map(c=>c.l),latest.l);
     }
   } else {
     const touched=recent.some(c=>c.c>c.o && c.h>=priorFast1-atr*0.25 && c.h<=priorFast1+atr*0.9);
-    const notExtended=fast1-latest.c<=atr*1.5;
+    const notExtended=fast1-latest.c<=atr*2.0;
     if (touched && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
       side="SHORT"; pivot=Math.max(...recent.map(c=>c.h),latest.h);
     }
