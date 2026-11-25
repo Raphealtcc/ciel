@@ -138,7 +138,10 @@ export function evaluateSignalQuality({ candidate, forecast, market, eventIntel 
       if (pullback5Opposes && pullback15Opposes) forecastPenalty += 3;
       else if (pullback5Opposes || pullback15Opposes) forecastPenalty += 1;
     }
-    if (!aligned && opposedMagnitude >= minimumMovePct) {
+    const opposedByShortHorizons = f5 !== null && f15 !== null &&
+      f5 <= -minimumMovePct * 0.5 && f15 <= -minimumMovePct * 0.5;
+    if (!aligned && opposedMagnitude >= minimumMovePct &&
+      (trendHorizonReturnPct === null || opposedByShortHorizons)) {
       vetoes.push("FORECAST_STRONGLY_OPPOSES_ENTRY");
     } else if (aligned && opposedMagnitude >= minimumMovePct) {
       forecastScore = 25;
