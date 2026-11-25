@@ -27,7 +27,7 @@ const analyzerStart = worker.indexOf("function analyzeTrendPullbackEntry");
 const analyzerEnd = worker.indexOf('__name(analyzeTrendPullbackEntry', analyzerStart);
 assert.ok(analyzerStart>=0 && analyzerEnd>analyzerStart);
 const pull = worker.slice(analyzerStart,analyzerEnd).replace(/\s+/g,"");
-assert.ok(pull.includes("latest.v>=averageVolume*0.65"));
+assert.ok(pull.includes("Math.max(averageVolume*0.35,touchAverageVolume*1.10)"));
 assert.ok(pull.includes("latest.c>previous.h") && pull.includes("latest.c<previous.l"));
 assert.ok(pull.includes("latest.c-fast1<=atr*2.0") && pull.includes("fast1-latest.c<=atr*2.0"));
 console.log("PASS: Limit Reach remains eligible on all enabled markets; market rotations contain no token preferences.");
