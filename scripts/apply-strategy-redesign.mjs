@@ -6,13 +6,13 @@ function once(before, after, label) {
   if (count !== 1) throw new Error(label + ": expected exactly one match, found " + count);
   source = source.replace(before, after);
 }
-function replaceFunction(name, endMarker, replacement) {
+function replaceFunction(name, endMarker, replacement, appendName = true) {
   const start = source.indexOf("function " + name + "(");
   const end = source.indexOf(endMarker, start);
   if (start < 0 || end < 0) throw new Error("Missing function boundary: " + name);
-  source = source.slice(0, start) + replacement + "\n__name(" + name + ", " + JSON.stringify(name) + ");\n" + source.slice(end + endMarker.length);
+  source = source.slice(0, start) + replacement + (appendName ? "\n__name(" + name + ", " + JSON.stringify(name) + ");\n" : "\n") + source.slice(end + endMarker.length);
 }
-replaceFunction("aggregateCachedCandleLevels", '__name(aggregateCachedCandleLevels,"aggregateCachedCandleLevels");', `function aggregateCachedCandleLevels(candles, now) {
+replaceFunction("aggregateCachedCandleLevels", "function getCandleStructureMap", `function aggregateCachedCandleLevels(candles, now) {
   const rows = (Array.isArray(candles) ? candles : [])
     .filter((c) => Number(c?.close_ts_ms) <= now && Number(c?.open_ts_ms) > 0 &&
       Number(c?.low_price) > 0 && Number(c?.high_price) >= Number(c?.low_price))
@@ -115,7 +115,7 @@ replaceFunction("analyzeCandleLevelReversal", '__name(analyzeCandleLevelReversal
     return breachPct>=minSweepPct&&breachPct<=maxSweepPct&&reclaimPct>=0.012&&reclaimPct<=0.65&&last.p<level;
   }).map(([name,level])=>({name,level,breachPct:(recentHigh-level)/level*100,reclaimPct:(level/last.p-1)*100}));
   let side=null,sweeps=[],pivot=0;
-  if(lowSweeps.length&&r3>=0.025&&r5>=0.015&&last.p>last.p-(last.p-recentLow)){
+  if(lowSweeps.length&&r3>=0.025&&r5>=0.015){
     side="LONG";sweeps=lowSweeps;
     pivot=recentLow;
   }else if(highSweeps.length&&r3<=-0.025&&r5<=-0.015){
