@@ -22,7 +22,7 @@ assert.ok(source.includes("LEVERUP_LIVE_TRADING"));
 assert.ok(source.includes("symbolReviewRank.get(x.symbol)"));
 assert.ok(source.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset).concat(symbols.slice(0, symbolRotationOffset));"));
 assert.ok(source.includes("const maxProposalsPerCycle=5"));
-assert.ok(source.includes("const forecastBudget=10") || source.includes("forecastBudget=10"));
+assert.ok(source.includes("if (forecastChecks >= 10)"), "the existing forecast review budget remains capped at ten candidates per cycle");
 assert.ok(source.includes("MULTI_MARKET_LEVEL_SWEEP_RECLAIM"));
 
 const aggStart = source.indexOf("function aggregateCachedCandleLevels(");
