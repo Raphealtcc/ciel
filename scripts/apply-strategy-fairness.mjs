@@ -1,20 +1,6 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 
-const file = "reconstructed/patched-worker.js";
-let source = await readFile(file, "utf8");
-
-function once(before, after, label) {
-  const count = source.split(before).length - 1;
-  if (count === 0 && source.includes(after)) return;
-  if (count !== 1) throw new Error(label + ": expected exactly one match, found " + count);
-  source = source.replace(before, after);
-}
-
-once(
-  "  if (paperTradingEnabled && paperStorage) {",
-  "  if (paperTradingEnabled && !liveMode && paperStorage) {",
-  "keep supplemental 1H strategies paper-only; never generate them in live mode"
-);
+const source = await readFile("reconstructed/patched-worker.js", "utf8");
 
 const required = [
   'const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","LIMIT_REACH_RANGE_REVERSAL","1H_TREND+5M_PULLBACK+RECLAIM"];',
@@ -22,15 +8,23 @@ const required = [
   "const strategyCandidateQueues = new Map()",
   "const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)",
   "while (strategyQueuesRemain)",
-  "strategyFairProcessingOrder.push(queue.shift())"
+  "strategyFairProcessingOrder.push(queue.shift())",
+  "candidates.splice(0, candidates.length, ...strategyFairProcessingOrder)"
 ];
 for (const item of required) {
-  if (!source.includes(item)) throw new Error("Strategy round-robin scheduler missing required component: " + item);
-}
-if (source.includes("coreMarketSet") || source.includes("preferredGroup") ||
-    source.includes("priorityStrategyRank") || source.includes("strategyCandidateQueues.get(strategyKey).sort")) {
-  throw new Error("A stale token- or fixed-order strategy preference remains.");
+  if (!source.includes(item)) throw new Error("Strategy fairness validation failed; missing: " + item);
 }
 
-await writeFile(file, source);
-console.log("PASS: strategy-level review rotation is active; all secondary strategies remain in the round-robin; no token-specific preference.");
+const liveGuard = source.indexOf("async function runAdvisorCycle(");
+const earlyLiveReturn = source.indexOf("if (liveMode)", liveGuard);
+const endLiveGuard = source.indexOf("return;", earlyLiveReturn);
+if (liveGuard < 0 || earlyLiveReturn < 0 || endLiveGuard < 0 || endLiveGuard - liveGuard > 700) {
+  throw new Error("Hyperliquid advisor scan must retain its early live-mode guard.");
+}
+if (source.includes("coreMarketSet") || source.includes("preferredGroup") ||
+    source.includes("priorityStrategyRank") || source.includes("profile?.bySymbol?.[symbol]") ||
+    source.includes("profile?.bySymbolStrategy?.[symbol")) {
+  throw new Error("Token-specific or fixed-market preference remains in the Worker.");
+}
+
+console.log("PASS: strategy review rotates the selected strategies and all fallbacks; symbol ranking is neutral and the Hyperliquid scanner remains excluded from live mode.");
