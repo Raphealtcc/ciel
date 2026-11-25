@@ -124,21 +124,21 @@ function momentumContinuationCandles(direction) {
   for(let i=0;i<60;i++){
     let close,open,high,low,volume=100;
     if(i<35){
-      close=100+direction*i*0.025;
-      open=close-direction*0.01;
-      high=Math.max(open,close)+0.025;
-      low=Math.min(open,close)-0.025;
+      close=100+i*0.025;
+      open=close-0.01;
+      high=close+0.025;
+      low=open-0.025;
     }else if(i<55){
-      close=100.85+direction*((i%2===0)?0.015:-0.015);
-      open=close-direction*0.005;
-      high=Math.max(open,close)+0.10;
-      low=Math.min(open,close)-0.10;
+      close=100.85+((i%2===0)?0.015:-0.015);
+      open=close-0.005;
+      high=close+0.10;
+      low=open-0.10;
     }else{
-      const step=[0.10,0.20,0.29,0.38,0.47][i-55];
-      close=100.95+direction*step;
-      open=close-direction*0.07;
-      high=Math.max(open,close)+0.04;
-      low=Math.min(open,close)-0.04;
+      const step=[0.10,0.20,0.29,0.38,0.43][i-55];
+      close=100.95+step;
+      open=close-0.07;
+      high=close+0.04;
+      low=open-0.04;
       volume=150;
     }
     rows.push({open_ts_ms:start+i*300e3,close_ts_ms:start+(i+1)*300e3,open_price:open,high_price:high,low_price:low,close_price:close,volume});
