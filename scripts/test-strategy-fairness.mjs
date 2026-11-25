@@ -23,7 +23,6 @@ const cyclePrimary = [
 ];
 const allStrategies = [
   ...cyclePrimary,
-  "5M_TREND+1M_PULLBACK+RECLAIM",
   "5M_TREND_CONTINUATION+BREAKOUT_RETEST",
   "5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
   "1M_MICRO_MOMENTUM_BREAKOUT"

@@ -58,7 +58,7 @@ const bad=adaptiveCandidateMultiplier(losing,{symbol:"BTC",mode:"TREND_HOLD"});
 assert.ok(bad<1&&bad>=0.70);
 assert.ok(adaptiveStrategyPriority({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"})>adaptiveStrategyPriority({strategy:"LIMIT_REACH_RANGE_REVERSAL"}));
 assert.ok(adaptiveStrategyPriority({strategy:"LIMIT_REACH_RANGE_REVERSAL"})>adaptiveStrategyPriority({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"}));
-assert.ok(adaptiveStrategyPriority({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"})>adaptiveStrategyPriority({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"}));
+assert.ok(adaptiveStrategyPriority({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"})>adaptiveStrategyPriority({strategy:"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST"}));
 assert.ok(source.includes("candidate.strategyPriority=adaptiveStrategyPriority(candidate)"),"strategy performance preference must affect ranking only");
 assert.ok(source.includes("candidate.feeAdjustedRewardRisk"),"candidate ranking must account for net reward/risk after round-trip fees");
 assert.ok(source.includes("const netRewardPct=targetPct-0.06,netRiskPct=stopPct+0.06"),"ranking must account for 3 bps entry and exit fees");
