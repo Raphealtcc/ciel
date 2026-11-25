@@ -28,28 +28,28 @@ once(
 );
 
 once(
-  '  const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-40);',
-  '  const recent = points.filter((point) => point.t >= latest.t - 30 * 6e4).slice(-80);',
+  '  const recent = points.filter((point) => point.t >= latest.t - 30 * 60000).slice(-40);',
+  '  const recent = points.filter((point) => point.t >= latest.t - 30 * 60000).slice(-80);',
   "retain enough points to satisfy the 24-minute TREND_HOLD coverage requirement"
 );
 
 once(
   [
-    "  if (recent.length < 25 || recent[recent.length - 1].t - recent[0].t < 24 * 6e4) {",
+    "  if (recent.length < 25 || recent[recent.length - 1].t - recent[0].t < 24 * 60000) {",
     "    return { regime: \"NO_TRADE\", reason: \"Not enough contiguous 30-minute data to classify the market.\" };",
     "  }",
     "  for (let i = 1; i < recent.length; i++) {",
-    "    if (recent[i].t - recent[i - 1].t > 18e4) return { regime: \"NO_TRADE\", reason: \"The recent range history contains a data gap.\" };",
+    "    if (recent[i].t - recent[i - 1].t > 180000) return { regime: \"NO_TRADE\", reason: \"The recent range history contains a data gap.\" };",
     "  }"
   ].join("\n"),
   [
     "  const recentSpanMs = recent.length ? recent[recent.length - 1].t - recent[0].t : 0;",
-    "  if (recent.length < 25 || recentSpanMs < 24 * 6e4) {",
+    "  if (recent.length < 25 || recentSpanMs < 24 * 60000) {",
     "    return { regime: \"NO_TRADE\", reason: \"Not enough contiguous 30-minute data to classify the market.\", recentSampleCount: recent.length, recentSpanMs };",
     "  }",
     "  for (let i = 1; i < recent.length; i++) {",
     "    const gapMs = recent[i].t - recent[i - 1].t;",
-    "    if (gapMs > 18e4) return { regime: \"NO_TRADE\", reason: \"The recent range history contains a data gap.\", recentSampleCount: recent.length, recentSpanMs, maxGapMs: gapMs };",
+    "    if (gapMs > 180000) return { regime: \"NO_TRADE\", reason: \"The recent range history contains a data gap.\", recentSampleCount: recent.length, recentSpanMs, maxGapMs: gapMs };",
     "  }"
   ].join("\n"),
   "expose sample-count, span, and gap details for TREND_HOLD history failures"
