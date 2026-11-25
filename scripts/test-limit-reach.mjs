@@ -91,7 +91,7 @@ assert.equal(shouldSuppressDuplicateSignal({ candidate: ordinaryTrend, priorSign
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(worker.includes('import { analyzeLimitReach } from "../src/limit-reach.js"'));
-assert.ok(/analyzeLimitReach\\(sym,\\s*candles\\.five,\\s*now,\\s*scanDiagnostics\\)/.test(worker), "Limit Reach must use the cached 5m candle buffer");
+assert.ok(/analyzeLimitReach\(sym,\s*candles\.five,\s*now,\s*scanDiagnostics\)/.test(worker), "Limit Reach must use the cached 5m candle buffer");
 assert.ok(worker.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'));
 assert.ok(worker.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side :'));
 assert.ok(worker.includes('this.coreScalpCandles = values[23] || {};'));
