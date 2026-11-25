@@ -16,7 +16,7 @@ const compactPull = pull.replace(/\s+/g, "");
 assert.ok(compactPull.includes("currentRsi<=62") && compactPull.includes("currentRsi>=38"));
 assert.ok(compactPull.includes("declinePct>=0.12") && compactPull.includes("rallyPct>=0.12"));
 assert.ok(compactPull.includes("Math.max(averageVolume*0.35,touchAverageVolume*1.10)"), "the reclaim must have a 35% baseline floor and 10% pickup over the actual pullback touch");
-assert.ok(compactPull.includes("fast5>slow5&&last5.c>slow5") && compactPull.includes("fast5<slow5&&last5.c<slow5"), "5m EMA trend plus price above/below EMA21 must confirm direction without requiring the latest 5m candle to extend the trend");
+assert.ok(compactPull.includes("fast5>slow5&&(last5.c>slow5||higherTrendUp)") && compactPull.includes("fast5<slow5&&(last5.c<slow5||higherTrendDown)"), "5m EMA9/EMA21 establish direction while aligned 15m/1h evidence may confirm early recovery");
 assert.ok(compactPull.includes("latest.c-fast1<=atr*2.0") && compactPull.includes("fast1-latest.c<=atr*2.0"));
 assert.ok(compactPull.includes("stopPct<=0.45"));
 const end = worker.indexOf("__name(analyzeCoreTrendContinuation", c), trend = worker.slice(c, end);
