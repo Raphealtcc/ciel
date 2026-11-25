@@ -54,11 +54,99 @@ function adaptiveStrategyPriority(candidate) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
   // Only the user-selected strategies receive a modest strategy-level score bonus.
   if (strategy === "MULTI_MARKET_LEVEL_SWEEP_RECLAIM") return 0.12;
+  if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.10;
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;
   if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.04;
   return 0;
 }
 __name(adaptiveStrategyPriority, "adaptiveStrategyPriority");
+
+function analyzeHourlyTrendPullback(symbol,fiveMinuteRows,now,diagnostics=null){
+  const reject=(reason,details={})=>{if(Array.isArray(diagnostics))diagnostics.push({symbol,strategy:"HOURLY_TREND_PULLBACK",reason,...details});return null;};
+  const rows=(Array.isArray(fiveMinuteRows)?fiveMinuteRows:[]).map(row=>({
+    t:Number(row.close_ts_ms||row.open_ts_ms+300e3),openAt:Number(row.open_ts_ms),
+    o:Number(row.open_price),h:Number(row.high_price),l:Number(row.low_price),
+    c:Number(row.close_price),v:Number(row.volume)||0
+  })).filter(x=>x.t>0&&x.openAt>0&&x.t<=now&&[x.o,x.h,x.l,x.c].every(Number.isFinite)&&x.o>0&&x.h>=x.l&&x.l>0&&x.c>0)
+    .sort((a,b)=>a.t-b.t).slice(-300);
+  if(rows.length<264)return reject("HOURLY_PULLBACK_INSUFFICIENT_5M_HISTORY",{closedBars:rows.length,minimumBars:264});
+  const last=rows.at(-1),previous=rows.at(-2);
+  if(now-last.t>7*60e3||last.t>now+15e3)return reject("HOURLY_PULLBACK_STALE_5M_CANDLE",{candleAgeMs:now-last.t});
+  const aggregate=(intervalMs,minimumBars)=>{
+    const map=new Map();
+    for(const bar of rows){
+      const bucket=Math.floor(bar.openAt/intervalMs)*intervalMs;
+      if(bucket+intervalMs>now+1)continue;
+      const g=map.get(bucket)||{t:bucket+intervalMs,o:bar.o,h:bar.h,l:bar.l,c:bar.c,v:0,count:0};
+      g.h=Math.max(g.h,bar.h);g.l=Math.min(g.l,bar.l);g.c=bar.c;g.v+=bar.v;g.count++;
+      map.set(bucket,g);
+    }
+    return [...map.values()].filter(x=>x.count>=minimumBars).sort((a,b)=>a.t-b.t);
+  };
+  const ema=(values,period)=>{
+    if(values.length<period)return [];
+    const k=2/(period+1),out=[values[0]];
+    for(let i=1;i<values.length;i++)out.push(values[i]*k+out[i-1]*(1-k));
+    return out;
+  };
+  const hourly=aggregate(60*60e3,10);
+  if(hourly.length<22)return reject("HOURLY_PULLBACK_INSUFFICIENT_COMPLETED_HOURS",{hourlyBars:hourly.length,minimumBars:22});
+  const hc=hourly.map(x=>x.c),h9=ema(hc,9),h21=ema(hc,21);
+  if(h9.length<4||h21.length!==hourly.length)return reject("HOURLY_PULLBACK_EMA_UNAVAILABLE");
+  const hFast=h9.at(-1),hSlow=h21.at(-1),priorHFast=h9.at(-4);
+  const return6h=(hourly.at(-1).c/hourly.at(-7).c-1)*100;
+  const longHourly=hFast>hSlow&&hFast>priorHFast&&hourly.at(-1).c>hFast&&return6h>0.15;
+  const shortHourly=hFast<hSlow&&hFast<priorHFast&&hourly.at(-1).c<hFast&&return6h< -0.15;
+  if(!longHourly&&!shortHourly)return reject("HOURLY_PULLBACK_1H_DIRECTION_NOT_CONFIRMED",{ema9:hFast,ema21:hSlow,priorEma9:priorHFast,return6hPct:return6h});
+  const side=longHourly?"LONG":"SHORT";
+  const fourHourly=aggregate(4*60*60e3,42);
+  let fourHourDirection=null;
+  if(fourHourly.length>=3){
+    const e4=ema(fourHourly.map(x=>x.c),3);
+    if(e4.length>=3){
+      if(fourHourly.at(-1).c>e4.at(-1)&&e4.at(-1)>e4.at(-2))fourHourDirection="LONG";
+      else if(fourHourly.at(-1).c<e4.at(-1)&&e4.at(-1)<e4.at(-2))fourHourDirection="SHORT";
+    }
+  }
+  if(fourHourDirection&&fourHourDirection!==side)return reject("HOURLY_PULLBACK_4H_DIRECTION_CONFLICT",{side,fourHourDirection});
+  const closes=rows.map(x=>x.c),f9=ema(closes.slice(-80),9),f21=ema(closes.slice(-80),21);
+  if(f9.length<2||f21.length!==f9.length)return reject("HOURLY_PULLBACK_5M_EMA_UNAVAILABLE");
+  const fast5=f9.at(-1),priorFast5=f9.at(-2),slow5=f21.at(-1);
+  const tr=rows.slice(-15).map((bar,i)=>{
+    const prior=rows[Math.max(0,rows.length-15+i-1)].c;
+    return Math.max(bar.h-bar.l,Math.abs(bar.h-prior),Math.abs(bar.l-prior));
+  });
+  const atr=tr.reduce((a,b)=>a+b,0)/tr.length;
+  if(!(atr>0))return reject("HOURLY_PULLBACK_ATR_UNAVAILABLE");
+  const recent=rows.slice(-7,-1),avgVolume=rows.slice(-21,-1).reduce((sum,x)=>sum+x.v,0)/20;
+  const touched=recent.filter((bar,i)=>{
+    const prior=recent[Math.max(0,i-1)];
+    const pressure=side==="LONG"?(bar.c<bar.o||bar.c<prior.c):(bar.c>bar.o||bar.c>prior.c);
+    return pressure&&(side==="LONG"
+      ?bar.l<=priorFast5+atr*0.45&&bar.l>=priorFast5-atr*0.85
+      :bar.h>=priorFast5-atr*0.45&&bar.h<=priorFast5+atr*0.85);
+  });
+  if(!touched.length)return reject("HOURLY_PULLBACK_5M_EMA9_TOUCH_NOT_FOUND",{side,ema9:priorFast5,atr,lookbackBars:recent.length});
+  const reclaimed=side==="LONG"?last.c>last.o&&last.c>previous.h&&last.c>fast5:last.c<last.o&&last.c<previous.l&&last.c<fast5;
+  if(!reclaimed)return reject("HOURLY_PULLBACK_5M_RECLAIM_NOT_CONFIRMED",{side,lastClose:last.c,previousHigh:previous.h,previousLow:previous.l,ema9:fast5});
+  if(avgVolume>0&&last.v<avgVolume*0.65)return reject("HOURLY_PULLBACK_RECLAIM_VOLUME_TOO_LOW",{latestVolume:last.v,averageVolume:avgVolume,requiredRatio:0.65});
+  if(side==="LONG"&&!(fast5>slow5)||side==="SHORT"&&!(fast5<slow5))return reject("HOURLY_PULLBACK_5M_TREND_CONFLICT",{side,ema9:fast5,ema21:slow5});
+  const pivot=side==="LONG"?Math.min(...touched.map(x=>x.l),last.l):Math.max(...touched.map(x=>x.h),last.h);
+  const raw=side==="LONG"?(last.c-pivot)/last.c*100:(pivot-last.c)/last.c*100;
+  const stopPct=Math.max(0.12,raw+0.04);
+  if(!(stopPct<=0.45))return reject("HOURLY_PULLBACK_STOP_DISTANCE_OUTSIDE_0_45_PCT",{stopPct,rawStopPct:raw});
+  const targetPct=Math.max(0.25,stopPct*1.6);
+  const body=Math.abs(last.c-last.o)/last.c*100;
+  const confidence=Math.min(0.89,0.80+Math.min(0.05,body*0.12)+(fourHourDirection===side?0.02:0));
+  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,
+    scoreComponents:["1H_EMA9_EMA21_TREND","1H_6H_MOMENTUM","5M_EMA9_PULLBACK_TOUCH","5M_RECLAIM","5M_VOLUME_CONFIRMATION",...(fourHourDirection===side?["4H_TREND_ALIGNMENT"]:[])],
+    scoreModel:"hourly-trend-5m-pullback-v1",strategy:"1H_TREND+5M_PULLBACK+RECLAIM",regime:side==="LONG"?"TREND_UP":"TREND_DOWN",
+    mode:"TREND_HOLD",holdMinutes:180,rsi:null,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
+    chartEvidence:{hourlyEma9:hFast,hourlyEma21:hSlow,hourlyReturn6hPct:return6h,fourHourDirection,ema9m5:fast5,ema21m5:slow5,atr5m:atr,volumeRatio:avgVolume>0?last.v/avgVolume:null,touchCount:touched.length},
+    reason:"A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh reclaim and volume confirmation."};
+}
+__name(analyzeHourlyTrendPullback,"analyzeHourlyTrendPullback");
+
 `;;
 const signature="async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveEvidence, paperStorage, coreScalpCandles = {}, coreTrendCandles = {}) {";
 const runSignatureWithSet = signature + "\n  const trendEntryMarketSet = new Set([\"BTC\",\"ETH\",\"SOL\",\"BNB\",\"HYPE\",\"XRP\",\"ONDO\",\"KPEPE\",\"TRX\",\"AAVE\",\"ADA\",\"DOGE\",\"LINK\",\"PUMP\",\"SEI\",\"SUI\",\"UNI\",\"VIRTUAL\"]);";
@@ -119,6 +207,10 @@ const newCandidateBuild = `    const beforeCount = candidates.length;
         const continuation = analyzeCoreTrendContinuation(sym,candles.five,now,scanDiagnostics);
         if (continuation) candidates.push(continuation);
         else if (scanDiagnostics.length === continuationDiagnosticStart) scanDiagnostics.push({symbol:sym,strategy:"TREND_BREAKOUT_RETEST",reason:"CONTINUATION_REJECTED_WITHOUT_DETAIL"});
+        const hourlyDiagnosticStart = scanDiagnostics.length;
+        const hourlyPullback = analyzeHourlyTrendPullback(sym,candles.five,now,scanDiagnostics);
+        if (hourlyPullback) candidates.push(hourlyPullback);
+        else if (scanDiagnostics.length === hourlyDiagnosticStart) scanDiagnostics.push({symbol:sym,strategy:"HOURLY_TREND_PULLBACK",reason:"HOURLY_PULLBACK_REJECTED_WITHOUT_DETAIL"});
       }
     }
     if (candidates.length === beforeCount) scanDiagnostics.push({symbol:sym,reason:"NO_QUALIFIED_CANDIDATE"});`;
@@ -141,7 +233,7 @@ once(
 );
 
 
-const strategyFairnessBlock = "  const adaptiveLearning = buildAdaptiveLearningProfile(paperState?.trades || [], now);\n  for (const candidate of candidates) {\n    candidate.adaptiveMultiplier=adaptiveCandidateMultiplier(adaptiveLearning,candidate);\n    candidate.strategyPriority=adaptiveStrategyPriority(candidate);\n    const stopPct=Math.abs(Number(candidate.stopPct)),targetPct=Math.abs(Number(candidate.targetPct));\n    const netRewardPct=targetPct-0.06,netRiskPct=stopPct+0.06;\n    candidate.feeAdjustedRewardRisk=stopPct>0&&targetPct>0&&netRewardPct>0?netRewardPct/netRiskPct:0;\n    const feeEdgePriority=Math.max(-0.10,Math.min(0.10,(candidate.feeAdjustedRewardRisk-1)*0.05));\n    candidate.adaptiveScore=Number(candidate.confidence)*candidate.adaptiveMultiplier+candidate.strategyPriority+feeEdgePriority;\n  }\n  if (paperStorage) {\n    const priorLearning=await paperStorage.get(\"ciel:adaptive-learning:v2\").catch(()=>null);\n    if(priorLearning?.fingerprint!==adaptiveLearning.fingerprint) await paperStorage.put(\"ciel:adaptive-learning:v2\",adaptiveLearning).catch((error)=>console.error(\"Adaptive paper-learning persistence failed: \"+String(error).slice(0,160)));\n  }\n  const primaryStrategyOrder = [\"MULTI_MARKET_LEVEL_SWEEP_RECLAIM\",\"LIMIT_REACH_RANGE_REVERSAL\",\"5M_TREND+1M_PULLBACK+RECLAIM\"];\n  const primaryStrategyOffset = Math.floor(now / (5 * 60e3)) % primaryStrategyOrder.length;\n  const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset).concat(primaryStrategyOrder.slice(0, primaryStrategyOffset));\n  const strategyCandidateQueues = new Map();\n  for (const candidate of candidates) {\n    const strategyKey = String(candidate.strategy || candidate.mode || \"UNKNOWN\");\n    if (!strategyCandidateQueues.has(strategyKey)) strategyCandidateQueues.set(strategyKey, []);\n    strategyCandidateQueues.get(strategyKey).push(candidate);\n  }\n  for (const queue of strategyCandidateQueues.values()) {\n    queue.sort((x,y)=>Number(y.adaptiveScore||y.confidence)-Number(x.adaptiveScore||x.confidence) || (symbolReviewRank.get(x.symbol)??0)-(symbolReviewRank.get(y.symbol)??0) || Number(y.confidence)-Number(x.confidence));\n  }\n  const presentPrimaryStrategies = rotatedPrimaryStrategies.filter((strategy)=>strategyCandidateQueues.has(strategy));\n  const secondaryStrategies = [...strategyCandidateQueues.keys()].filter((strategy)=>!primaryStrategyOrder.includes(strategy)).sort();\n  const secondaryOffset = secondaryStrategies.length ? Math.floor(now / (5 * 60e3)) % secondaryStrategies.length : 0;\n  const rotatedSecondaryStrategies = secondaryStrategies.slice(secondaryOffset).concat(secondaryStrategies.slice(0,secondaryOffset));\n  const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);\n  const strategyFairProcessingOrder = [];\n  let strategyQueuesRemain = true;\n  while (strategyQueuesRemain) {\n    strategyQueuesRemain = false;\n    for (const strategyKey of strategyReviewOrder) {\n      const queue = strategyCandidateQueues.get(strategyKey);\n      if (queue && queue.length) {\n        strategyFairProcessingOrder.push(queue.shift());\n        strategyQueuesRemain = true;\n      }\n    }\n  }\n  candidates.splice(0, candidates.length, ...strategyFairProcessingOrder);";
+const strategyFairnessBlock = "  const adaptiveLearning = buildAdaptiveLearningProfile(paperState?.trades || [], now);\n  for (const candidate of candidates) {\n    candidate.adaptiveMultiplier=adaptiveCandidateMultiplier(adaptiveLearning,candidate);\n    candidate.strategyPriority=adaptiveStrategyPriority(candidate);\n    const stopPct=Math.abs(Number(candidate.stopPct)),targetPct=Math.abs(Number(candidate.targetPct));\n    const netRewardPct=targetPct-0.06,netRiskPct=stopPct+0.06;\n    candidate.feeAdjustedRewardRisk=stopPct>0&&targetPct>0&&netRewardPct>0?netRewardPct/netRiskPct:0;\n    const feeEdgePriority=Math.max(-0.10,Math.min(0.10,(candidate.feeAdjustedRewardRisk-1)*0.05));\n    candidate.adaptiveScore=Number(candidate.confidence)*candidate.adaptiveMultiplier+candidate.strategyPriority+feeEdgePriority;\n  }\n  if (paperStorage) {\n    const priorLearning=await paperStorage.get(\"ciel:adaptive-learning:v2\").catch(()=>null);\n    if(priorLearning?.fingerprint!==adaptiveLearning.fingerprint) await paperStorage.put(\"ciel:adaptive-learning:v2\",adaptiveLearning).catch((error)=>console.error(\"Adaptive paper-learning persistence failed: \"+String(error).slice(0,160)));\n  }\n  const primaryStrategyOrder = [\"MULTI_MARKET_LEVEL_SWEEP_RECLAIM\",\"1H_TREND+5M_PULLBACK+RECLAIM\",\"LIMIT_REACH_RANGE_REVERSAL\",\"5M_TREND+1M_PULLBACK+RECLAIM\"];\n  const primaryStrategyOffset = Math.floor(now / (5 * 60e3)) % primaryStrategyOrder.length;\n  const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset).concat(primaryStrategyOrder.slice(0, primaryStrategyOffset));\n  const strategyCandidateQueues = new Map();\n  for (const candidate of candidates) {\n    const strategyKey = String(candidate.strategy || candidate.mode || \"UNKNOWN\");\n    if (!strategyCandidateQueues.has(strategyKey)) strategyCandidateQueues.set(strategyKey, []);\n    strategyCandidateQueues.get(strategyKey).push(candidate);\n  }\n  for (const queue of strategyCandidateQueues.values()) {\n    queue.sort((x,y)=>Number(y.adaptiveScore||y.confidence)-Number(x.adaptiveScore||x.confidence) || (symbolReviewRank.get(x.symbol)??0)-(symbolReviewRank.get(y.symbol)??0) || Number(y.confidence)-Number(x.confidence));\n  }\n  const presentPrimaryStrategies = rotatedPrimaryStrategies.filter((strategy)=>strategyCandidateQueues.has(strategy));\n  const secondaryStrategies = [...strategyCandidateQueues.keys()].filter((strategy)=>!primaryStrategyOrder.includes(strategy)).sort();\n  const secondaryOffset = secondaryStrategies.length ? Math.floor(now / (5 * 60e3)) % secondaryStrategies.length : 0;\n  const rotatedSecondaryStrategies = secondaryStrategies.slice(secondaryOffset).concat(secondaryStrategies.slice(0,secondaryOffset));\n  const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);\n  const strategyFairProcessingOrder = [];\n  let strategyQueuesRemain = true;\n  while (strategyQueuesRemain) {\n    strategyQueuesRemain = false;\n    for (const strategyKey of strategyReviewOrder) {\n      const queue = strategyCandidateQueues.get(strategyKey);\n      if (queue && queue.length) {\n        strategyFairProcessingOrder.push(queue.shift());\n        strategyQueuesRemain = true;\n      }\n    }\n  }\n  candidates.splice(0, candidates.length, ...strategyFairProcessingOrder);";
 once(
   "  let forecastChecks = 0;\n  for (const candidate of candidates) {",
   strategyFairnessBlock + "\n" + "  const candidateSymbols = new Set(candidates.map((x) => x.symbol));\n  const noSetupSymbols = symbols.filter((symbol) => symbol !== \"MON\" && !candidateSymbols.has(symbol));\n  const scanSnapshot = {at:now,scanStatus:candidates.length ? \"CANDIDATES_FOUND\" : \"NO_TECHNICAL_SETUP\",watchCount:symbols.length,scannedSymbols:symbols.filter((symbol) => symbol !== \"MON\"),historySymbols:hist.size,candleLevelSymbols:candleStructureRows.size,trendEntryMarkets:[\"BTC\",\"ETH\",\"SOL\",\"BNB\",\"HYPE\",\"XRP\",\"ONDO\",\"KPEPE\",\"TRX\",\"AAVE\",\"ADA\",\"DOGE\",\"LINK\",\"PUMP\",\"SEI\",\"SUI\",\"UNI\",\"VIRTUAL\"],marketOrderOffset:symbolRotationOffset,strategyReviewOrder,adaptiveLearning:{closedTradeCount:adaptiveLearning.closedTradeCount,byStrategy:adaptiveLearning.byStrategy},candidateCount:candidates.length,noSetupSymbols,scanDiagnostics:scanDiagnostics.slice(-120),candidates:candidates.map((x)=>({symbol:x.symbol,side:x.side,strategy:x.strategy,mode:x.mode,regime:x.regime,score:x.confidence,adaptiveScore:x.adaptiveScore,adaptiveMultiplier:x.adaptiveMultiplier,strategyPriority:x.strategyPriority,rsi:x.rsi,cci:x.cci}))};\n  for (const rejection of scanDiagnostics.slice(-30)) console.info(\"CIEL_ADVISOR_REJECT \" + JSON.stringify(rejection));\n  await env.CIEL_STATE.put(\"ciel:advisor:last-scan\", JSON.stringify(scanSnapshot), {expirationTtl:86400}).catch(()=>void 0);\n  console.info(\"CIEL_ADVISOR_SCAN \" + JSON.stringify({at:now,scanStatus:scanSnapshot.scanStatus,watchCount:scanSnapshot.watchCount,candidateCount:scanSnapshot.candidateCount,noSetupSymbols:scanSnapshot.noSetupSymbols,diagnosticCount:scanDiagnostics.length}));\n  let forecastChecks=0;\n  let proposalCountThisCycle=0;\n  const maxProposalsPerCycle=3;\n  for (const candidate of candidates) {",
