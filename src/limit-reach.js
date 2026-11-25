@@ -44,7 +44,7 @@ function pivots(candles, kind) {
     const v = kind === "HIGH" ? candles[i].high : candles[i].low;
     const left = kind === "HIGH" ? candles[i - 1].high : candles[i - 1].low;
     const right = kind === "HIGH" ? candles[i + 1].high : candles[i + 1].low;
-    if (kind === "HIGH" ? v >= left && v > right : v <= left && v < right) out.push({ index: i, price: v });
+    if (kind === "HIGH" ? v >= left && v >= right && (v > left || v > right) : v <= left && v <= right && (v < left || v < right)) out.push({ index: i, price: v });
   }
   return out;
 }
