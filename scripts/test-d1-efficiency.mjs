@@ -81,9 +81,11 @@ assert.ok(writer.includes("coreScalpCandleCursor"), "the one-minute request loop
 assert.ok(writer.includes("hyperliquidInfoBackoffUntil"), "the 1m writer must honor and set a shared upstream rate-limit backoff");
 assert.ok(!writer.includes("Promise.all"), "1m candle REST requests must no longer be issued in concurrent bursts");
 assert.ok(writer.includes("setTimeout(resolve, 250)"), "1m candle requests must be spaced apart");
+console.log("PASS: CIEL keeps full one-minute core scalp candles in persistent DO state, retains the public candle endpoint, 5m candles, live context, alerts and market-sample history, while avoiding unconditional D1 5m reads and duplicate D1 1m candle writes.");
+
 const trendWriterStart = source.indexOf("  async writeCandleSnapshots(now) {");
 const trendWriterEnd = source.indexOf("  async hydrateHistoryFromD1(now) {", trendWriterStart);
-assert.ok(trendWriterStart >= 0 && trendWriterEnd > trendWriterStart);
+assert.ok(trendWriterStart >= 0 && trendWriterEnd > trendWriterStart, "native 5m snapshot writer must exist");
 const trendWriter = source.slice(trendWriterStart, trendWriterEnd);
 assert.ok(trendWriter.includes("offset += 2"), "5m snapshots must use two-symbol batches");
 assert.ok(trendWriter.includes("hyperliquidInfoBackoffUntil") && trendWriter.includes("response.status === 429"), "5m snapshots must stop and share the 429 cooldown");
@@ -94,12 +96,6 @@ assert.ok(contextStart >= 0 && contextEnd > contextStart);
 const contextWriter = source.slice(contextStart, contextEnd);
 assert.ok(contextWriter.includes("offset += 2"), "REST order-book fallback must use two-symbol batches");
 assert.ok(contextWriter.includes("status === 429") && contextWriter.includes("hyperliquidInfoBackoffUntil"), "context/book refresh must back off on 429 rather than retry into the limit");
-console.log("PASS: CIEL keeps full one-minute core scalp candles in persistent DO state, retains the public candle endpoint, 5m candles, live context, alerts and market-sample history, while avoiding unconditional D1 5m reads and duplicate D1 1m candle writes.");
-
-const trendWriterStart = source.indexOf("  async writeCandleSnapshots(now) {");
-const trendWriterEnd = source.indexOf("  async hydrateHistoryFromD1(now) {", trendWriterStart);
-assert.ok(trendWriterStart >= 0 && trendWriterEnd > trendWriterStart, "native 5m snapshot writer must exist");
-const trendWriter = source.slice(trendWriterStart, trendWriterEnd);
 assert.ok(trendWriter.includes("this.coreTrendCandles[symbol]"), "native 5m core candles must be merged into DO state");
 assert.ok(source.includes('const symbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"]'), "one-minute DO candle capture must include all 18 eligible 50x+ markets");
 assert.ok(trendWriter.includes("now - 26 * 60 * 60 * 1e3"), "cold-start cache must bootstrap only five hours of 5m candles once; the 24h buffer then grows from existing snapshots");
