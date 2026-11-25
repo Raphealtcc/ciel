@@ -16,7 +16,7 @@ once(
 );
 
 once(
-  "    const fiveLongConfirm = last5.c > last5.o && last5.c > fivePriorHigh && fast5 > priorFast5;\n    const fiveShortConfirm = last5.c < last5.o && last5.c < fivePriorLow && fast5 < priorFast5;",
+  "    const fiveLongConfirm=last5.c>last5.o&&last5.c>fivePriorHigh&&fast5>priorFast5;\n    const fiveShortConfirm=last5.c<last5.o&&last5.c<fivePriorLow&&fast5<priorFast5;",
   "    const fiveLongConfirm = last5.c > last5.o && last5.c > fast5 && fast5 >= priorFast5 && !trend15.down && !trend1h.down;\n    const fiveShortConfirm = last5.c < last5.o && last5.c < fast5 && fast5 <= priorFast5 && !trend15.up && !trend1h.up;",
   "replace the unnecessary 3-bar 5m breakout requirement with closed 5m recovery confirmation"
 );
