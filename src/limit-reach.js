@@ -111,13 +111,14 @@ function analyzeOscillation(symbol, candles, atr) {
   if (position >= 0.70 && last.close < last.open &&
       (upperWick >= Math.max(body * 0.30, atr * 0.08) || last.close < previous.close)) {
     side = "SHORT";
-    stopPct = (last.close - (high + Math.max(atr * 0.18, last.close * 0.0005))) / last.close * 100;
+    targetZone = low + (high - low) * 0.25;
+    stopPct = (high + Math.max(atr * 0.18, last.close * 0.0005) - last.close) / last.close * 100;
     targetPct = (last.close - targetZone) / last.close * 100;
   } else if (position <= 0.30 && last.close > last.open &&
       (lowerWick >= Math.max(body * 0.30, atr * 0.08) || last.close > previous.close)) {
     side = "LONG";
-    stopPct = ((low - Math.max(atr * 0.18, last.close * 0.0005)) < 0 ? 0 :
-      (last.close - (low - Math.max(atr * 0.18, last.close * 0.0005))) / last.close * 100);
+    targetZone = low + (high - low) * 0.75;
+    stopPct = (last.close - (low - Math.max(atr * 0.18, last.close * 0.0005))) / last.close * 100;
     targetPct = (targetZone - last.close) / last.close * 100;
   }
   if (!side || !(stopPct > 0 && targetPct >= stopPct * 1.35)) return null;
