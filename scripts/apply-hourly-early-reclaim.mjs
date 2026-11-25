@@ -9,6 +9,23 @@ const end = source.indexOf(endMarker, start);
 if (start < 0 || end < 0) throw new Error("Hourly trend pullback detector not found; refusing to patch.");
 let detector = source.slice(start, end + endMarker.length);
 
+const freshnessAnchor = 'function analyzeHourlyTrendPullback(symbol,fiveMinuteRows,now,diagnostics=null){';
+const freshnessReplacement = `function analyzeHourlyTrendPullback(symbol,fiveMinuteRows,now,diagnostics=null){
+  const rawRows=Array.isArray(fiveMinuteRows)?fiveMinuteRows:[];
+  const newestRaw=rawRows.reduce((best,row)=>{
+    const openAt=Number(row?.open_ts_ms)||0;
+    return openAt>Number(best?.open_ts_ms||0)?row:best;
+  },null);
+  const newestOpenAt=Number(newestRaw?.open_ts_ms)||0;
+  const newestCloseAt=Number(newestRaw?.close_ts_ms)||newestOpenAt+300e3;
+  if(!(newestCloseAt>0)||now-newestCloseAt>7*60e3||newestCloseAt>now+15e3){
+    if(Array.isArray(diagnostics))diagnostics.push({symbol,strategy:"HOURLY_TREND_PULLBACK",reason:"HOURLY_PULLBACK_STALE_5M_CANDLE",candleAgeMs:now-newestCloseAt});
+    return null;
+  }`;
+if(!source.includes(freshnessAnchor)) throw new Error("Hourly detector freshness insertion point missing");
+if(!source.includes('const newestRaw=rawRows.reduce')) {
+  source=source.replace(freshnessAnchor,freshnessReplacement);
+}
 function once(before, after, label) {
   const count = detector.split(before).length - 1;
   if (count !== 1) throw new Error(label + ": expected one exact match, found " + count);
