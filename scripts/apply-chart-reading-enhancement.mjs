@@ -70,7 +70,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
   const longVolumeOk=!longBreakoutCandle||averageVolume<=0||longBreakoutCandle.v>=averageVolume*1.05;
   const shortVolumeOk=!shortBreakoutCandle||averageVolume<=0||shortBreakoutCandle.v>=averageVolume*1.05;
 
-  let side=null,pivot=0,breakout=null;
+  let side=null,pivot=0,breakout=null,momentumLevel=null;
   const longTrend=fast>slow&&fast>priorFast&&higherHighs&&higherLows;
   const shortTrend=fast<slow&&fast<priorFast&&lowerHighs&&lowerLows;
   const longMomentum=rsi>=52&&rsi<=76&&histogram>0&&histogram>=priorHistogram;
@@ -89,8 +89,8 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
       last.c-fast<=atr*1.5&&momentumBody>=atr*0.20&&momentumVolumeOk;
     const momentumShort=fast<slow&&fast<priorFast&&last.c<last.o&&last.c<momentumLow&&last.c<fast&&
       fast-last.c<=atr*1.5&&momentumBody>=atr*0.20&&momentumVolumeOk;
-    if(momentumLong){side="LONG";breakout=last;pivot=Math.min(...rows.slice(-4).map(c=>c.l));momentumEntry=true;}
-    else if(momentumShort){side="SHORT";breakout=last;pivot=Math.max(...rows.slice(-4).map(c=>c.h));momentumEntry=true;}
+    if(momentumLong){side="LONG";breakout=last;pivot=Math.min(...rows.slice(-4).map(c=>c.l));momentumEntry=true;momentumLevel=momentumHigh;}
+    else if(momentumShort){side="SHORT";breakout=last;pivot=Math.max(...rows.slice(-4).map(c=>c.h));momentumEntry=true;momentumLevel=momentumLow;}
   }
   if(!side){
     if(longBreakout&&!longVolumeOk||shortBreakout&&!shortVolumeOk)return reject("CONTINUATION_BREAKOUT_VOLUME_CONFIRMATION_FAILED",{averageVolume,breakoutVolume:longBreakout?longBreakoutCandle?.v:shortBreakoutCandle?.v,retestVolume:last.v});
@@ -118,7 +118,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     strategy:momentumEntry?"5M_TREND_CONTINUATION+BREAKOUT_RETEST":"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
     regime:side==="LONG"?"TREND_UP":"TREND_DOWN",mode:"TREND_HOLD",holdMinutes:180,
     rsi,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
-    chartEvidence:{entryType:momentumEntry?"MOMENTUM_BREAKOUT":"BREAKOUT_RETEST",higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:momentumEntry?(side==="LONG"?momentumHigh:momentumLow):(side==="LONG"?resistance:support),averageVolume,breakoutVolume:breakout.v,retestVolume:last.v,breakoutAgeBars:rows.length-1-rows.indexOf(breakout)},
+    chartEvidence:{entryType:momentumEntry?"MOMENTUM_BREAKOUT":"BREAKOUT_RETEST",higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:momentumEntry?momentumLevel:(side==="LONG"?resistance:support),averageVolume,breakoutVolume:breakout.v,retestVolume:last.v,breakoutAgeBars:rows.length-1-rows.indexOf(breakout)},
     reason:momentumEntry
       ?"Closed 5m candles confirm EMA9/EMA21 trend, a fresh close beyond the prior 12-candle range, minimum body expansion, relative volume and a capped extension. A separate retest is not required."
       :"Closed 5m candles confirm swing structure, EMA9/EMA21 direction, MACD momentum, RSI regime, a volume-backed range break and a successful retest. Mixed evidence is rejected."
