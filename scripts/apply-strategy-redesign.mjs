@@ -38,7 +38,7 @@ replaceFunction("aggregateCachedCandleLevels", "function getCandleStructureMap",
   const prior15=bars15.find(x=>x.bucket_ms===prior15Bucket);
   const prior15Rows=bars15.filter(x=>x.bucket_ms>=prior15Bucket-3*9e5&&x.bucket_ms<=prior15Bucket);
   const previous5=rows.at(-1), prior5=rows.at(-2);
-  const swing5=rows.slice(-13,-1);
+  const swing5=rows.slice(-7,-1);
   const recent24=rows.filter(x=>Number(x.close_ts_ms)>=now-24*36e5);
   const trueRanges=rows.slice(-16).map((c,i)=>{
     const previous=rows[Math.max(0,rows.length-16+i-1)];
