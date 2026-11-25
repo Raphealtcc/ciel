@@ -10,7 +10,19 @@ function once(before, after, label) {
 }
 
 once(
-  "  const trendUp = fast5 > slow5 && last5.c > slow5 && !trend15.down && !trend1h.down;\n  const trendDown = fast5 < slow5 && last5.c < slow5 && !trend15.up && !trend1h.up;",
+  "function analyse(symbol, rows, now = Date.now()) {",
+  "function analyse(symbol, rows, now = Date.now(), diagnostics = null) {\n  const reject = (reason, details = {}) => { if (Array.isArray(diagnostics)) diagnostics.push({ symbol, strategy: \"TREND_HOLD\", reason, ...details }); return null; };",
+  "enable TREND_HOLD history diagnostics"
+);
+
+once(
+  "const baseSignals = [analyzeCandleLevelReversal(sym,marketRows,candleStructureRows.get(sym),now), analyse(sym,marketRows,now)];",
+  "const baseSignals = [analyzeCandleLevelReversal(sym,marketRows,candleStructureRows.get(sym),now), analyse(sym,marketRows,now,scanDiagnostics)];",
+  "pass TREND_HOLD diagnostics into candidate review"
+);
+
+once(
+  "  const trendUp=fast5>slow5&&last5.c>slow5&&(!trend15.down)&&(!trend1h.down);\n  const trendDown=fast5<slow5&&last5.c<slow5&&(!trend15.up)&&(!trend1h.up);",
   "  const higherTrendUp = trend15.up || trend1h.up;\n  const higherTrendDown = trend15.down || trend1h.down;\n  const trendUp = fast5 > slow5 && !trend15.down && !trend1h.down && (last5.c > slow5 || higherTrendUp);\n  const trendDown = fast5 < slow5 && !trend15.up && !trend1h.up && (last5.c < slow5 || higherTrendDown);",
   "allow a confirmed 1m reclaim inside an aligned 15m/1h trend pullback"
 );
@@ -50,7 +62,7 @@ once(
 );
 
 once(
-  '  if (regimeData.regime === "NO_TRADE") return reject("TREND_HOLD_MARKET_REGIME_NOT_CONFIRMED", { regime: regimeData.regime, efficiency: regimeData.efficiency, emaGapPct: regimeData.emaGapPct, widthPct: regimeData.widthPct, return5mPct: r5, return15mPct: r15, return60mPct: r60 });',
+  '  if (regimeData.regime === "NO_TRADE") return null;',
   '  if (regimeData.regime === "NO_TRADE") return reject("TREND_HOLD_MARKET_REGIME_NOT_CONFIRMED", { regime: regimeData.regime, regimeReason: regimeData.reason || null, recentSampleCount: regimeData.recentSampleCount ?? null, recentSpanMs: regimeData.recentSpanMs ?? null, maxGapMs: regimeData.maxGapMs ?? null, efficiency: regimeData.efficiency, emaGapPct: regimeData.emaGapPct, widthPct: regimeData.widthPct, return5mPct: r5, return15mPct: r15, return60mPct: r60 });',
   "attach the detailed TREND_HOLD NO_TRADE reason to scan diagnostics"
 );
