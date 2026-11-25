@@ -89,7 +89,7 @@ const method = [
   "    if (rateLimited) return;",
   "  }",
   ""
-].join("\\n");
+].join("\n");
 source = source.slice(0, methodStart) + method + source.slice(methodEnd);
 console.log("Applied D1 efficiency patch: keep closed 1m candles in Durable Object storage instead of duplicating them in D1");
 
