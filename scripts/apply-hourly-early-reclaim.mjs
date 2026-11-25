@@ -42,19 +42,19 @@ once(
 );
 
 once(
-  '     scoreComponents:["1H_EMA9_EMA21_TREND","1H_6H_MOMENTUM","5M_EMA9_PULLBACK_TOUCH","5M_RECLAIM","5M_VOLUME_CONFIRMATION",...(fourHourDirection===side?["4H_TREND_ALIGNMENT"]:[])],',
+  '    scoreComponents:["1H_EMA9_EMA21_TREND","1H_6H_MOMENTUM","5M_EMA9_PULLBACK_TOUCH","5M_RECLAIM","5M_VOLUME_CONFIRMATION",...(fourHourDirection===side?["4H_TREND_ALIGNMENT"]:[])],',
   '     scoreComponents:["1H_EMA9_EMA21_TREND","1H_6H_MOMENTUM","5M_EMA9_PULLBACK_TOUCH",earlyReclaim?"5M_RECLAIM_EMA9_RECOVERY":"5M_RECLAIM_PREVIOUS_HIGH","5M_VOLUME_CONFIRMATION",...(fourHourDirection===side?["4H_TREND_ALIGNMENT"]:[])],',
   "record which reclaim type confirmed the setup"
 );
 
 once(
-  '     chartEvidence:{hourlyEma9:hFast,hourlyEma21:hSlow,hourlyReturn6hPct:return6h,fourHourDirection,ema9m5:fast5,ema21m5:slow5,atr5m:atr,volumeRatio:avgVolume>0?last.v/avgVolume:null,touchVolumeRatio:touchAverageVolume>0?last.v/touchAverageVolume:null,touchCount:touched.length},',
+  '    chartEvidence:{hourlyEma9:hFast,hourlyEma21:hSlow,hourlyReturn6hPct:return6h,fourHourDirection,ema9m5:fast5,ema21m5:slow5,atr5m:atr,volumeRatio:avgVolume>0?last.v/avgVolume:null,touchVolumeRatio:touchAverageVolume>0?last.v/touchAverageVolume:null,touchCount:touched.length},',
   '     chartEvidence:{hourlyEma9:hFast,hourlyEma21:hSlow,hourlyReturn6hPct:return6h,fourHourDirection,ema9m5:fast5,ema21m5:slow5,atr5m:atr,volumeRatio:avgVolume>0?last.v/avgVolume:null,touchVolumeRatio:touchAverageVolume>0?last.v/touchAverageVolume:null,touchCount:touched.length,reclaimType},',
   "expose the reclaim type in evidence"
 );
 
 once(
-  '     reason:"A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh reclaim and volume confirmation."};',
+  '    reason:"A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh reclaim and volume confirmation."};',
   '     reason:earlyReclaim?"A confirmed 1h trend and six-hour move align with a closed 5m EMA9 pullback, a strong recovery candle above/below EMA9, and elevated relative volume. It need not clear the previous candle\'s entire high/low.":"A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh previous-candle break and volume confirmation."};',
   "describe early and strict reclaim paths accurately"
 );
