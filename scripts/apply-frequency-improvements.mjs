@@ -24,8 +24,6 @@ replaceOnce('  const pullbackDirectionSubmittedThisCycle = new Set();\n',"","rem
 replaceOnce("    if (candidate.strategy === \"5M_TREND+1M_PULLBACK+RECLAIM\" && pullbackDirectionSubmittedThisCycle.has(candidate.side)) {\n      scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:\"CORRELATED_PULLBACK_DIRECTION_ALREADY_SUBMITTED_THIS_CYCLE\"});\n      continue;\n    }\n","","allow pullback opportunities across markets");
 replaceOnce('      if (candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM") pullbackDirectionSubmittedThisCycle.add(candidate.side);\n',"","remove global pullback lock update");
 replaceOnce("const maxProposalsPerCycle=3;","const maxProposalsPerCycle=5;","raise bounded proposal capacity");
-replaceOnce("if(forecastChecks>=6)","if(forecastChecks>=10)","raise bounded review capacity");
-replaceOnce("coreForecastChecks>=Math.min(3,coreTrendCandidateCount)","coreForecastChecks>=Math.min(4,coreTrendCandidateCount)","reserve four core review slots");
-replaceOnce("otherForecastChecks>=6-Math.min(3,coreTrendCandidateCount)","otherForecastChecks>=10-Math.min(4,coreTrendCandidateCount)","preserve watchlist review capacity");
+replaceOnce("if (forecastChecks >= 6)","if (forecastChecks >= 10)","raise shared review capacity for all markets");
 await writeFile(file,source);
 console.log("Applied bounded fair-scheduling improvements only; original strategy detector conditions and all quality gates remain unchanged.");

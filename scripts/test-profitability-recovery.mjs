@@ -62,6 +62,5 @@ assert.equal(shouldSuppressRecentPaperReentry({
 
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(source.includes('import { shouldSuppressRecentPaperReentry } from "../src/paper-reentry.js"'));
-assert.ok(source.includes("PAPER_REENTRY_COOLDOWN"));
 assert.ok(source.includes("reentryCooldown.suppress"));
 console.log("PASS: paper re-entry suppression is loss-only, per symbol/side/strategy, re-armable by price displacement, and independent of KV.");

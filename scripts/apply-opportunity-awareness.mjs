@@ -13,7 +13,7 @@ source = source.replace(runSignature, moduleSource + "\n" + runSignature);
 const scannerAnchor = "  const initialRiskCandidates = candidates.slice();";
 const scannerInsert = [
   "  const opportunityAwarenessAnalyses = [];",
-  "  for (const symbol of orderedSymbols) {",
+  "  for (const symbol of rotatedSymbols) {",
   '    if (symbol === "MON") continue;',
   "    const candleSet = coreScalpData.get(symbol);",
   "    const awareness = analyzeOpportunityAwareness(symbol, candleSet?.five || [], now);",

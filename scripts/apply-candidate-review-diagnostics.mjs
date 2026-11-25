@@ -100,16 +100,6 @@ once(
   "record overall forecast review cap"
 );
 once(
-  "      if (coreTrendCandidateCount > 0 && coreMarketSet.has(candidate.symbol) && coreForecastChecks >= Math.min(4, coreTrendCandidateCount)) continue;",
-  '      if (coreTrendCandidateCount > 0 && coreMarketSet.has(candidate.symbol) && coreForecastChecks >= Math.min(4, coreTrendCandidateCount)) { recordCandidateReview(candidate, "REVIEW_CAP", "CORE_FORECAST_CHECK_CAP", { coreForecastChecks, coreTrendCandidateCount }); continue; }',
-  "record core forecast review cap"
-);
-once(
-  "      if (coreTrendCandidateCount > 0 && !coreMarketSet.has(candidate.symbol) && otherForecastChecks >= 10 - Math.min(4, coreTrendCandidateCount)) continue;",
-  '      if (coreTrendCandidateCount > 0 && !coreMarketSet.has(candidate.symbol) && otherForecastChecks >= 10 - Math.min(4, coreTrendCandidateCount)) { recordCandidateReview(candidate, "REVIEW_CAP", "WATCHLIST_FORECAST_CHECK_CAP", { otherForecastChecks, coreTrendCandidateCount }); continue; }',
-  "record watchlist forecast review cap"
-);
-once(
   [
     '        console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
     '        console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
