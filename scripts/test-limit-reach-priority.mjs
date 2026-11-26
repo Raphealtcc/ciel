@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
-assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") || worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
+assert.ok(worker.includes("await analyzeLimitReachDaily(paperStorage, sym, candles.five, now, scanDiagnostics)"), "daily Limit Reach observer is part of the candidate scan");
+assert.ok(worker.includes("candles.five.length < 18"), "Limit Reach only requires its own 90-minute candle window");
 assert.ok(worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;'));
 assert.ok(worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)"));
 assert.ok(worker.includes("const strategyCandidateQueues = new Map()"));
