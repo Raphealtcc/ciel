@@ -8,7 +8,9 @@ assert.ok(source.includes("const fiveLongConfirm = last5.c > last5.o && last5.c 
 assert.ok(source.includes("const fiveShortConfirm = last5.c < last5.o && last5.c < fast5 && fast5 <= priorFast5"));
 assert.ok(source.includes("const base = rows.slice(-22, -2);"));
 assert.ok(source.includes("const averageVolume = base.reduce((sum, c) => sum + c.v, 0) / base.length;"));
-assert.ok(source.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"), "Limit Reach remains an independent candidate source with rejection telemetry");
+assert.ok(source.includes("await analyzeLimitReachDaily(paperStorage, sym, candles.five, now, scanDiagnostics)"), "Limit Reach must reuse the same-day Durable Object observation cache");
+assert.ok(source.includes("candles.five.length < 18"), "Limit Reach has its independent 18-bar observation requirement");
+assert.ok(source.includes("TREND_BREAKOUT_RETEST") && source.includes("candles.five.length < 40"), "other 5m trend strategies retain their independent 40-bar requirement");
 assert.ok(!source.includes("NO_REPEATED_LEVEL_REJECTION_OR_TARGET_RANGE"));
 for (const reason of ["PAPER_ENTRY_OPENED", "PAPER_ENTRY_NOT_OPENED", "PAPER_ENTRY_EXECUTION_FAILED", "PAPER_SIZE_REJECTION_DETAIL", "PAPER_ENTRIES_DISABLED"]) {
   assert.ok(source.includes(reason), "missing paper-entry diagnostic: " + reason);

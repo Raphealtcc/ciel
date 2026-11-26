@@ -27,12 +27,6 @@ once(
   "use exactly the 20 completed pre-breakout candles for levels and volume baseline"
 );
 
-once(
-  '        const limitReach = analyzeLimitReach(sym,candles.five,now,scanDiagnostics);\n        if (limitReach) candidates.push(limitReach);\n        else scanDiagnostics.push({symbol:sym,strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"NO_REPEATED_LEVEL_REJECTION_OR_TARGET_RANGE"});',
-  '        const limitReach = analyzeLimitReach(sym, candles.five, now, scanDiagnostics);\n        if (limitReach) candidates.push(limitReach);',
-  "persist detailed Limit Reach reasons instead of a generic rejection"
-);
-
 const paperStart = source.indexOf("      let paperResult = null;");
 const paperEnd = source.indexOf("      const paperLine =", paperStart);
 if (paperStart < 0 || paperEnd < 0) throw new Error("Paper entry section not found");
