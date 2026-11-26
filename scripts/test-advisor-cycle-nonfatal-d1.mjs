@@ -8,6 +8,7 @@ assert.ok(source.includes("ciel:advisor:proposal-expiry:last-error:v1"));
 assert.ok(source.includes("ciel:advisor:last-cycle-status:v1"));
 assert.ok(source.includes('status: "FAILED"'));
 assert.ok(source.includes('status: "SUCCEEDED"'));
+assert.ok(source.includes('status: "SKIPPED"'));
 assert.ok(source.includes("components: signalQuality.components"));
 assert.ok(source.includes("paperTradingEnabled && sizingLimits.feasible"));
 assert.ok(source.includes("sizingLimits.tradeRiskBudgetMon"));
