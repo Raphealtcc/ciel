@@ -33,9 +33,9 @@ assert.equal(maxHoldReview.action, "HOLD", "elapsed hold time must request a Gem
 assert.equal(maxHoldReview.maxHoldReached, true);
 assert.equal(maxHoldReview.reason, "MAX_HOLD_TIME_REACHED_REVIEW_REQUIRED");
 const millisecondTimestampHold = evaluateLeverUpPositionAction({
-  position: { ...holdTestPosition, timestamp: 1_000_000 },
+  position: { ...holdTestPosition, timestamp: 1_700_000_000_000 },
   currentPriceRaw: "100000000000000000000",
-  now: 1_000_000 + 181 * 60 * 1000,
+  now: 1_700_000_000_000 + 181 * 60 * 1000,
   maxHoldMinutes: 180,
 });
 assert.equal(millisecondTimestampHold.maxHoldReached, true,

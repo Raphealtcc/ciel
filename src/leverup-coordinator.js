@@ -117,7 +117,7 @@ async function nextPositionActionIntentId(db, base) {
   // Only a definitive pre-broadcast rejection is safe to retry. SUBMITTED,
   // PENDING, UNCERTAIN and executed intents remain idempotently blocked.
   if (latest.status !== "REJECTED") return latest.signal_id;
-  const match = String(latest.signal_id).match(/-retry-(\\d+)$/);
+  const match = String(latest.signal_id).match(/-retry-(\d+)$/);
   const next = match ? Number(match[1]) + 1 : 1;
   return base + "-retry-" + next;
 }
