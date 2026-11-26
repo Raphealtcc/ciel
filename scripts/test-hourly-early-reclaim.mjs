@@ -63,7 +63,7 @@ function makeRows({ direction = 1, latestVolume = 150, stale = false } = {}) {
       low_price: fast - 0.05, close_price: fast - 0.04, volume: latestVolume
     };
   }
-  if (stale) rows[n - 1].close_ts_ms -= 20 * 60e3;
+  if (stale) for (const row of rows) { row.open_ts_ms -= 20 * 60e3; row.close_ts_ms -= 20 * 60e3; }
   return rows;
 }
 
