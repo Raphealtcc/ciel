@@ -79,7 +79,7 @@ assert.ok(source.includes("primaryStrategyOrder = [\"MULTI_MARKET_LEVEL_SWEEP_RE
 assert.ok(source.includes("for (const baseSignal of baseSignals)"), "base strategies must be considered on every eligible symbol");
 assert.ok(!source.includes("coreMarketSet"), "no token-specific core market filter may remain");
 assert.ok(source.includes("1M_SWING_REVERSAL+RECLAIM"));
-assert.ok(source.includes("var CYCLE = 10 * 60e3;"));
+assert.match(source, /var CYCLE = 1\s*\*\s*60e3;/, "advisor review cycle remains one minute");
 assert.ok(source.includes("scanSnapshot"));
 assert.ok(source.includes('"INSUFFICIENT_CLOSED_CANDLE_HISTORY"'));
 
