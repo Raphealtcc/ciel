@@ -162,6 +162,13 @@ assert.ok((limitReachShort.stopPrice-98.6)/98.6*100>=0.27,"Limit Reach short tra
 const paperPatch=await readFile("scripts/apply-active-position-manager.mjs","utf8");
 assert.ok(paperPatch.includes("trailProfile:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?\\\"LIMIT_REACH\\\":\\\"DEFAULT\\\""));
 assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
+assert.ok(paperPatch.includes('liquidityImbalance:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?false:imbalance'));
+assert.ok(paperPatch.includes('sampleLimit:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?24:16'));
+assert.ok(coordinator.includes('maxHoldAdverseClose = fixedAction.maxHoldReached === true'));
+assert.ok(coordinator.includes('maxHoldReviewAtMs: now + 60 * 60_000'));
+assert.ok(coordinator.includes('nextPositionActionIntentId(db, baseSignalId)'));
+assert.ok(paperPatch.includes('if(!reason&&now>=Number(t.expiresAtMs)){'));
+
 assert.ok(paperPatch.includes("closed.filter(x=>x.reverseWatch)"), "paper manager must queue eligible reversal watches independently of strict reverse confirmation");
 assert.ok(paperPatch.includes("request.lastCandidateAt = now; request.lastCandidateSide = candidate.side; request.lastCandidateStrategy = candidate.strategy"),"matching a reversal must not push nextAttemptAt into the future before the candidate is reviewed");
 assert.ok(paperPatch.includes('source==="LIVE"'),"live reversal queue completion must wait for a live entry submission, not a paper fill");

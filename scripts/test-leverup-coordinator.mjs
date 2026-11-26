@@ -32,6 +32,14 @@ const maxHoldReview = evaluateLeverUpPositionAction({
 assert.equal(maxHoldReview.action, "HOLD", "elapsed hold time must request a Gemini review, not force liquidation");
 assert.equal(maxHoldReview.maxHoldReached, true);
 assert.equal(maxHoldReview.reason, "MAX_HOLD_TIME_REACHED_REVIEW_REQUIRED");
+const millisecondTimestampHold = evaluateLeverUpPositionAction({
+  position: { ...holdTestPosition, timestamp: 1_000_000 },
+  currentPriceRaw: "100000000000000000000",
+  now: 1_000_000 + 181 * 60 * 1000,
+  maxHoldMinutes: 180,
+});
+assert.equal(millisecondTimestampHold.maxHoldReached, true,
+  "live hold review must correctly handle millisecond position timestamps");
 const hardStopStillCloses = evaluateLeverUpPositionAction({
   position: holdTestPosition, currentPriceRaw: "89", now: afterThreeHours, maxHoldMinutes: 180,
 });

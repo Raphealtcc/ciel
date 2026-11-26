@@ -107,8 +107,7 @@ async function findExistingIntent(db, signalId, idempotencyKey) {
   return db.prepare("SELECT * FROM leverup_execution_intents WHERE idempotency_key = ?").bind(idempotencyKey).first();
 }
 
-async function nextStopLossIntentId(db, tradeId) {
-  const base = "position-" + tradeId + "-market_close";
+async function nextPositionActionIntentId(db, base) {
   const rows = await db.prepare(
     "SELECT signal_id,status,created_at_ms FROM leverup_execution_intents WHERE signal_id = ? OR signal_id LIKE ? ORDER BY created_at_ms DESC",
   ).bind(base, base + "-retry-%").all();
@@ -752,8 +751,10 @@ export function evaluateLeverUpPositionAction({ position, currentPriceRaw, now =
   const stopHit = stop > 0n && (isLong ? price <= stop : price >= stop);
   const entry = BigInt(position.entryPriceRaw || 0);
   const profitLockedStop = entry > 0n && (isLong ? stop >= entry : stop <= entry);
+  const positionTimestamp = Number(position.timestamp || 0);
+  const openedAtMs = positionTimestamp > 1e12 ? positionTimestamp : positionTimestamp * 1000;
   const expired = Number.isFinite(Number(maxHoldMinutes)) && Number(maxHoldMinutes) > 0 &&
-    now >= Number(position.timestamp || 0) * 1000 + Number(maxHoldMinutes) * 60_000;
+    openedAtMs > 0 && now >= openedAtMs + Number(maxHoldMinutes) * 60_000;
   // Protective stops always outrank the venue minimum-hold timer. A stop beyond entry is a profitable trail, not a loss.
   if (stopHit) return { action: "MARKET_CLOSE", reason: profitLockedStop ? "PROFIT_LOCKED_TRAILING_STOP" : "STOP_LOSS_TRIGGERED" };
   if (earliest > nowSeconds) return { action: "WAIT", reason: "MINIMUM_HOLD_NOT_REACHED" };
@@ -1353,12 +1354,23 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     const candidate = saved?.candidate || {};
     const partials = []; // TP values are suggestions, not automatic partial-close instructions.
     const completed = Array.isArray(saved?.completedPartialLevels) ? saved.completedPartialLevels : [];
+    const adaptiveKey = "ciel:leverup:adaptive-exit:v3:" + tradeId;
+    let adaptiveState = null;
+    try { adaptiveState = await env?.CIEL_STATE?.get(adaptiveKey, "json"); } catch {}
+    const timestampValue = Number(position.timestamp || saved?.executedAt || saved?.createdAt || 0);
+    const openedAtMs = timestampValue > 1e12 ? timestampValue : timestampValue * 1000;
+    const baseHoldMinutes = saved ? Math.max(0, Number(candidate.holdMinutes || 180)) : 0;
+    const baseHoldReviewAtMs = openedAtMs > 0 && baseHoldMinutes > 0 ? openedAtMs + baseHoldMinutes * 60_000 : 0;
+    const nextHoldReviewAtMs = Number(adaptiveState?.maxHoldReviewAtMs) > 0
+      ? Number(adaptiveState.maxHoldReviewAtMs) : baseHoldReviewAtMs;
+    const effectiveHoldMinutes = openedAtMs > 0 && nextHoldReviewAtMs > openedAtMs
+      ? (nextHoldReviewAtMs - openedAtMs) / 60_000 : 0;
+    const positionForExit = openedAtMs > 0 ? { ...position, timestamp: openedAtMs } : position;
     const fixedAction = evaluateLeverUpPositionAction({
-      position, currentPriceRaw: latestPrice, now,
-      // Preserve the existing CIEL hold cap for ledger-linked entries. For an
-      // unlinked/manual position, enforce SL/TP and adaptive protection without
-      // inventing a max-hold policy that was never attached to that position.
-      maxHoldMinutes: saved ? Number(candidate.holdMinutes || 180) : 0,
+      position: positionForExit, currentPriceRaw: latestPrice, now,
+      // Both paper and live review expiry on the same cadence. A due review that
+      // is not adverse is deferred by one hour and recorded in adaptive state.
+      maxHoldMinutes: effectiveHoldMinutes,
       partialTakeProfits: partials, completedPartialLevels: completed,
     });
     // A crossed hard stop is the highest-priority risk action. Do not wait for
@@ -1366,8 +1378,6 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
     let adaptiveState = null;
     if (fixedAction.action !== "PARTIAL_CLOSE" && fixedAction.reason !== "STOP_LOSS_TRIGGERED") {
-      const adaptiveKey = "ciel:leverup:adaptive-exit:v3:" + tradeId;
-      try { adaptiveState = await env?.CIEL_STATE?.get(adaptiveKey, "json"); } catch {}
       const liveStrategyKeys = [saved?.strategy, saved?.strategyName, candidate?.strategy, candidate?.strategyId, candidate?.strategyName, candidate?.strategyKey];
       const liveTrailProfile = liveStrategyKeys.some((value) => String(value || "").toUpperCase().includes("LIMIT_REACH")) ? "LIMIT_REACH" : "DEFAULT";
       const isLimitReachPosition = liveTrailProfile === "LIMIT_REACH";
@@ -1434,8 +1444,13 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     const aiCloseMinConfidence = Math.max(60, Math.min(100, Number(env?.GEMINI_POSITION_CLOSE_MIN_CONFIDENCE || 80)));
     // Match paper's expiry review: close an expired position only when the adaptive
     // deterioration score is at least four and the current move is adverse.
-    const maxHoldAdverseClose = liveTrailProfile !== "LIMIT_REACH" && fixedAction.maxHoldReached === true &&
+    const maxHoldAdverseClose = fixedAction.maxHoldReached === true &&
       Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.favourablePct ?? 0) < 0;
+    if (fixedAction.maxHoldReached === true && !maxHoldAdverseClose && env?.CIEL_STATE?.put) {
+      const stateToPersist = { ...(adaptive.state || adaptiveState || {}), maxHoldReviewAtMs: now + 60 * 60_000 };
+      adaptive.state = stateToPersist;
+      await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(stateToPersist), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
+    }
     const action = selectLeverUpPositionAction({
       fixedAction: maxHoldAdverseClose ? { ...fixedAction, action: "MARKET_CLOSE", reason: "MAX_HOLD_ADVERSE_CLOSE" } : fixedAction,
       adaptive, protectionRepair, aiReview, aiCloseMinConfidence,
@@ -1469,11 +1484,12 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
         : [position.positionHash, slippage];
     const fee = selectFeeToken(oneClickAction, antiDdos.config, balances, [], { requireAllowance: false });
     const nonce = await (dependencies.readNonce || readLastAgentNonce)(traderAddress, agentAddress, { publicClient: client });
-    const signalId = action.reason === "STOP_LOSS_TRIGGERED"
-      ? await nextStopLossIntentId(db, tradeId)
-      : "position-" + tradeId + "-" + action.action.toLowerCase() +
-        (action.levelIndex == null ? "" : "-" + action.levelIndex) +
-        (action.action === "UPDATE_TP_SL" ? "-" + String(action.stopLossRaw) : "");
+    const baseSignalId = "position-" + tradeId + "-" + action.action.toLowerCase() +
+      (action.levelIndex == null ? "" : "-" + action.levelIndex) +
+      (action.action === "UPDATE_TP_SL" ? "-" + String(action.stopLossRaw) : "");
+    const signalId = action.action === "MARKET_CLOSE" || action.action === "UPDATE_TP_SL"
+      ? await nextPositionActionIntentId(db, baseSignalId)
+      : baseSignalId;
     const result = await submitLeverUpIntent({
       env, db, signalId, action: oneClickAction, actionValues, traderAddress, agentAddress,
       agentAuthorization: auth, nonce: (BigInt(nonce) + 1n).toString(), deadline: Math.floor(now / 1000) + 300,

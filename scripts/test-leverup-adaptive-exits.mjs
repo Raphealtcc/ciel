@@ -60,6 +60,13 @@ const limitReachTargetExtension = evaluateAdaptiveLeverUpExit({
 assert.equal(limitReachTargetExtension.action, "UPDATE_TP_SL");
 assert.equal(limitReachTargetExtension.reason, "TREND_CONTINUATION_TARGET_EXTENSION");
 assert.ok(limitReachTargetExtension.state.adaptiveTargetPrice > 103, "live Limit Reach must persist the one-time extended target in adaptive state");
+const holdStateRoundTrip = evaluateAdaptiveLeverUpExit({
+  position: { ...position, takeProfitRaw: "0" }, currentPriceRaw: raw(100),
+  trailProfile: "LIMIT_REACH",
+  state: { ...limitReachTargetExtension.state, maxHoldReviewAtMs: 9_999_000 },
+});
+assert.equal(holdStateRoundTrip.state.maxHoldReviewAtMs, 9_999_000,
+  "live adaptive adapter must preserve shared hourly max-hold review state");
 assert.equal(limitReachTargetExtension.takeProfitRaw, "0", "extended target remains off-chain advisory; hard stop remains on-chain");
 const liveLimitReachTargetHit = evaluateAdaptiveLeverUpExit({
   position: { ...position, takeProfitRaw: "0", stopLossRaw: raw(98) },

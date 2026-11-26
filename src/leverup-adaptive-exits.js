@@ -25,7 +25,10 @@ export function evaluateAdaptiveLeverUpExit({ position, currentPriceRaw, state =
     liquidityImbalance: liquidityImbalance === true,
     sampleLimit: Math.max(8, Math.min(24, Number(sampleLimit) || 24)),
   });
-  const nextState = { ...(result.state || state) };
+  const nextState = {
+    ...(result.state || state),
+    maxHoldReviewAtMs: Number(state?.maxHoldReviewAtMs) || 0,
+  };
   if (result.action === "UPDATE_LEVELS" && result.targetExtended === true && Number(result.targetPrice) > 0) {
     nextState.adaptiveTargetPrice = Number(result.targetPrice);
   }
