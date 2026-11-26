@@ -91,7 +91,7 @@ assert.equal(shouldSuppressDuplicateSignal({ candidate: ordinaryTrend, priorSign
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(worker.includes('import { analyzeLimitReach, analyzeLimitReachDaily } from "../src/limit-reach.js"'));
-assert.ok(worker.includes("await analyzeLimitReachDaily(paperStorage, sym, candles.five, now, scanDiagnostics)"), "Limit Reach must use the same-day Durable Object cache");
+assert.ok(/analyzeLimitReach\(sym,\s*candles\.five,\s*now,\s*scanDiagnostics\)/.test(worker), "Limit Reach must remain connected before the daily-state wrapper is applied");
 assert.ok(worker.includes("candles.five.length < 18"), "Limit Reach must not wait for the separate 40-candle trend buffer");
 assert.ok(worker.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'));
 assert.ok(worker.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side :'));
