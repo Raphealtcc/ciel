@@ -253,3 +253,132 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   });
   return candidate;
 }
+
+
+/**
+ * Reuses current Lagos trading-day candle observations across advisor cycles.
+ * Only newly closed 5m bars trigger a fresh pattern evaluation. The cache is
+ * reset at Lagos midnight and never carries yesterday's candles into today.
+ */
+function lagosDayWindow(now) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Lagos",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date(Number(now)));
+  const values = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  const year = Number(values.year), month = Number(values.month), day = Number(values.day);
+  const localDay = String(values.year) + "-" + String(values.month) + "-" + String(values.day);
+  const startUtcMs = Date.UTC(year, month - 1, day) - 60 * 60 * 1000;
+  const endUtcMs = Date.UTC(year, month - 1, day + 1) - 60 * 60 * 1000;
+  return { localDay, startUtcMs, endUtcMs };
+}
+
+const limitReachStoredCandle = (candle) => ({
+  open_ts_ms: candle.openAt,
+  close_ts_ms: candle.closeAt,
+  open_price: candle.open,
+  high_price: candle.high,
+  low_price: candle.low,
+  close_price: candle.close,
+  volume: candle.volume
+});
+
+/**
+ * @param {{get: Function, put: Function, delete?: Function}} storage Durable Object state storage
+ * @returns {Promise<object|null>} A new-candle candidate, or null if no new valid setup exists
+ */
+export async function analyzeLimitReachDaily(storage, symbol, rows, now = Date.now(), diagnostics = null) {
+  const normalizedSymbol = String(symbol || "").trim().toUpperCase();
+  const reject = (reason, details = {}) => {
+    if (Array.isArray(diagnostics)) diagnostics.push({
+      symbol: normalizedSymbol, strategy: "LIMIT_REACH",
+      reason, ...details
+    });
+    return null;
+  };
+  if (!storage || typeof storage.get !== "function" || typeof storage.put !== "function") {
+    return reject("LIMIT_REACH_DAILY_STORAGE_UNAVAILABLE");
+  }
+  const { localDay, startUtcMs, endUtcMs } = lagosDayWindow(now);
+  const key = "ciel:limit-reach:daily:v1:" + normalizedSymbol;
+  try {
+    let stored = await storage.get(key);
+    if (!stored || stored.schemaVersion !== 1 || stored.localDay !== localDay ||
+        stored.symbol !== normalizedSymbol || !Array.isArray(stored.candles)) {
+      if (stored && typeof storage.delete === "function") await storage.delete(key).catch(() => void 0);
+      stored = {
+        schemaVersion: 1,
+        localDay,
+        symbol: normalizedSymbol,
+        firstObservedAtMs: Number(now),
+        lastObservedAtMs: 0,
+        lastProcessedCloseAtMs: 0,
+        candles: [],
+        lastEvaluation: null
+      };
+    }
+
+    const merged = new Map();
+    for (const row of stored.candles) {
+      const closeAt = Number(row && row.close_ts_ms);
+      const openAt = Number(row && row.open_ts_ms);
+      if (openAt >= startUtcMs && openAt < endUtcMs && closeAt > 0 && closeAt <= Number(now)) {
+        merged.set(closeAt, row);
+      }
+    }
+    for (const candle of normalizeCandles(rows, Number(now))) {
+      if (candle.openAt >= startUtcMs && candle.openAt < endUtcMs &&
+          candle.closeAt > 0 && candle.closeAt < endUtcMs) {
+        merged.set(candle.closeAt, limitReachStoredCandle(candle));
+      }
+    }
+    const dayCandles = [...merged.values()]
+      .sort((a, b) => Number(a.close_ts_ms) - Number(b.close_ts_ms))
+      .slice(-288);
+    const latest = dayCandles[dayCandles.length - 1] || null;
+    stored.lastObservedAtMs = Number(now);
+    stored.candles = dayCandles;
+
+    if (!latest) {
+      await storage.put(key, stored);
+      return reject("LIMIT_REACH_DAILY_OBSERVATION_EMPTY", { localDay });
+    }
+
+    const latestCloseAt = Number(latest.close_ts_ms);
+    if (latestCloseAt <= Number(stored.lastProcessedCloseAtMs || 0)) {
+      await storage.put(key, stored);
+      return reject("LIMIT_REACH_DAILY_CACHE_REUSED_NO_NEW_CLOSED_CANDLE", {
+        localDay,
+        observedBars: dayCandles.length,
+        lastProcessedCloseAtMs: stored.lastProcessedCloseAtMs
+      });
+    }
+
+    stored.lastProcessedCloseAtMs = latestCloseAt;
+    const evaluationDiagnostics = [];
+    const candidate = analyzeLimitReach(normalizedSymbol, dayCandles, Number(now), evaluationDiagnostics);
+    stored.lastEvaluation = {
+      atMs: Number(now),
+      closeAtMs: latestCloseAt,
+      candidate: candidate ? {
+        symbol: candidate.symbol,
+        side: candidate.side,
+        strategy: candidate.strategy,
+        patternType: candidate.patternType,
+        confidence: candidate.confidence,
+        marketSelectionScore: candidate.marketSelectionScore
+      } : null,
+      rejection: evaluationDiagnostics[0] || null
+    };
+    await storage.put(key, stored);
+    if (!candidate && Array.isArray(diagnostics)) diagnostics.push(...evaluationDiagnostics);
+    return candidate;
+  } catch (error) {
+    return reject("LIMIT_REACH_DAILY_CACHE_ERROR", {
+      detail: String(error && (error.message || error) || "Unknown error").slice(0, 180),
+      localDay
+    });
+  }
+}

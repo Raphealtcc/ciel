@@ -10,7 +10,7 @@ function once(before, after, label) {
 }
 
 if (!source.includes('import { analyzeLimitReach } from "../src/limit-reach.js"')) {
-  source = 'import { analyzeLimitReach } from "../src/limit-reach.js";\n' + source;
+  source = 'import { analyzeLimitReach, analyzeLimitReachDaily } from "../src/limit-reach.js";\n' + source;
 }
 once(
   'this.coreScalpCandles = values[22] || {};',
