@@ -92,6 +92,7 @@
     "test:orderflow-watchlist": "node scripts/test-orderflow-watchlist.mjs",
     "patch:advisor-cycle-nonfatal-d1": "node scripts/apply-advisor-cycle-nonfatal-d1.mjs",
     "test:advisor-cycle-nonfatal-d1": "node scripts/test-advisor-cycle-nonfatal-d1.mjs",
+    "test:advisor-cadence": "node scripts/test-advisor-cadence.mjs",
     "patch:feed-integrity": "node scripts/apply-feed-integrity-recovery.mjs",
     "test:feed-integrity": "node scripts/test-feed-integrity-recovery.mjs"
   },
