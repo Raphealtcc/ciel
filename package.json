@@ -87,7 +87,8 @@
     "test:strategy-fairness": "node scripts/test-strategy-fairness.mjs",
     "patch:hourly-early-reclaim": "node scripts/apply-hourly-early-reclaim.mjs",
     "test:hourly-early-reclaim": "node scripts/test-hourly-early-reclaim.mjs",
-    "test:candidate-review-diagnostics": "node scripts/test-candidate-review-diagnostics.mjs"
+    "test:candidate-review-diagnostics": "node scripts/test-candidate-review-diagnostics.mjs",
+    "patch:limit-reach-daily-state": "node scripts/apply-limit-reach-daily-state.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.135.0"
