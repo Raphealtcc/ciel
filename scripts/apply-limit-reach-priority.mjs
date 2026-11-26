@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises";
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 
-if (!worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") && !worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)")) {
-  throw new Error("The independent Limit Reach detector is not connected to the all-market 5m scan.");
+if (!worker.includes("await analyzeLimitReachDaily(paperStorage, sym, candles.five, now, scanDiagnostics)")) {
+  throw new Error("The same-day Limit Reach observer is not connected to the all-market 5m scan.");
 }
 if (!worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;')) {
   throw new Error("Limit Reach is missing from the selected strategy-level review group.");
