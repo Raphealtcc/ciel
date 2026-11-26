@@ -31,12 +31,12 @@ assert.ok(worker.includes("analyzeCandleLevelReversal") && worker.includes("MULT
 assert.ok(worker.includes("dayLow") && worker.includes("priorHourLow"), "Level Sweep retains its existing 24h and prior-hour liquidity levels");
 assert.ok(worker.includes("ciel:advisor:duplicate:v1:") && worker.includes("REPEATED_SETUP_SUPPRESSED"), "duplicate suppression remains in place without a cross-market strategy lock");
 assert.ok(worker.includes("paperTradingEnabled && sizingLimits.feasible"));
-assert.ok(limit.includes("pivot.index - group.lastIndex < 3"));
-assert.ok(limit.includes("* 0.25, 0.0008, 0.0020"));
-assert.ok(limit.includes("rejectionDistance = 0.0035"));
-assert.ok(limit.includes("<= 0.004"));
+assert.ok(limit.includes("cluster.points.some((point) => Math.abs(point.index - pivot.index) < 6)"), "V2 zones require six-bar separation between independent rejection pivots");
+assert.ok(limit.includes("clamp(atr * 0.28, currentPrice * 0.0007, currentPrice * 0.0025)"), "V2 support/resistance clustering uses volatility-scaled, bounded tolerance");
+assert.ok(limit.includes("const departure = atr * 0.12"), "edge rejection must close beyond the zone by an ATR-scaled departure");
+assert.ok(limit.includes("zone.level / last.close - 1 <= 0.04") && limit.includes("last.close / zone.level - 1 <= 0.04"), "zones more than 4% away are excluded");
 assert.ok(limit.includes("body * 0.35"));
-assert.ok(limit.includes("targetPct >= stopPct * 1.35"));
+assert.ok(limit.includes("rewardRisk >= 1.45"), "the opposite-zone target must offer at least 1.45R");
 const base = {
   candidate: { symbol:"BTC",side:"LONG",entry:100,stopPct:0.25,targetPct:0.5,strategy:"5M_TREND_CONTINUATION+BREAKOUT_RETEST",mode:"TREND_HOLD",holdMinutes:180,regime:"TREND_UP",scoreComponents:["5M_EMA_TREND","5M_RANGE_BREAKOUT","5M_BREAKOUT_RETEST","VOLUME_CONFIRMATION"] },
   forecast:{available:true,medianReturnPct:0.22,components:{return5mPct:0.15,return15mPct:0.22,return60mPct:0.35}},
