@@ -31,9 +31,20 @@ const refreshBefore = ["        if (refreshCandles) {","          this.lastCandl
 const refreshAfter = ["        if (refreshCandles) {",'          const lastAttemptAt = Number(await this.state.storage.get("lastCandleRefreshAttemptAt") || 0);',"          if (now - lastAttemptAt >= 60e3) {",'            await this.state.storage.put("lastCandleRefreshAttemptAt", now);',"            const candleRefresh = await this.writeCandleSnapshots(now);","            const complete = Boolean(candleRefresh && candleRefresh.requiredCount > 0 && candleRefresh.updatedCount >= candleRefresh.requiredCount);",'            const refreshHealth = { at: now, complete, ...candleRefresh };','            await this.state.storage.put("lastCandleRefreshResult", refreshHealth).catch(() => void 0);\n            await this.env.CIEL_STATE.put("ciel:feed:5m-refresh-health:v1", JSON.stringify(refreshHealth), { expirationTtl: 86400 }).catch(() => void 0);',"            if (complete) {","              this.lastCandleSnapshotAt = now;",'              await this.state.storage.put("lastCandleSnapshotAt", now);',"            } else {",'              console.warn("CIEL 5m candle refresh incomplete; success timestamp held and retry remains scheduled: " + JSON.stringify(refreshHealth));',"            }","          }","        }"].join("\n");
 source = once(source, refreshBefore, refreshAfter, "hold 5m success timestamp until all symbols refresh");
 
-source = once(source, "  next.lastBookAt = Number(snapshot?.ts_ms) || now;\n  next.bookEvents = pruneEvents", "  next.lastBookAt = Number(snapshot?.ts_ms) || now;\n  next.bookReceiptCount = Math.max(0, Number(next.bookReceiptCount) || 0) + 1;\n  next.bookEvents = pruneEvents", "count accepted book receipts");
-source = once(source, "    seen.add(key);\n    const notional = price * size5;", "    seen.add(key);\n    next.tradeReceiptCount = Math.max(0, Number(next.tradeReceiptCount) || 0) + 1;\n    const notional = price * size5;", "count unique accepted trade receipts");
-source = once(source, "    asOf: lastBookAt || null,\n    bookEvents: book.length,", "    asOf: lastBookAt || null,\n    lastBookAt: lastBookAt || null,\n    lastTradeAt: Number(record?.lastTradeAt || 0) || null,\n    bookAgeMs: lastBookAt ? now - lastBookAt : null,\n    tradeAgeMs: Number(record?.lastTradeAt || 0) ? now - Number(record.lastTradeAt) : null,\n    bookReceipts: Number(record?.bookReceiptCount || 0),\n    tradeReceipts: Number(record?.tradeReceiptCount || 0),\n    bookEvents: book.length,", "publish per-symbol event freshness");
+const flowFile = "src/market-confirmation.js";
+let flowSource = await readFile(flowFile, "utf8");
+flowSource = once(flowSource,
+  ["  next.lastBookAt = Number(snapshot?.ts_ms) || now;", "  next.bookEvents = pruneEvents(next.bookEvents, now - 60000, 240);"].join("\n"),
+  ["  next.lastBookAt = Number(snapshot?.ts_ms) || now;", "  next.bookReceiptCount = Math.max(0, Number(next.bookReceiptCount) || 0) + 1;", "  next.bookEvents = pruneEvents(next.bookEvents, now - 60000, 240);"].join("\n"),
+  "count accepted book receipts");
+flowSource = once(flowSource,
+  ["    seen.add(key);", "    const notional = price * size;"].join("\n"),
+  ["    seen.add(key);", "    next.tradeReceiptCount = Math.max(0, Number(next.tradeReceiptCount) || 0) + 1;", "    const notional = price * size;"].join("\n"),
+  "count unique accepted trade receipts");
+flowSource = once(flowSource,
+  ["    asOf: lastBookAt || null,", "    bookEvents: book.length,"].join("\n"),
+  ["    asOf: lastBookAt || null,", "    lastBookAt: lastBookAt || null,", "    lastTradeAt: Number(record?.lastTradeAt || 0) || null,", "    bookAgeMs: lastBookAt ? now - lastBookAt : null,", "    tradeAgeMs: Number(record?.lastTradeAt || 0) ? now - Number(record.lastTradeAt) : null,", "    bookReceipts: Number(record?.bookReceiptCount || 0),", "    tradeReceipts: Number(record?.tradeReceiptCount || 0),", "    bookEvents: book.length,"].join("\n"),
+  "publish per-symbol event freshness");
 const healthMethod = [
 "  async persistOrderFlowHealth(now = Date.now()) {",
 "    if (now - Number(this.orderFlowHealthLastPersistAt || 0) < 10e3) return;",
@@ -98,5 +109,6 @@ for (const token of ["lastCandleRefreshAttemptAt","ciel:feed:5m-refresh-health:v
   if (!source.includes(token)) throw new Error("Missing integrity marker: " + token);
 }
 source += "\n" + marker + "\n";
+await writeFile(flowFile, flowSource);
 await writeFile(file, source);
 console.log("Applied 5m completion/retry and per-symbol L2/trade receipt integrity checks.");
