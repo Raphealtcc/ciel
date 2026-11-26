@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { evaluateAdaptiveLeverUpExit } from "../src/leverup-adaptive-exits.js";
+import { evaluateAdaptiveMarketPosition } from "../src/adaptive-market-position.js";
 
 const raw = (price) => String(BigInt(Math.round(price * 1_000_000)) * 10n ** 12n);
 const history = (prices, start = 1_000) => prices.map((price, i) => ({ at: start + i * 60_000, price }));
@@ -50,6 +51,47 @@ const limitReachSamples = evaluateAdaptiveLeverUpExit({
 });
 assert.equal(limitReachSamples.state.history.length, 24, "Limit Reach must retain its previous 24-sample live behaviour");
 
+
+// Exact paper/live Limit Reach evaluator parity: the live adapter only converts
+// raw execution prices and must preserve the same decision and adaptive metrics.
+const decodeRaw = (value) => Number(BigInt(value || 0)) / 1e18;
+for (const scenario of [
+  { side: "LONG", entry: 100, current: 101.4, stop: 99.9, target: 110,
+    prices: [100,100.2,100.4,100.6,100.8,101,101.2,101.4], water: 101.4 },
+  { side: "SHORT", entry: 100, current: 98.6, stop: 100.1, target: 90,
+    prices: [100,99.8,99.6,99.4,99.2,99,98.8,98.6], water: 98.6 },
+]) {
+  const sharedState = scenario.side === "LONG"
+    ? { history: history(scenario.prices), highWaterPrice: scenario.water }
+    : { history: history(scenario.prices), lowWaterPrice: scenario.water };
+  const paperDecision = evaluateAdaptiveMarketPosition({
+    side: scenario.side, entryPrice: scenario.entry, currentPrice: scenario.current,
+    stopPrice: scenario.stop, targetPrice: scenario.target, state: sharedState,
+    now: 481_000, trailProfile: "LIMIT_REACH", sampleLimit: 24, sampleIntervalMs: 45_000,
+  });
+  const liveDecision = evaluateAdaptiveLeverUpExit({
+    position: {
+      ...position,
+      isLong: scenario.side === "LONG",
+      entryPriceRaw: raw(scenario.entry),
+      stopLossRaw: raw(scenario.stop),
+      takeProfitRaw: "0",
+    },
+    currentPriceRaw: raw(scenario.current), targetPrice: scenario.target,
+    state: sharedState, now: 481_000, trailProfile: "LIMIT_REACH",
+    sampleLimit: 24, sampleIntervalMs: 45_000,
+  });
+  const expectedAction = paperDecision.action === "CLOSE" ? "MARKET_CLOSE"
+    : paperDecision.action === "UPDATE_LEVELS" ? "UPDATE_TP_SL" : "HOLD";
+  assert.equal(liveDecision.action, expectedAction, "paper/live Limit Reach action must match for " + scenario.side);
+  assert.equal(liveDecision.reason, paperDecision.reason, "paper/live Limit Reach exit reason must match for " + scenario.side);
+  assert.deepEqual(liveDecision.state.metrics, paperDecision.state.metrics,
+    "paper/live Limit Reach adaptive metrics must match for " + scenario.side);
+  if (paperDecision.action === "UPDATE_LEVELS") {
+    assert.ok(Math.abs(decodeRaw(liveDecision.stopLossRaw) - paperDecision.stopPrice) < 1e-10,
+      "paper/live Limit Reach trailing stop must match for " + scenario.side);
+  }
+}
 
 const limitReachTargetExtension = evaluateAdaptiveLeverUpExit({
   position: { ...position, takeProfitRaw: "0", stopLossRaw: raw(98) },
