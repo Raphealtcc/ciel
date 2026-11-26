@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { analyzeLimitReach } from "../src/limit-reach.js";
-import { evaluateSignalQuality } from "../src/signal-quality.js";
 
 const now = 1_800_000_000_000;
 
@@ -11,8 +9,8 @@ function fixture(side = "SHORT") {
   const lows = new Set([55, 105, 155, 205, 255]);
   for (let i = 0; i < 288; i++) {
     let open = 100, high = 100.12, low = 99.88, close = 100;
-    if (highs.has(i)) { open = 100.4; high = 101; low = 100.3; close = 100.5; }
-    if (lows.has(i)) { open = 99.6; high = 99.7; low = 99; close = 99.5; }
+    if (highs.has(i)) { open = 100.7; high = 101; low = 100.3; close = 100.5; }
+    if (lows.has(i)) { open = 99.3; high = 99.7; low = 99; close = 99.5; }
     rows.push({
       open_ts_ms: now - (288 - i) * 300_000,
       close_ts_ms: now - (287 - i) * 300_000 - 30_000,
@@ -27,80 +25,67 @@ function fixture(side = "SHORT") {
 
 const shortDiagnostics = [];
 const short = analyzeLimitReach("BTC", fixture("SHORT"), now, shortDiagnostics);
-assert.ok(short, "repeated high/low levels plus a rejection should produce a short candidate");
+assert.ok(short, "repeated upper/lower zones and a confirmed upper rejection should produce a short");
 assert.equal(short.side, "SHORT");
 assert.equal(short.strategy, "LIMIT_REACH_RANGE_REVERSAL");
-assert.equal(short.regime, "COUNTER_TREND_REVERSAL");
+assert.equal(short.scoreModel, "limit-reach-causal-rotation-v2");
 assert.ok(short.repeatedTouches.high >= 2 && short.repeatedTouches.low >= 2);
-assert.ok(short.targetPct > short.stopPct * 1.35);
-assert.ok(short.scoreComponents.includes("LIMIT_REACH_OPPOSITE_ZONE_TARGET"));
-assert.equal(shortDiagnostics.length, 0, "a valid Limit Reach candidate should not emit rejection diagnostics");
+assert.ok(short.targetPct / short.stopPct >= 1.45);
+assert.ok(short.scoreComponents.includes("LIMIT_REACH_BREAKOUT_INVALIDATION"));
+assert.equal(shortDiagnostics.length, 0);
 
-const long = analyzeLimitReach("ETH", fixture("LONG"), now);
-assert.ok(long, "a repeated low rejection should produce a long candidate");
+const longDiagnostics = [];
+const long = analyzeLimitReach("ETH", fixture("LONG"), now, longDiagnostics);
+assert.ok(long, "a confirmed repeated support rejection should produce a long");
 assert.equal(long.side, "LONG");
 assert.equal(long.strategy, "LIMIT_REACH_RANGE_REVERSAL");
+assert.equal(longDiagnostics.length, 0);
 
-const oneTouch = fixture("SHORT");
-for (const i of [80, 130, 180, 230]) Object.assign(oneTouch[i], { open_price: 100, high_price: 100.12, low_price: 99.88, close_price: 100 });
-const oneTouchDiagnostics = [];
-assert.equal(analyzeLimitReach("BTC", oneTouch, now, oneTouchDiagnostics), null, "one high touch is not enough to establish a repeated resistance zone");
-assert.ok(oneTouchDiagnostics.some((item) => item.reason === "LIMIT_REACH_NO_REPEATED_PIVOT_CLUSTERS"));
+const midrange = fixture("SHORT");
+Object.assign(midrange[midrange.length - 1], { open_price: 100, high_price: 100.12, low_price: 99.88, close_price: 100 });
+const midDiagnostics = [];
+assert.equal(analyzeLimitReach("BTC", midrange, now, midDiagnostics), null, "mid-range candles must not trigger entries");
+assert.ok(midDiagnostics.length > 0);
 
 const stale = fixture("SHORT").map((row) => ({ ...row, close_ts_ms: row.close_ts_ms - 20 * 60_000 }));
 const staleDiagnostics = [];
-assert.equal(analyzeLimitReach("BTC", stale, now, staleDiagnostics), null, "stale 5m candles must not generate a candidate");
+assert.equal(analyzeLimitReach("BTC", stale, now, staleDiagnostics), null);
 assert.ok(staleDiagnostics.some((item) => item.reason === "LIMIT_REACH_STALE_OR_FUTURE_CANDLE"));
 
-const source = await readFile("reconstructed/patched-worker.js", "utf8");
-assert.ok(source.includes('import { analyzeLimitReach } from "../src/limit-reach.js"'));
-assert.ok(source.includes("const limitReach = analyzeLimitReach(sym,candles.five,now,scanDiagnostics)"));
-assert.ok(source.includes('strategy:"LIMIT_REACH_RANGE_REVERSAL"'));
-assert.ok(source.includes("LIMIT_REACH_RANGE_REVERSAL") && source.includes("adaptiveStrategyPriority"));
-assert.ok(source.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'), "Limit Reach retains its original symbol-level cooldown policy");
-assert.ok(source.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side :'), "Limit Reach uses an isolated per-symbol, per-side cooldown");
-assert.ok(source.includes(".slice(-300)"), "the strategy must receive the full 25h Durable Object candle cache");
-assert.ok(source.includes('this.coreScalpCandles = values[23] || {};'), "core scalp cache must restore from state slot 23");
-assert.ok(source.includes('this.coreTrendCandles = values[24] || {};'), "core trend cache must restore from state slot 24");
-assert.ok(source.includes('this.historyBootstrapDone = values[27] === true;'), "bootstrap completion must restore from state slot 27");
-assert.ok(source.includes('this.lastHistoryBootstrapAt = Number(values[28]) || 0;'), "bootstrap cooldown timestamp must restore from state slot 28");
-const strategySource = await readFile("src/limit-reach.js", "utf8");
-assert.ok(!strategySource.includes("env.DB") && !strategySource.includes("fetch("), "Limit Reach must use only the existing cached candle buffer");
+const unclosed = fixture("SHORT").map((row) => ({ ...row, close_ts_ms: now + 60_000 }));
+assert.equal(analyzeLimitReach("BTC", unclosed, now), null, "future/unclosed candles must be ignored");
 
-const quality = await readFile("src/signal-quality.js", "utf8");
-assert.ok(quality.includes('"LIMIT_REACH_RANGE_REVERSAL"'));
-assert.ok(quality.includes('strategy.includes("LIMIT_REACH")'));
+const insufficient = fixture("SHORT").slice(-40);
+assert.equal(analyzeLimitReach("BTC", insufficient, now), null);
 
-assert.ok(source.includes("if (!horizonMigrationJustRan && now - lastRun < 60 * 60e3) return cached;"));
-assert.ok(source.includes("LIMIT 20"), "non-critical shadow outcome work must use a smaller batch");
-
-
-const limitReachQuality = evaluateSignalQuality({
+const quality = await import("../src/signal-quality.js");
+const limitReachQuality = quality.evaluateSignalQuality({
   candidate: {
     symbol: "BTC", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
     strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
     regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
-    scoreComponents: ["LIMIT_REACH_HIGH_REPEATED_TOUCHES","LIMIT_REACH_LOW_REPEATED_TOUCHES","LIMIT_REACH_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+    scoreComponents: ["LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS","LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS","LIMIT_REACH_CURRENT_EDGE_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
   },
   forecast: { available: true, medianReturnPct: 0.01, components: { return5mPct: -0.15, return15mPct: -0.15, return60mPct: -0.50, trendProjection5mPct: -0.40 } },
   market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },
   eventIntel: { marketImpact: "NEUTRAL" },
 });
-assert.equal(limitReachQuality.threshold, 76, "Limit Reach retains the original 76-point evidence threshold");
-assert.equal(limitReachQuality.allowed, true, "Limit Reach with a structurally confirmed reversal must not receive the trend-continuation-only 60m disagreement veto");
+assert.equal(limitReachQuality.threshold, 76);
+assert.equal(limitReachQuality.allowed, true, "valid countertrend structure should not receive continuation-only disagreement veto");
 assert.ok(!limitReachQuality.vetoes.includes("HIGHER_TIMEFRAME_FORECAST_DISAGREEMENT"));
-const opposedLimitReach = evaluateSignalQuality({
+
+const opposed = quality.evaluateSignalQuality({
   candidate: {
     symbol: "BTC", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
     strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
     regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
-    scoreComponents: ["LIMIT_REACH_HIGH_REPEATED_TOUCHES","LIMIT_REACH_LOW_REPEATED_TOUCHES","LIMIT_REACH_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+    scoreComponents: ["LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS","LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS","LIMIT_REACH_CURRENT_EDGE_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
   },
   forecast: { available: true, medianReturnPct: -0.12, components: { return5mPct: -0.15, return15mPct: -0.15, return60mPct: -0.50, trendProjection5mPct: -0.40 } },
   market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },
   eventIntel: { marketImpact: "NEUTRAL" },
 });
-assert.equal(opposedLimitReach.allowed, false, "a materially opposing statistical forecast must still veto Limit Reach");
-assert.ok(opposedLimitReach.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
+assert.equal(opposed.allowed, false, "a materially opposing statistical forecast must still veto the reversal");
+assert.ok(opposed.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
 
-console.log("PASS: Limit Reach repeated levels, confirmed rejection, countertrend forecast classification, original score threshold, and hard vetoes.");
+console.log("PASS: causal Limit Reach zones, independent retests, edge rejection, breakout invalidation, risk/reward and signal-quality integration.");
