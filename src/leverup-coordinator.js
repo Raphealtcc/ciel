@@ -1376,7 +1376,6 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     // A crossed hard stop is the highest-priority risk action. Do not wait for
     // adaptive history, state storage, Gemini, or any nonessential exit analysis.
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
-    let adaptiveState = null;
     if (fixedAction.action !== "PARTIAL_CLOSE" && fixedAction.reason !== "STOP_LOSS_TRIGGERED") {
       const liveStrategyKeys = [saved?.strategy, saved?.strategyName, candidate?.strategy, candidate?.strategyId, candidate?.strategyName, candidate?.strategyKey];
       const liveTrailProfile = liveStrategyKeys.some((value) => String(value || "").toUpperCase().includes("LIMIT_REACH")) ? "LIMIT_REACH" : "DEFAULT";
