@@ -98,7 +98,7 @@ source = source.slice(0, advisorTryAt) + cacheHealthHeartbeat + source.slice(adv
 
 source = once(
   source,
-  '    const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForReview, market: reviewerMarket, eventIntel, strategyStats: strategyShadowStats });',
+  '    const signalQuality = evaluateSignalQuality({candidate,forecast:forecastForReview,market:reviewerMarket,eventIntel,strategyStats:strategyShadowStats});',
   '    const rawConfidence = Number(candidate.confidence);\n    const performanceMultiplier = Math.max(0.70, Math.min(1, Number(candidate.adaptiveMultiplier) || 1));\n    candidate.rawConfidence = rawConfidence;\n    candidate.performanceMultiplier = performanceMultiplier;\n    candidate.confidence = clamp7(rawConfidence * performanceMultiplier, 0, 1);\n    if (performanceMultiplier < 0.999) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "ADAPTIVE_PERFORMANCE_CONFIDENCE_ADJUSTMENT", rawConfidence: Number(rawConfidence.toFixed(4)), adjustedConfidence: Number(candidate.confidence.toFixed(4)), multiplier: Number(performanceMultiplier.toFixed(4)) });\n    const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForReview, market: reviewerMarket, eventIntel, strategyStats: strategyShadowStats });',
   "apply negative realized-performance multiplier before signal-quality evaluation"
 );
