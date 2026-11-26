@@ -15,12 +15,12 @@ function once(before, after, label) {
 once(
   [
     '    await env.CIEL_STATE.put(expirySweepKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);',
-    '    await env.DB.prepare("UPDATE advisor_positions SET status=\\'EXPIRED\\',updated_at_ms=? WHERE status=\\'PROPOSED\\' AND expires_at_ms<=?").bind(now, now).run();',
+    '    await env.DB.prepare("UPDATE advisor_positions SET status=\'EXPIRED\',updated_at_ms=? WHERE status=\'PROPOSED\' AND expires_at_ms<=?").bind(now, now).run();',
   ].join("\n"),
   [
     '    await env.CIEL_STATE.put(expirySweepKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);',
     "    try {",
-    '      await env.DB.prepare("UPDATE advisor_positions SET status=\\'EXPIRED\\',updated_at_ms=? WHERE status=\\'PROPOSED\\' AND expires_at_ms<=?").bind(now, now).run();',
+    '      await env.DB.prepare("UPDATE advisor_positions SET status=\'EXPIRED\',updated_at_ms=? WHERE status=\'PROPOSED\' AND expires_at_ms<=?").bind(now, now).run();',
     "    } catch (error) {",
     "      const detail = String(error?.message || error).slice(0, 240);",
     '      console.warn("CIEL proposal-expiry sweep deferred; advisor scan continues: " + detail);',
