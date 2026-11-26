@@ -91,5 +91,37 @@ const telegramReplacement = `"Signal quality: " + Number(s?.signalQualityScore |
 "Persistent flow (research only): " + (s?.orderFlow?.status || "INSUFFICIENT") + (s?.orderFlow?.direction ? " " + s.orderFlow.direction : ""),`;
 once(telegramAnchor, telegramReplacement, "show the two shadow research measurements without changing entry eligibility");
 
+
+once(
+  '          for (const symbol of ["BTC", "ETH", "SOL", "BNB", "HYPE", "ADA", "PUMP"]) {\n            socket.send(JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: symbol } }));\n            socket.send(JSON.stringify({ method: "subscribe", subscription: { type: "trades", coin: symbol } }));\n          }',
+  '          for (const symbol of this.watchlist().filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50)) {\n            const coin = symbol === "KPEPE" ? "kPEPE" : symbol;\n            socket.send(JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin } }));\n            socket.send(JSON.stringify({ method: "subscribe", subscription: { type: "trades", coin } }));\n          }',
+  "subscribe all supported 50x+ perp markets",
+);
+once(
+  'const symbols = new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "ADA", "PUMP"]);',
+  'const symbols = new Set(this.watchlist().filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50));',
+  "accept trades for every supported perp market",
+);
+once(
+  'if (["BTC","ETH","SOL","BNB","HYPE","ADA","PUMP"].includes(symbol)) {',
+  'if (Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]) >= 50 && this.watchlist().includes(symbol)) {',
+  "persist book-flow for every supported perp market",
+);
+once(
+  '    const bookCount = Object.keys(orderBooks).length;\n    return {',
+  '    const bookCount = Object.keys(orderBooks).length;\n    const orderFlowBySymbol = {};\n    for (const symbol of watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50)) {\n      const flow = summarizePersistentOrderFlow(this.orderFlow[symbol], now);\n      orderFlowBySymbol[symbol] = { status: flow.status, bookEvents: Number(flow.bookEvents || 0), tradeCount: Number(flow.tradeCount || 0), asOf: flow.asOf || null };\n    }\n    const flowRows = Object.values(orderFlowBySymbol);\n    const orderFlowSummary = { monitoredSymbols: watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50).length, freshSymbols: flowRows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: flowRows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => ["STALE", "UNAVAILABLE"].includes(orderFlowBySymbol[symbol].status)), noBookEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => orderFlowBySymbol[symbol].bookEvents === 0), noTradeEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => orderFlowBySymbol[symbol].tradeCount === 0), bySymbol: orderFlowBySymbol };\n    return {',
+  "publish per-market order-flow health summary",
+);
+once(
+  "      bookCount,\n      bookWatchlistCount: watchlist.length,",
+  "      bookCount,\n      orderFlowSummary,\n      bookWatchlistCount: watchlist.length,",
+  "return order-flow summary from feed snapshot",
+);
+once(
+  "bookCount: Number(feed.payload?.bookCount || 0) }, paper:",
+  "bookCount: Number(feed.payload?.bookCount || 0), orderFlow: feed.payload?.orderFlowSummary || null }, paper:",
+  "include order-flow telemetry in protected diagnostics",
+);
+
 await writeFile(file, source);
 console.log("Wrote independently measured breadth/order-flow Worker candidate: " + file);
