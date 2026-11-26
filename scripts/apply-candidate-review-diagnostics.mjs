@@ -15,6 +15,11 @@ once(
   "initialize downstream candidate-review diagnostics"
 );
 once(
+  "const maxProposalsPerCycle=5;",
+  "const maxProposalsPerCycle = 5;",
+  "normalize bounded proposal-count declaration for diagnostics verification"
+);
+once(
   "    if (!isTemporaryMarketAllowed(candidate.symbol)) continue;",
   '    if (!isTemporaryMarketAllowed(candidate.symbol)) { recordCandidateReview(candidate, "ELIGIBILITY", "TEMPORARY_MARKET_NOT_ALLOWED"); continue; }',
   "record market eligibility veto"
@@ -36,68 +41,57 @@ once(
 );
 once(
   [
-    '      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
-    '      console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
+    '      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason})); console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
     "      continue;",
-    "    }",
-    "    const fundingHourly = Number(quality.market.funding);"
-  ].join("\n"),
+    "    }    const fundingHourly = Number(quality.market.funding);"
+  ].join("\\n"),
   [
-    '      recordCandidateReview(candidate, "MARKET_QUALITY", "MARKET_QUALITY_EVIDENCE_REJECTED", { detail: reason });',
-    '      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
-    '      console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
+    '      recordCandidateReview(candidate, "MARKET_QUALITY", "MARKET_QUALITY_EVIDENCE_REJECTED", { detail: reason }); console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason})); console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
     "      continue;",
-    "    }",
-    "    const fundingHourly = Number(quality.market.funding);"
-  ].join("\n"),
+    "    }    const fundingHourly = Number(quality.market.funding);"
+  ].join("\\n"),
   "record market-quality gate veto"
 );
 once(
   [
-    '      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
-    '      console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
+    '      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason})); console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
     "      continue;",
     "    }",
     "    if (!isScalpMode) {"
-  ].join("\n"),
+  ].join("\\n"),
   [
-    '      recordCandidateReview(candidate, "POSITIONING", "POSITIONING_OR_EXHAUSTION_VETO", { detail: reason, flags });',
-    '      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
-    '      console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
+    '      recordCandidateReview(candidate, "POSITIONING", "POSITIONING_OR_EXHAUSTION_VETO", { detail: reason, flags }); console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason})); console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
     "      continue;",
     "    }",
     "    if (!isScalpMode) {"
-  ].join("\n"),
+  ].join("\\n"),
   "record positioning and exhaustion veto"
 );
 once(
-  "      if (forecastChecks >= 10) continue;",
-  '      if (forecastChecks >= 10) { recordCandidateReview(candidate, "REVIEW_CAP", "MAX_FORECAST_CHECKS_PER_CYCLE", { forecastChecks, limit: 10 }); continue; }',
+  "if (forecastChecks >= 10) continue;",
+  'if (forecastChecks >= 10) { recordCandidateReview(candidate, "REVIEW_CAP", "MAX_FORECAST_CHECKS_PER_CYCLE", { forecastChecks, limit: 10 }); continue; }',
   "record overall forecast review cap"
 );
 once(
   [
-    '        console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
-    '        console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
+    '        console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason})); console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
     "        continue;",
     "      }",
     "    }",
     "    const trendHoldHorizonEligible"
-  ].join("\n"),
+  ].join("\\n"),
   [
-    '        recordCandidateReview(candidate, "FORECAST", "DIRECTIONAL_FORECAST_OPPOSED_SETUP", { detail: reason, forecastHorizonMinutes, directionalForecastPct, minimumForecastMovePct });',
-    '        console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, reason }));',
-    '        console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
+    '        recordCandidateReview(candidate, "FORECAST", "DIRECTIONAL_FORECAST_OPPOSED_SETUP", { detail: reason, forecastHorizonMinutes, directionalForecastPct, minimumForecastMovePct }); console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason})); console.log("Ciel skipped " + candidate.symbol + ": " + reason);',
     "        continue;",
     "      }",
     "    }",
     "    const trendHoldHorizonEligible"
-  ].join("\n"),
+  ].join("\\n"),
   "record directional forecast veto"
 );
 once(
-  '      scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:"SIGNAL_QUALITY_GATE",score:signalQuality.score,threshold:signalQuality.threshold,flags:signalQuality.vetoes,components:signalQuality.components,forecastPenalty:signalQuality.forecastPenalty,shadowPenalty:signalQuality.shadowPenalty,premiumDirectionPenalty:signalQuality.premiumDirectionPenalty});\n      continue;',
-  '      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "SIGNAL_QUALITY_GATE", score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes });\n      recordCandidateReview(candidate, "SIGNAL_QUALITY", "SIGNAL_QUALITY_GATE", { score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes });\n      continue;',
+  '      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "SIGNAL_QUALITY_GATE", score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes, components: signalQuality.components, forecastPenalty: signalQuality.forecastPenalty, shadowPenalty: signalQuality.shadowPenalty, premiumDirectionPenalty: signalQuality.premiumDirectionPenalty });\\n      continue;',
+  '      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "SIGNAL_QUALITY_GATE", score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes, components: signalQuality.components, forecastPenalty: signalQuality.forecastPenalty, shadowPenalty: signalQuality.shadowPenalty, premiumDirectionPenalty: signalQuality.premiumDirectionPenalty });\\n      recordCandidateReview(candidate, "SIGNAL_QUALITY", "SIGNAL_QUALITY_GATE", { score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes, components: signalQuality.components, forecastPenalty: signalQuality.forecastPenalty, shadowPenalty: signalQuality.shadowPenalty, premiumDirectionPenalty: signalQuality.premiumDirectionPenalty });\\n      continue;',
   "record signal-quality veto"
 );
 once(
