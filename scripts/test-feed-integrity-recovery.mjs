@@ -32,4 +32,8 @@ assert.ok(source.includes("await this.persistOrderFlowHealth(persistAt);"), "tra
 assert.ok(source.includes("await this.persistOrderFlowHealth(now);"), "book and periodic handlers must persist telemetry");
 assert.ok(source.includes("const orderFlowWatchlist = watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50);"), "monitor-only markets must not be counted as perp receipts");
 
+assert.ok(source.includes("candidate.performanceMultiplier"), "adaptive performance multiplier must be carried onto candidates");
+assert.ok(source.includes("ADAPTIVE_PERFORMANCE_CONFIDENCE_ADJUSTMENT"), "performance penalty must be visible in scan diagnostics");
+assert.ok(source.includes("candidate.confidence = clamp7(rawConfidence * performanceMultiplier, 0, 1)"), "negative realized performance must lower confidence before signal quality");
+assert.ok(source.includes("Math.min(1, Number(candidate.adaptiveMultiplier) || 1)"), "positive history must not artificially inflate confidence");
 console.log("PASS: complete 5m refreshes and independently persisted per-symbol L2/trade receipt telemetry.");
