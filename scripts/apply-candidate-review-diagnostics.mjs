@@ -25,8 +25,8 @@ once(
   "record reversal review cooldown"
 );
 once(
-  '    } else if (priorReviewAt && now - priorReviewAt < cooldownMs) { console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason:"SYMBOL_REVIEW_COOLDOWN",remainingMs:cooldownMs-(now-priorReviewAt)})); continue; }',
-  '    } else if (priorReviewAt && now - priorReviewAt < cooldownMs) { const remainingMs = cooldownMs - (now - priorReviewAt); recordCandidateReview(candidate, "COOLDOWN", "SYMBOL_REVIEW_COOLDOWN", { remainingMs }); console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason:"SYMBOL_REVIEW_COOLDOWN",remainingMs})); continue; }',
+  '    } else if (priorReviewAt && now - priorReviewAt < cooldownMs && !candidate.reversalRequestId) { console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason:"SYMBOL_REVIEW_COOLDOWN",remainingMs:cooldownMs-(now-priorReviewAt)})); continue; }',
+  '    } else if (priorReviewAt && now - priorReviewAt < cooldownMs && !candidate.reversalRequestId) { const remainingMs = cooldownMs - (now - priorReviewAt); recordCandidateReview(candidate, "COOLDOWN", "SYMBOL_REVIEW_COOLDOWN", { remainingMs }); console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({symbol:candidate.symbol,reason:"SYMBOL_REVIEW_COOLDOWN",remainingMs})); continue; }',
   "record symbol review cooldown"
 );
 once(
