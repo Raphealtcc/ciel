@@ -83,11 +83,16 @@ assert.ok(worker.includes("calculateCrossAssetBreadth"));
 assert.ok(worker.includes("appendBookFlowSnapshot"));
 assert.ok(worker.includes("appendTradeFlowEvents"));
 assert.ok(worker.includes("summarizePersistentOrderFlow"));
-assert.ok(worker.includes('subscription: { type: "l2Book", coin: symbol }'));
-assert.ok(worker.includes('subscription: { type: "trades", coin: symbol }'));
-assert.ok(worker.includes('["BTC", "ETH", "SOL", "BNB", "HYPE", "ADA", "PUMP"]'), "persistent order-flow capture must include all six enabled markets");
+// Verify the final normalized subscription implementation, not the earlier
+// intermediate form that the patcher replaces later in this same build.
+assert.ok(worker.includes('const coin = symbol === "KPEPE" ? "kPEPE" : symbol;'));
+assert.ok(worker.includes('subscription: { type: "l2Book", coin }'));
+assert.ok(worker.includes('subscription: { type: "trades", coin }'));
+// All supported 50x+ markets are selected from the live watchlist dynamically.
+assert.ok(worker.includes("this.watchlist().filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50)"));
+assert.ok(worker.includes("const symbols = new Set(this.watchlist().filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50));"));
+assert.ok(worker.includes("if (Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]) >= 50 && this.watchlist().includes(symbol))"));
 assert.ok(worker.includes("marketBreadth"));
 assert.ok(worker.includes("orderFlow"));
-assert.ok(worker.includes('if (["BTC","ETH","SOL","BNB","HYPE","ADA","PUMP"].includes(symbol))'), "book-flow capture must include all six enabled markets");
 assert.ok(worker.includes("research only"));
 console.log("PASS: cross-asset breadth and persistent OFI/trade-flow are computed independently, shown as research-only context, and do not gate entries.");
