@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
+const flowSource = await readFile("src/market-confirmation.js", "utf8");
 assert.ok(source.includes("/* CIEL_FEED_INTEGRITY_V2 */"), "feed integrity marker must exist");
 const writerStart = source.indexOf("async writeCandleSnapshots(now) {");
 const writerEnd = source.indexOf("async hydrateHistoryFromD1(now)", writerStart);
@@ -27,8 +28,10 @@ assert.ok(source.includes("HYPERLIQUID_FEED_DO_CACHE"), "heartbeat must identify
 assert.ok(source.includes("candleAgesMs"), "heartbeat must expose per-symbol candle ages");
 assert.ok(source.includes("lastCandleRefreshResult"), "last refresh attempt result must survive between heartbeats");
 
-assert.ok(source.includes("bookReceiptCount"), "cumulative L2 receipts must be counted");
-assert.ok(source.includes("tradeReceiptCount"), "cumulative trades must be counted");
+assert.ok(flowSource.includes("next.bookReceiptCount"), "valid L2 snapshots must increment cumulative receipt count");
+assert.ok(flowSource.includes("next.tradeReceiptCount"), "unique valid trades must increment cumulative receipt count");
+assert.ok(flowSource.includes("bookReceipts: Number(record?.bookReceiptCount || 0)"), "summary must expose cumulative L2 receipts");
+assert.ok(flowSource.includes("tradeReceipts: Number(record?.tradeReceiptCount || 0)"), "summary must expose cumulative trade receipts");
 assert.ok(source.includes("ciel:feed:orderflow-health:v1"), "channel health must be persisted to KV");
 assert.ok(source.includes("noBookReceiptSymbols"), "missing L2 receipts must be reported");
 assert.ok(source.includes("noTradeReceiptSymbols"), "missing trade receipts must be reported");
