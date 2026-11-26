@@ -7,6 +7,7 @@ import {
 } from "./leverup-1ct.js";
 import { ensureLeverUpTokenAllowance } from "./leverup-approval.js";
 import { evaluateAdaptiveLeverUpExit } from "./leverup-adaptive-exits.js";
+import { evaluateHardStopReversal } from "./adaptive-hard-stop-reversal.js";
 import { CIEL_POSITION_REVERSAL_QUEUE_KEY, normalizePositionReversalQueue, reconcilePositionReversalQueue, shouldQueueLiveReversalWatch } from "./position-reversal-queue.js";
 import { getGeminiApiKeys, reviewLeverUpPositionWithAI } from "./leverup-position-ai.js";
 import {
@@ -1373,14 +1374,36 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       maxHoldMinutes: effectiveHoldMinutes,
       partialTakeProfits: partials, completedPartialLevels: completed,
     });
-    // A crossed hard stop is the highest-priority risk action. Do not wait for
-    // adaptive history, state storage, Gemini, or any nonessential exit analysis.
+    const liveStrategyKeys = [saved?.strategy, saved?.strategyName, candidate?.strategy, candidate?.strategyId, candidate?.strategyName, candidate?.strategyKey];
+    const liveTrailProfile = liveStrategyKeys.some((value) => String(value || "").toUpperCase().includes("LIMIT_REACH")) ? "LIMIT_REACH" : "DEFAULT";
+    const isLimitReachPosition = liveTrailProfile === "LIMIT_REACH";
+    const liveTargetPrice = isLimitReachPosition ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : 0;
+    // Hard-stop closes use the same secondary reversal assessment as paper. This
+    // only affects the optional opposite-side watch; it never delays the close.
+    const fixedStopTriggered = fixedAction.action === "MARKET_CLOSE" &&
+      ["STOP_LOSS_TRIGGERED", "PROFIT_LOCKED_TRAILING_STOP"].includes(fixedAction.reason);
+    if (fixedStopTriggered && !isLimitReachPosition) {
+      const rawPrice = (value) => {
+        try { return Number(BigInt(value || 0)) / 1e18; } catch { return 0; }
+      };
+      const hardStopAssessment = evaluateHardStopReversal({
+        side: position.isLong ? "LONG" : "SHORT",
+        entryPrice: rawPrice(position.entryPriceRaw),
+        currentPrice: rawPrice(latestPrice),
+        stopPrice: rawPrice(position.stopLossRaw),
+        targetPrice: Number(candidate?.targetPrice || 0),
+        state: adaptiveState || {}, now, sampleLimit: 16, sampleIntervalMs: 45_000,
+      });
+      adaptiveState = hardStopAssessment.state || adaptiveState;
+      fixedAction.reverseConfirmed = hardStopAssessment.reverseConfirmed === true;
+      if (adaptiveState && env?.CIEL_STATE?.put) {
+        await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(adaptiveState), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
+      }
+    }
+    // A crossed stop remains an immediate close. No additional adaptive decision
+    // is required after the stop is already triggered.
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
-    if (fixedAction.action !== "PARTIAL_CLOSE" && fixedAction.reason !== "STOP_LOSS_TRIGGERED") {
-      const liveStrategyKeys = [saved?.strategy, saved?.strategyName, candidate?.strategy, candidate?.strategyId, candidate?.strategyName, candidate?.strategyKey];
-      const liveTrailProfile = liveStrategyKeys.some((value) => String(value || "").toUpperCase().includes("LIMIT_REACH")) ? "LIMIT_REACH" : "DEFAULT";
-      const isLimitReachPosition = liveTrailProfile === "LIMIT_REACH";
-      const liveTargetPrice = isLimitReachPosition ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : 0;
+    if (fixedAction.action !== "PARTIAL_CLOSE" && !fixedStopTriggered) {
       const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
       const book = marketData.orderBooks?.[positionSymbol];
       const bookFresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 180_000);

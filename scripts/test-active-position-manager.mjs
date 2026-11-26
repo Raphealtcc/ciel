@@ -150,6 +150,10 @@ const managerStart = coordinator.indexOf("export async function runLeverUpPositi
 assert.ok(managerStart >= 0, "source module must export the live position manager");
 const managerSource = coordinator.slice(managerStart);
 assert.ok(managerSource.includes("hyperliquidPriceRawForPosition(position, marketData.markets)"), "live decisions must use Hyperliquid market prices");
+assert.ok(coordinator.includes('import { evaluateHardStopReversal } from "./adaptive-hard-stop-reversal.js";'));
+assert.ok(managerSource.includes("fixedStopTriggered && !isLimitReachPosition"), "live hard-stop reversal watch must use the same strategy-scoped policy as paper");
+assert.ok(managerSource.includes("fixedAction.reverseConfirmed = hardStopAssessment.reverseConfirmed === true"));
+assert.ok(managerSource.includes('const liveTrailProfile = liveStrategyKeys.some'), "live strategy profile must remain in scope for exit and reversal handling");
 assert.ok(!managerSource.includes("(dependencies.fetchPrices || fetchLatestOraclePrices)"), "live manager must not poll LeverUp oracle prices");
 assert.ok(managerSource.includes("(dependencies.readPair || readPairByBaseV4)(position.pairBase"), "LeverUp pair metadata may only be read at execution time");
 
