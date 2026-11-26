@@ -7,7 +7,8 @@ assert.ok(source.includes("const candidateReviewDiagnostics = [];"));
 assert.ok(source.includes("const recordCandidateReview = (candidate, stage, reason, details = {}) =>"));
 assert.ok(source.includes("ciel:advisor:last-review-diagnostics"));
 assert.ok(source.includes("technicalCandidateCount: candidates.length"));
-assert.ok(source.includes("processedCandidateCount: candidateReviewDiagnostics.length"));
+assert.ok(source.includes("processedCandidateCount: processedSymbols"));
+assert.ok(source.includes("reviewEventCount: candidateReviewDiagnostics.length"));
 assert.ok(source.includes("proposalCount: proposalCountThisCycle"));
 for (const token of [
   'recordCandidateReview(candidate, "ELIGIBILITY"',

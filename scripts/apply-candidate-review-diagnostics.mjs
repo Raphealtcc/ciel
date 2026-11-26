@@ -149,7 +149,8 @@ once(
     "  }",
     "  const reviewReasonCounts = {};",
     "  for (const item of candidateReviewDiagnostics) reviewReasonCounts[item.reason] = (reviewReasonCounts[item.reason] || 0) + 1;",
-    '  await env.CIEL_STATE.put("ciel:advisor:last-review-diagnostics", JSON.stringify({ at: now, technicalCandidateCount: candidates.length, processedCandidateCount: candidateReviewDiagnostics.length, proposalCount: proposalCountThisCycle, reasonCounts: reviewReasonCounts, candidates: candidateReviewDiagnostics.slice(-30) }), { expirationTtl: 86400 }).catch(() => void 0);',
+    "  const processedSymbols = new Set(candidateReviewDiagnostics.map((item) => item.symbol)).size;",
+    '  await env.CIEL_STATE.put("ciel:advisor:last-review-diagnostics", JSON.stringify({ at: now, technicalCandidateCount: candidates.length, processedCandidateCount: processedSymbols, reviewEventCount: candidateReviewDiagnostics.length, proposalCount: proposalCountThisCycle, reasonCounts: reviewReasonCounts, candidates: candidateReviewDiagnostics.slice(-30) }), { expirationTtl: 86400 }).catch(() => void 0);',
     "}"
   ].join("\n"),
   "persist per-cycle post-review diagnostics"
