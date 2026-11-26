@@ -89,13 +89,13 @@ const cacheHealthHeartbeat = [
   "      const cacheHealth = { at: now, source: \"HYPERLIQUID_FEED_DO_CACHE\", complete: coreTrendHealthSymbols.length > 0 && staleSymbols.length === 0, updatedCount: freshSymbols.length, requiredCount: coreTrendHealthSymbols.length, freshSymbols, staleSymbols, candleAgesMs, lastAttemptAt: lastAttemptAt || null, lastSuccessAt: Number(this.lastCandleSnapshotAt) || null, lastRefreshResult };",
   "      await this.env.CIEL_STATE.put(\"ciel:feed:5m-refresh-health:v1\", JSON.stringify(cacheHealth), { expirationTtl: 86400 }).catch((error) => console.error(\"5m cache-health KV write failed: \" + String(error).slice(0, 160)));",
   "    }"
-].join("\\n") + "\\n";
-source = once(
-  source,
-  "    await Promise.all(background);\\n    try {\\n      await runAdvisorCycle",
-  "    await Promise.all(background);\\n" + cacheHealthHeartbeat + "    try {\\n      await runAdvisorCycle",
-  "persist 5m in-memory cache freshness every 30 seconds"
-);
+].join("\n") + "\n";
+const sequentialRefreshMarker = "/* CIEL_SEQUENTIAL_CANDLE_REFRESH_V1 */";
+const markerAt = source.indexOf(sequentialRefreshMarker);
+const advisorTryAt = source.indexOf("    try {\n      await runAdvisorCycle", markerAt);
+if (markerAt < 0 || advisorTryAt < 0) throw new Error("Could not locate advisor cycle after sequential candle refresh");
+source = source.slice(0, advisorTryAt) + cacheHealthHeartbeat + source.slice(advisorTryAt);
+
 source = once(
   source,
   '    const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForReview, market: reviewerMarket, eventIntel, strategyStats: strategyShadowStats });',
