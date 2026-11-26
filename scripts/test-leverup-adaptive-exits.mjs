@@ -56,9 +56,9 @@ assert.equal(limitReachSamples.state.history.length, 24, "Limit Reach must retai
 // raw execution prices and must preserve the same decision and adaptive metrics.
 const decodeRaw = (value) => Number(BigInt(value || 0)) / 1e18;
 for (const scenario of [
-  { side: "LONG", entry: 100, current: 101.4, stop: 99.9, target: 110,
+  { side: "LONG", entry: 100, current: 101.4, stop: 99.9, target: 102,
     prices: [100,100.2,100.4,100.6,100.8,101,101.2,101.4], water: 101.4 },
-  { side: "SHORT", entry: 100, current: 98.6, stop: 100.1, target: 90,
+  { side: "SHORT", entry: 100, current: 98.6, stop: 100.1, target: 98,
     prices: [100,99.8,99.6,99.4,99.2,99,98.8,98.6], water: 98.6 },
 ]) {
   const sharedState = scenario.side === "LONG"
