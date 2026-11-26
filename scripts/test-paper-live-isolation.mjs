@@ -50,7 +50,8 @@ assert.ok(entryExecution.includes("paperSizing?.portfolioRiskBudgetMon"));
 const liveManager = coordinator.slice(coordinator.indexOf("export async function runLeverUpPositionManager("));
 assert.ok(liveManager.includes("sampleLimit: isLimitReachPosition ? 24 : 16, sampleIntervalMs: 45_000"), "live non-Limit-Reach exit must use paper sample count and interval");
 assert.ok(liveManager.includes("liquidityImbalance"), "live adaptive exit must use paper-equivalent fresh-book imbalance");
-assert.ok(liveManager.includes('liveTrailProfile !== "LIMIT_REACH" && fixedAction.maxHoldReached === true'), "max-hold parity must not change Limit Reach");
+assert.ok(liveManager.includes('maxHoldAdverseClose = fixedAction.maxHoldReached === true'), "paper and live must apply the same adverse max-hold close rule to Limit Reach and other strategies");
+assert.ok(!liveManager.includes('liveTrailProfile !== "LIMIT_REACH" && fixedAction.maxHoldReached === true'), "Limit Reach must not have a separate live max-hold exclusion");
 
 assert.ok(!entryExecution.includes("evaluateLeverUpPortfolioRisk("));
 assert.ok(!entryExecution.includes("maxConcurrentPositions"));
