@@ -48,7 +48,7 @@ const midDiagnostics = [];
 assert.equal(analyzeLimitReach("BTC", midrange, now, midDiagnostics), null, "mid-range candles must not trigger entries");
 assert.ok(midDiagnostics.length > 0);
 
-const stale = fixture("SHORT").map((row) => ({ ...row, close_ts_ms: row.close_ts_ms - 20 * 60_000 }));
+const stale = fixture("SHORT").map((row) => ({ ...row, open_ts_ms: row.open_ts_ms - 20 * 60_000, close_ts_ms: row.close_ts_ms - 20 * 60_000 }));
 const staleDiagnostics = [];
 assert.equal(analyzeLimitReach("BTC", stale, now, staleDiagnostics), null);
 assert.ok(staleDiagnostics.some((item) => item.reason === "LIMIT_REACH_STALE_OR_FUTURE_CANDLE"));
