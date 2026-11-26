@@ -120,7 +120,7 @@ once(
   "record directional forecast veto"
 );
 once(
-  '      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "SIGNAL_QUALITY_GATE", score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes });\n      continue;',
+  '      scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:"SIGNAL_QUALITY_GATE",score:signalQuality.score,threshold:signalQuality.threshold,flags:signalQuality.vetoes,components:signalQuality.components,forecastPenalty:signalQuality.forecastPenalty,shadowPenalty:signalQuality.shadowPenalty,premiumDirectionPenalty:signalQuality.premiumDirectionPenalty});\n      continue;',
   '      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "SIGNAL_QUALITY_GATE", score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes });\n      recordCandidateReview(candidate, "SIGNAL_QUALITY", "SIGNAL_QUALITY_GATE", { score: signalQuality.score, threshold: signalQuality.threshold, flags: signalQuality.vetoes });\n      continue;',
   "record signal-quality veto"
 );
