@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { analyzeLimitReach } from "../src/limit-reach.js";
 
 const now = 1_800_000_000_000;
@@ -87,5 +88,19 @@ const opposed = quality.evaluateSignalQuality({
 });
 assert.equal(opposed.allowed, false, "a materially opposing statistical forecast must still veto the reversal");
 assert.ok(opposed.vetoes.includes("FORECAST_STRONGLY_OPPOSES_ENTRY"));
+
+
+const breakout = fixture("SHORT");
+Object.assign(breakout[breakout.length - 2], { open_price: 101.3, high_price: 101.5, low_price: 101.2, close_price: 101.4 });
+Object.assign(breakout[breakout.length - 1], { open_price: 101.4, high_price: 101.6, low_price: 101.3, close_price: 101.5 });
+assert.equal(analyzeLimitReach("BTC", breakout, now), null, "two closes beyond resistance must invalidate a fade");
+
+const strategySource = await readFile("src/limit-reach.js", "utf8");
+assert.ok(!strategySource.includes("env.DB") && !strategySource.includes("fetch("), "strategy must consume cached candles only");
+const workerSource = await readFile("reconstructed/patched-worker.js", "utf8");
+assert.ok(workerSource.includes('import { analyzeLimitReach } from "../src/limit-reach.js"'));
+assert.ok(workerSource.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") || workerSource.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
+assert.ok(workerSource.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'));
+assert.ok(workerSource.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side :'));
 
 console.log("PASS: causal Limit Reach zones, independent retests, edge rejection, breakout invalidation, risk/reward and signal-quality integration.");
