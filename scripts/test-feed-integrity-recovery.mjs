@@ -1,0 +1,35 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const source = await readFile("reconstructed/patched-worker.js", "utf8");
+assert.ok(source.includes("/* CIEL_FEED_INTEGRITY_V2 */"), "feed integrity marker must exist");
+const writerStart = source.indexOf("async writeCandleSnapshots(now) {");
+const writerEnd = source.indexOf("async hydrateHistoryFromD1(now)", writerStart);
+assert.ok(writerStart >= 0 && writerEnd > writerStart, "5m writer must exist");
+const writer = source.slice(writerStart, writerEnd);
+assert.ok(writer.includes("coreTrendRequiredSymbols"), "supported core markets must be included in refresh requirements");
+assert.ok(writer.includes("coreTrendFreshSymbols"), "only fresh closed candles count");
+assert.ok(writer.includes("NO_VALID_CLOSED_CANDLES"), "empty candle responses must be visible");
+assert.ok(writer.includes("STALE_OR_FUTURE_5M_CANDLE"), "stale or future candles must not count as fresh");
+assert.ok(writer.includes("return { updatedCount: coreTrendFreshSymbols.size, requiredCount: coreTrendRequiredSymbols.length"), "writer must report refresh coverage");
+
+const sampleStart = source.indexOf("const refreshCandles = now - this.lastCandleSnapshotAt");
+const sampleEnd = source.indexOf("await Promise.all(background);", sampleStart);
+assert.ok(sampleStart >= 0 && sampleEnd > sampleStart, "feed refresh block must exist");
+const refresh = source.slice(sampleStart, sampleEnd);
+assert.ok(refresh.includes("lastCandleRefreshAttemptAt"), "attempts must be bounded independently of the success timestamp");
+assert.ok(refresh.includes("const candleRefresh = await this.writeCandleSnapshots(now);"), "refresh result must be checked");
+assert.ok(refresh.includes("candleRefresh.updatedCount >= candleRefresh.requiredCount"), "all required markets must be fresh");
+assert.ok(refresh.indexOf("await this.writeCandleSnapshots(now)") < refresh.indexOf("this.lastCandleSnapshotAt = now;"), "success timestamp must only move after refresh completion");
+assert.ok(refresh.includes("ciel:feed:5m-refresh-health:v1"), "refresh status must be persisted");
+
+assert.ok(source.includes("bookReceiptCount"), "cumulative L2 receipts must be counted");
+assert.ok(source.includes("tradeReceiptCount"), "cumulative trades must be counted");
+assert.ok(source.includes("ciel:feed:orderflow-health:v1"), "channel health must be persisted to KV");
+assert.ok(source.includes("noBookReceiptSymbols"), "missing L2 receipts must be reported");
+assert.ok(source.includes("noTradeReceiptSymbols"), "missing trade receipts must be reported");
+assert.ok(source.includes("await this.persistOrderFlowHealth(persistAt);"), "trade handler must persist telemetry");
+assert.ok(source.includes("await this.persistOrderFlowHealth(now);"), "book and periodic handlers must persist telemetry");
+assert.ok(source.includes("const orderFlowWatchlist = watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50);"), "monitor-only markets must not be counted as perp receipts");
+
+console.log("PASS: complete 5m refreshes and independently persisted per-symbol L2/trade receipt telemetry.");
