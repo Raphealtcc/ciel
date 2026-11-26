@@ -30,8 +30,8 @@ once(
   "record symbol review cooldown"
 );
 once(
-  '      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "REPEATED_SETUP_SUPPRESSED", ageMinutes: Math.round(duplicateDecision.ageMs / 6e4), entryDisplacementPct: Number(duplicateDecision.displacementPct.toFixed(3)) });\n      continue;',
-  '      const duplicateDetails = { ageMinutes: Math.round(duplicateDecision.ageMs / 6e4), entryDisplacementPct: Number(duplicateDecision.displacementPct.toFixed(3)) };\n      scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "REPEATED_SETUP_SUPPRESSED", ...duplicateDetails });\n      recordCandidateReview(candidate, "DUPLICATE", "REPEATED_SETUP_SUPPRESSED", duplicateDetails);\n      continue;',
+  '      scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:"REPEATED_SETUP_SUPPRESSED",ageMinutes:Math.round(duplicateDecision.ageMs/60000),entryDisplacementPct:Number(duplicateDecision.displacementPct.toFixed(3))});\\n      continue;',
+  '      const duplicateDetails = { ageMinutes: Math.round(duplicateDecision.ageMs / 60000), entryDisplacementPct: Number(duplicateDecision.displacementPct.toFixed(3)) };\\n      scanDiagnostics.push({symbol:candidate.symbol,strategy:candidate.strategy,reason:"REPEATED_SETUP_SUPPRESSED",...duplicateDetails});\\n      recordCandidateReview(candidate, "DUPLICATE", "REPEATED_SETUP_SUPPRESSED", duplicateDetails);\\n      continue;',
   "record duplicate suppression"
 );
 once(
