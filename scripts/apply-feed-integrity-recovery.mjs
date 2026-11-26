@@ -28,7 +28,7 @@ writer = once(writer, '    if (coreTrendUpdated) await this.state.storage.put("c
 source = source.slice(0, writerStart) + writer + source.slice(writerEnd);
 
 const refreshBefore = ["        if (refreshCandles) {","          this.lastCandleSnapshotAt = now;",'          await this.state.storage.put("lastCandleSnapshotAt", now);',"          await this.writeCandleSnapshots(now);","        }"].join("\n");
-const refreshAfter = ["        if (refreshCandles) {",'          const lastAttemptAt = Number(await this.state.storage.get("lastCandleRefreshAttemptAt") || 0);',"          if (now - lastAttemptAt >= 60e3) {",'            await this.state.storage.put("lastCandleRefreshAttemptAt", now);',"            const candleRefresh = await this.writeCandleSnapshots(now);","            const complete = Boolean(candleRefresh && candleRefresh.requiredCount > 0 && candleRefresh.updatedCount >= candleRefresh.requiredCount);",'            const refreshHealth = { at: now, complete, ...candleRefresh };','            await this.env.CIEL_STATE.put("ciel:feed:5m-refresh-health:v1", JSON.stringify(refreshHealth), { expirationTtl: 86400 }).catch(() => void 0);',"            if (complete) {","              this.lastCandleSnapshotAt = now;",'              await this.state.storage.put("lastCandleSnapshotAt", now);',"            } else {",'              console.warn("CIEL 5m candle refresh incomplete; success timestamp held and retry remains scheduled: " + JSON.stringify(refreshHealth));',"            }","          }","        }"].join("\n");
+const refreshAfter = ["        if (refreshCandles) {",'          const lastAttemptAt = Number(await this.state.storage.get("lastCandleRefreshAttemptAt") || 0);',"          if (now - lastAttemptAt >= 60e3) {",'            await this.state.storage.put("lastCandleRefreshAttemptAt", now);',"            const candleRefresh = await this.writeCandleSnapshots(now);","            const complete = Boolean(candleRefresh && candleRefresh.requiredCount > 0 && candleRefresh.updatedCount >= candleRefresh.requiredCount);",'            const refreshHealth = { at: now, complete, ...candleRefresh };','            await this.state.storage.put("lastCandleRefreshResult", refreshHealth).catch(() => void 0);\n            await this.env.CIEL_STATE.put("ciel:feed:5m-refresh-health:v1", JSON.stringify(refreshHealth), { expirationTtl: 86400 }).catch(() => void 0);',"            if (complete) {","              this.lastCandleSnapshotAt = now;",'              await this.state.storage.put("lastCandleSnapshotAt", now);',"            } else {",'              console.warn("CIEL 5m candle refresh incomplete; success timestamp held and retry remains scheduled: " + JSON.stringify(refreshHealth));',"            }","          }","        }"].join("\n");
 source = once(source, refreshBefore, refreshAfter, "hold 5m success timestamp until all symbols refresh");
 
 source = once(source, "  next.lastBookAt = Number(snapshot?.ts_ms) || now;\n  next.bookEvents = pruneEvents", "  next.lastBookAt = Number(snapshot?.ts_ms) || now;\n  next.bookReceiptCount = Math.max(0, Number(next.bookReceiptCount) || 0) + 1;\n  next.bookEvents = pruneEvents", "count accepted book receipts");
@@ -58,6 +58,33 @@ source = once(source, "    const orderFlowBySymbol = {};\n    for (const symbol 
 source = once(source, '      orderFlowBySymbol[symbol] = { status: flow.status, bookEvents: Number(flow.bookEvents || 0), tradeCount: Number(flow.tradeCount || 0), asOf: flow.asOf || null };', '      orderFlowBySymbol[symbol] = { status: flow.status, bookEvents: Number(flow.bookEvents || 0), tradeCount: Number(flow.tradeCount || 0), bookReceipts: Number(flow.bookReceipts || 0), tradeReceipts: Number(flow.tradeReceipts || 0), lastBookAt: flow.lastBookAt || null, lastTradeAt: flow.lastTradeAt || null, bookAgeMs: flow.bookAgeMs ?? null, tradeAgeMs: flow.tradeAgeMs ?? null, asOf: flow.asOf || null };', "add receipts to snapshot");
 source = once(source, "orderFlowSummary = { monitoredSymbols: watchlist.length,", "orderFlowSummary = { monitoredSymbols: orderFlowWatchlist.length,", "perpetual market count");
 source = once(source, 'orderFlowSummary = { monitoredSymbols: orderFlowWatchlist.length, freshSymbols: orderFlowRows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: orderFlowRows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => ["STALE", "UNAVAILABLE"].includes(orderFlowBySymbol[symbol].status)), noBookEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => symbol.bookEvents === 0), noTradeEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => symbol.tradeCount === 0), bySymbol: orderFlowBySymbol };', 'orderFlowSummary = { monitoredSymbols: orderFlowWatchlist.length, freshSymbols: orderFlowRows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: orderFlowRows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => ["STALE", "UNAVAILABLE"].includes(orderFlowBySymbol[symbol].status)), noBookEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => symbol.bookReceipts === 0), noTradeEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => symbol.tradeReceipts === 0), bySymbol: orderFlowBySymbol };', "show missing subscriptions even when rolling windows are empty");
+
+const cacheHealthHeartbeat = [
+  "    if (now - Number(this.lastCandleHealthPersistAt || 0) >= 30e3) {",
+  "      this.lastCandleHealthPersistAt = now;",
+  "      const coreTrendHealthSymbols = [\"BTC\",\"ETH\",\"SOL\",\"BNB\",\"HYPE\",\"XRP\",\"ONDO\",\"KPEPE\",\"TRX\",\"AAVE\",\"ADA\",\"DOGE\",\"LINK\",\"PUMP\",\"SEI\",\"SUI\",\"UNI\",\"VIRTUAL\"].filter((symbol) => Number(this.latest[symbol]) > 0);",
+  "      const candleAgesMs = {};",
+  "      const freshSymbols = [];",
+  "      for (const symbol of coreTrendHealthSymbols) {",
+  "        const rows = Array.isArray(this.coreTrendCandles[symbol]) ? this.coreTrendCandles[symbol] : [];",
+  "        const latest = rows[rows.length - 1];",
+  "        const ageMs = latest ? now - Number(latest.close_ts_ms || 0) : null;",
+  "        candleAgesMs[symbol] = ageMs;",
+  "        if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 6 * 60e3) freshSymbols.push(symbol);",
+  "      }",
+  "      const staleSymbols = coreTrendHealthSymbols.filter((symbol) => !freshSymbols.includes(symbol));",
+  "      const lastAttemptAt = Number(await this.state.storage.get(\"lastCandleRefreshAttemptAt\") || 0);",
+  "      const lastRefreshResult = await this.state.storage.get(\"lastCandleRefreshResult\").catch(() => null);",
+  "      const cacheHealth = { at: now, source: \"HYPERLIQUID_FEED_DO_CACHE\", complete: coreTrendHealthSymbols.length > 0 && staleSymbols.length === 0, updatedCount: freshSymbols.length, requiredCount: coreTrendHealthSymbols.length, freshSymbols, staleSymbols, candleAgesMs, lastAttemptAt: lastAttemptAt || null, lastSuccessAt: Number(this.lastCandleSnapshotAt) || null, lastRefreshResult };",
+  "      await this.env.CIEL_STATE.put(\"ciel:feed:5m-refresh-health:v1\", JSON.stringify(cacheHealth), { expirationTtl: 86400 }).catch((error) => console.error(\"5m cache-health KV write failed: \" + String(error).slice(0, 160)));",
+  "    }"
+].join("\\n") + "\\n";
+source = once(
+  source,
+  "    await Promise.all(background);\\n    try {\\n      await runAdvisorCycle",
+  "    await Promise.all(background);\\n" + cacheHealthHeartbeat + "    try {\\n      await runAdvisorCycle",
+  "persist 5m in-memory cache freshness every 30 seconds"
+);
 source = once(
   source,
   '    const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForReview, market: reviewerMarket, eventIntel, strategyStats: strategyShadowStats });',
