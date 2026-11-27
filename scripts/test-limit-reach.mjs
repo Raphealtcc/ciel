@@ -9,9 +9,9 @@ function fixture5m(side = "SHORT") {
   const highs = new Set([30, 80, 130, 180, 230]);
   const lows = new Set([55, 105, 155, 205, 255]);
   for (let i = 0; i < 288; i++) {
-    let open = 100, high = 100.12, low = 99.88, close = 100;
-    if (highs.has(i)) { open = 100.7; high = 101; low = 100.3; close = 100.5; }
-    if (lows.has(i)) { open = 99.3; high = 99.7; low = 99; close = 99.5; }
+    let open = 100.25, high = 100.35, low = 100.15, close = 100.25;
+    if (highs.has(i)) { open = 100.42; high = 100.5; low = 100.26; close = 100.3; }
+    if (lows.has(i)) { open = 99.62; high = 99.74; low = 99.5; close = 99.7; }
     rows.push({
       open_ts_ms: now - (288 - i) * 300_000,
       close_ts_ms: now - (287 - i) * 300_000 - 30_000,
@@ -19,19 +19,22 @@ function fixture5m(side = "SHORT") {
     });
   }
   const last = rows[rows.length - 1];
-  if (side === "SHORT") Object.assign(last, { open_price: 100.95, high_price: 101.15, low_price: 100.6, close_price: 100.75 });
-  else Object.assign(last, { open_price: 99.05, high_price: 99.4, low_price: 98.85, close_price: 99.25 });
+  if (side === "SHORT") Object.assign(last, { open_price: 100.48, high_price: 100.55, low_price: 100.35, close_price: 100.4 });
+  else Object.assign(last, { open_price: 99.52, high_price: 99.65, low_price: 99.45, close_price: 99.6 });
   return rows;
 }
 
-function fixture1m(side = "SHORT") {
+function fixture1m(side = "SHORT", delayedTouch = false) {
   const rows = [];
   const highs = new Set([20, 60, 100, 140, 180, 220]);
   const lows = new Set([40, 80, 120, 160, 200]);
+  const interiorLows = new Set([30, 70, 110, 150, 190, 230]);
   for (let i = 0; i < 240; i++) {
-    let open = 100, high = 100.08, low = 99.92, close = 100;
-    if (highs.has(i)) { open = 100.7; high = 101; low = 100.3; close = 100.5; }
-    if (lows.has(i)) { open = 99.3; high = 99.7; low = 99; close = 99.5; }
+    let open = 100.25, high = 100.32, low = 100.18, close = 100.25;
+    if (highs.has(i)) { open = 100.42; high = 100.5; low = 100.26; close = 100.3; }
+    if (lows.has(i)) { open = 99.62; high = 99.74; low = 99.5; close = 99.7; }
+    // Frequent interior lows must not displace the outer repeated range floor.
+    if (interiorLows.has(i)) { open = 100.05; high = 100.12; low = 99.95; close = 100.04; }
     rows.push({
       open_ts_ms: now - (240 - i) * 60_000,
       close_ts_ms: now - (239 - i) * 60_000 - 30_000,
@@ -39,8 +42,15 @@ function fixture1m(side = "SHORT") {
     });
   }
   const last = rows.at(-1);
-  if (side === "SHORT") Object.assign(last, { open_price: 100.95, high_price: 101.15, low_price: 100.6, close_price: 100.75 });
-  else Object.assign(last, { open_price: 99.05, high_price: 99.4, low_price: 98.85, close_price: 99.25 });
+  if (side === "SHORT" && delayedTouch) {
+    Object.assign(rows.at(-3), { open_price: 100.4, high_price: 100.56, low_price: 100.28, close_price: 100.48 });
+    Object.assign(rows.at(-2), { open_price: 100.48, high_price: 100.51, low_price: 100.34, close_price: 100.44 });
+    Object.assign(last, { open_price: 100.44, high_price: 100.46, low_price: 100.3, close_price: 100.38 });
+  } else if (side === "SHORT") {
+    Object.assign(last, { open_price: 100.48, high_price: 100.55, low_price: 100.35, close_price: 100.4 });
+  } else {
+    Object.assign(last, { open_price: 99.52, high_price: 99.65, low_price: 99.45, close_price: 99.6 });
+  }
   return rows;
 }
 
@@ -52,7 +62,17 @@ assert.equal(minuteShort.entryTimeframe, "1m");
 assert.equal(minuteShort.scoreModel, "limit-reach-four-hour-micro-range-v4");
 assert.ok(minuteShort.stopPrice > fixture1m("SHORT").at(-1).high_price, "SHORT stop must sit beyond the 1m rejection wick");
 assert.ok(minuteShort.targetPct / minuteShort.stopPct >= 1.45);
+assert.ok(minuteShort.rangeGapPct >= 0.005, "selected range edges must be materially separated");
+assert.ok(minuteShort.zones.support.level <= 99.7, "outer repeated support must be selected instead of the frequent interior 99.95 pivots");
+assert.equal(minuteShort.targetSource, "OPPOSING_REPEATED_RANGE_EDGE");
 assert.equal(minuteShortDiagnostics.length, 0);
+
+const delayedTouchDiagnostics = [];
+const delayedTouch = analyzeLimitReach("ETH", fixture5m("SHORT"), now, delayedTouchDiagnostics, fixture1m("SHORT", true));
+assert.ok(delayedTouch, "an edge touch in the previous three closed 1m candles followed by rejection should be actionable");
+assert.equal(delayedTouch.side, "SHORT");
+assert.equal(delayedTouch.entryTimeframe, "1m");
+assert.equal(delayedTouchDiagnostics.length, 0);
 
 const minuteLongDiagnostics = [];
 const minuteLong = analyzeLimitReach("ETH", fixture5m("LONG"), now, minuteLongDiagnostics, fixture1m("LONG"));
@@ -127,4 +147,4 @@ assert.equal(analyzeLimitReach("ETH",stale5m,now,stale5mDiagnostics),null);
 
 const strategySource = await readFile("src/limit-reach.js", "utf8");
 assert.ok(!strategySource.includes("env.DB") && !strategySource.includes("fetch("));
-console.log("PASS: Limit Reach v4 uses four-hour 1m repeated edges and 1m rejection timing while preserving 5m fallback and all existing risk/quality gates.");
+console.log("PASS: Limit Reach v4 selects distinct local range edges, times 1m rejection across three closed bars, preserves 5m fallback and retains all quality/risk gates.");
