@@ -177,9 +177,9 @@ assert.ok(paperPatch.includes("resolveAdaptivePositionProfile") && paperPatch.in
 assert.ok(paperPatch.includes("t.exitDiagnostics=exitDiagnostics"));
 assert.ok(paperPatch.includes("exitPrice:exit,entryPrice:entry,exitDiagnostics"),"close notification records must carry the persisted exit diagnostics");
 assert.ok(paperPatch.includes("peak favourable"));
-assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
-assert.ok(paperPatch.includes('liquidityImbalance:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?false:imbalance'));
-assert.ok(paperPatch.includes('sampleLimit:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?24:16'));
+assert.ok(paperPatch.includes("targetPrice:managementProfile===\\\"LIMIT_REACH\\\"?(Number(t.targetPrice)||0):0"));
+assert.ok(paperPatch.includes('liquidityImbalance:managementProfile===\\\"LIMIT_REACH\\\"?false:imbalance'));
+assert.ok(paperPatch.includes('sampleLimit:managementProfile===\\\"LIMIT_REACH\\\"?24:managementProfile===\\\"SCALP\\\"?12:16'));
 assert.ok(coordinator.includes('maxHoldAdverseClose = fixedAction.maxHoldReached === true'));
 assert.ok(coordinator.includes('maxHoldReviewAtMs: now + 60 * 60_000'));
 assert.ok(coordinator.includes('nextPositionActionIntentId(db, baseSignalId)'));
