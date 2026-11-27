@@ -69,6 +69,38 @@ const askRises = appendBookFlowSnapshot(askBase, {
 }, now);
 assert.equal(askRises.bookEvents.at(-1).ofi, 10);
 
+
+const depthRows = (mid, side, scale = 1) => Array.from({length:20}, (_, i) => {
+  const price = side === "BID" ? mid * (1 - (i + 1) * 0.0005) : mid * (1 + (i + 1) * 0.0005);
+  const size = i === 2 ? 40 * scale : (1 + i * 0.1) * scale;
+  return { price, size, orders: i === 2 ? 12 : 2 };
+});
+let depthFlow = {};
+for (let i = 0; i < 8; i++) {
+  const t = now - 35000 + i * 5000;
+  const mid = 100 + i * 0.001;
+  depthFlow = appendBookFlowSnapshot(depthFlow, {
+    ts_ms: t, best_bid: mid - 0.01, best_ask: mid + 0.01,
+    bid_size: 12 + i, ask_size: 8,
+    depth_bids: depthRows(mid, "BID", i < 3 ? 1 : 1.2),
+    depth_asks: depthRows(mid, "ASK", 1),
+  }, t);
+}
+const depthTrades = Array.from({length:12}, (_,i) => ({
+  coin:"BTC", side:"A", px:"100", sz:"1", time:now-25000+i*1500, tid:300+i,
+}));
+depthFlow = appendTradeFlowEvents(depthFlow, depthTrades, now);
+const depthSummary = summarizePersistentOrderFlow(depthFlow, now);
+assert.ok(depthSummary.bookEvents >= 4, "5-second book snapshots must produce OFI events");
+assert.equal(depthSummary.liquidityMap.status, "READY");
+assert.ok(Number.isFinite(depthSummary.liquidityMap.depthImbalance25Bps));
+assert.ok(depthSummary.liquidityMap.nearestBidWall, "a three-times-median bid wall must be identified");
+assert.ok(Number.isFinite(depthSummary.liquidityMap.bidDepthChange25BpsPct));
+assert.equal(depthSummary.liquidityMap.absorptionCandidate, "BID_ABSORPTION_CANDIDATE");
+assert.ok(depthFlow.depthEvents.length <= 24, "depth snapshots must remain bounded");
+const noDepth = summarizePersistentOrderFlow(flow, now);
+assert.equal(noDepth.liquidityMap.status, "INSUFFICIENT");
+
 assert.equal(summarizePersistentOrderFlow(null, now).status, "UNAVAILABLE");
 const stale = summarizePersistentOrderFlow(flow, now + 60000);
 assert.equal(stale.status, "STALE");
@@ -95,4 +127,4 @@ assert.ok(worker.includes("if (Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]) >= 50
 assert.ok(worker.includes("marketBreadth"));
 assert.ok(worker.includes("orderFlow"));
 assert.ok(worker.includes("research only"));
-console.log("PASS: cross-asset breadth and persistent OFI/trade-flow are computed independently, shown as research-only context, and do not gate entries.");
+console.log("PASS: cross-asset breadth, 5-second OFI, 20-level liquidity summaries, walls and absorption heuristics remain research-only and do not gate entries.");

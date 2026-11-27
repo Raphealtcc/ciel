@@ -88,7 +88,8 @@ once(reviewerAnchor, reviewerReplacement, "attach independent breadth and order-
 const telegramAnchor = '"Signal quality: " + Number(s?.signalQualityScore || 0) + "/100 evidence score, not win probability",';
 const telegramReplacement = `"Signal quality: " + Number(s?.signalQualityScore || 0) + "/100 evidence score, not win probability",
 "Market breadth (research only): " + (s?.marketBreadth?.status === "READY" ? Number(s.marketBreadth.up5Pct).toFixed(0) + "% up 5m / " + Number(s.marketBreadth.up15Pct).toFixed(0) + "% up 15m (n=" + s.marketBreadth.n15 + ")" : "insufficient cross-asset history"),
-"Persistent flow (research only): " + (s?.orderFlow?.status || "INSUFFICIENT") + (s?.orderFlow?.direction ? " " + s.orderFlow.direction : ""),`;
+"Persistent flow (research only): " + (s?.orderFlow?.status || "INSUFFICIENT") + (s?.orderFlow?.direction ? " " + s.orderFlow.direction : ""),
+"Liquidity map (research only): " + (s?.orderFlow?.liquidityMap?.status === "READY" ? "25bp imbalance " + Number((s.orderFlow.liquidityMap.depthImbalance25Bps || 0) * 100).toFixed(0) + "%; bid wall " + (s.orderFlow.liquidityMap.nearestBidWall ? Number(s.orderFlow.liquidityMap.nearestBidWall.distanceBps).toFixed(1) + "bp" : "none") + "; ask wall " + (s.orderFlow.liquidityMap.nearestAskWall ? Number(s.orderFlow.liquidityMap.nearestAskWall.distanceBps).toFixed(1) + "bp" : "none") + "; " + s.orderFlow.liquidityMap.absorptionCandidate : "insufficient depth history"),`;
 once(telegramAnchor, telegramReplacement, "show the two shadow research measurements without changing entry eligibility");
 
 
@@ -109,7 +110,7 @@ once(
 );
 once(
   '    const bookCount = Object.keys(orderBooks).length;\n    return {',
-  '    const bookCount = Object.keys(orderBooks).length;\n    const orderFlowBySymbol = {};\n    for (const symbol of watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50)) {\n      const flow = summarizePersistentOrderFlow(this.orderFlow[symbol], now);\n      orderFlowBySymbol[symbol] = { status: flow.status, bookEvents: Number(flow.bookEvents || 0), tradeCount: Number(flow.tradeCount || 0), asOf: flow.asOf || null };\n    }\n    const flowRows = Object.values(orderFlowBySymbol);\n    const orderFlowSummary = { monitoredSymbols: watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50).length, freshSymbols: flowRows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: flowRows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => ["STALE", "UNAVAILABLE"].includes(orderFlowBySymbol[symbol].status)), noBookEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => orderFlowBySymbol[symbol].bookEvents === 0), noTradeEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => orderFlowBySymbol[symbol].tradeCount === 0), bySymbol: orderFlowBySymbol };\n    return {',
+  '    const bookCount = Object.keys(orderBooks).length;\n    const orderFlowBySymbol = {};\n    for (const symbol of watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50)) {\n      const flow = summarizePersistentOrderFlow(this.orderFlow[symbol], now);\n      orderFlowBySymbol[symbol] = { status: flow.status, bookEvents: Number(flow.bookEvents || 0), tradeCount: Number(flow.tradeCount || 0), asOf: flow.asOf || null, liquidityMap: flow.liquidityMap ? { status: flow.liquidityMap.status, depthImbalance25Bps: flow.liquidityMap.depthImbalance25Bps, nearestBidWall: flow.liquidityMap.nearestBidWall, nearestAskWall: flow.liquidityMap.nearestAskWall, absorptionCandidate: flow.liquidityMap.absorptionCandidate } : null };\n    }\n    const flowRows = Object.values(orderFlowBySymbol);\n    const orderFlowSummary = { monitoredSymbols: watchlist.filter((asset) => Number(LEVERUP_MARKET_MAX_LEVERAGE[asset]) >= 50).length, freshSymbols: flowRows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: flowRows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => ["STALE", "UNAVAILABLE"].includes(orderFlowBySymbol[symbol].status)), noBookEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => orderFlowBySymbol[symbol].bookEvents === 0), noTradeEventsSymbols: Object.keys(orderFlowBySymbol).filter((symbol) => orderFlowBySymbol[symbol].tradeCount === 0), bySymbol: orderFlowBySymbol };\n    return {',
   "publish per-market order-flow health summary",
 );
 once(
@@ -121,6 +122,12 @@ once(
   "bookCount: Number(feed.payload?.bookCount || 0) }, paper:",
   "bookCount: Number(feed.payload?.bookCount || 0), orderFlow: feed.payload?.orderFlowSummary || null }, paper:",
   "include order-flow telemetry in protected diagnostics",
+);
+
+once(
+  "        spread_bps: spreadBps\n      };",
+  "        spread_bps: spreadBps,\n        depth_bids: levels[0].slice(0, 20).map(parseLevel).filter((level) => level && level.price > 0 && level.size >= 0),\n        depth_asks: levels[1].slice(0, 20).map(parseLevel).filter((level) => level && level.price > 0 && level.size >= 0)\n      };",
+  "retain up to 20 aggregated bid and ask levels for bounded liquidity-map analytics"
 );
 
 await writeFile(file, source);

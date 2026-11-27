@@ -20,15 +20,25 @@ This is watchlist breadth, not total-market breadth. The watchlist composition a
 
 ## 2. Persistent order-flow confirmation
 
-- Subscribes to Hyperliquid L2 book and public trade streams for BTC, ETH, and SOL only.
+- Subscribes to Hyperliquid L2 book and public trade streams for supported watchlist markets (the current configured set is 18 symbols, filtered by existing market leverage support).
 - Computes best-quote order-flow imbalance from consecutive snapshots using bid/ask price and size changes.
 - Separately computes signed trade notional from buyer/seller aggressor side.
-- Summarizes the latest 30 seconds, requiring at least eight book events, five trades, two active 10-second buckets, agreement across the bucket signs, and minimum normalized book/trade imbalance.
+- Summarizes the latest 30 seconds, requiring at least four book events, five trades, two active 10-second buckets, agreement across the bucket signs, and minimum normalized book/trade imbalance. Consecutive snapshots up to 15 seconds apart may form an OFI event.
 - Labels the result PERSISTENT, MIXED, INSUFFICIENT, or STALE.
-- Keeps a bounded rolling event buffer in the existing Durable Object storage. It does not write every snapshot to D1.
+- Keeps bounded rolling OFI/trade events and five-second sampled depth aggregates in the existing Durable Object storage. It does not retain the raw 20-level snapshots or write every update to D1.
 - If the Hyperliquid feed is disabled under the existing live-mode separation, this feature is unavailable rather than substituting LeverUp execution prices or pretending the stream is active.
 
 This is a top-quote OFI proxy, not full-depth queue reconstruction, L4 order tracking, cancellation classification, or proof of informed trading. It can be spoofed and it decays quickly.
+
+## 3. Full-depth liquidity map (shadow-only)
+
+- Reads the 20 aggregated bid and ask levels supplied by the existing `l2Book` stream for supported watchlist markets.
+- Stores only depth aggregates, not raw book snapshots: bid/ask notional within 10 and 25 basis points, depth imbalance, nearest unusually large displayed level, and 30-second sampled displayed-depth changes.
+- A displayed wall is a same-side level at least three times the median notional of the observed levels within 25 basis points. This is a relative heuristic, not a support/resistance guarantee.
+- An absorption candidate requires aggressive trade imbalance while mid-price stays nearly flat and displayed depth on the opposing side remains largely present. It is a candidate label, not evidence of a particular participant or intent.
+- Full-depth summaries are sampled at most once every five seconds per market and retained in a bounded 60-second ring. The implementation does not write each book update to D1.
+- Displayed depth can be cancelled, executed, or repriced. A depth decrease alone cannot identify which occurred. The feed is aggregated L2, not individual order-level/L4 data.
+- All metrics remain research-only. They do not add entry vetoes, score bonuses, paper/live gates, or change execution behavior.
 
 ## Validation protocol before using either feature as a gate
 
