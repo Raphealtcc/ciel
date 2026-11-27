@@ -112,6 +112,7 @@ function buildZones(pivots, atr, currentPrice, latestIndex, options = {}) {
       lastIndex,
       recencyBars,
       tolerance,
+      timeframe: options.timeframe || null,
       active: points.length >= minimumReactions && recencyBars <= maxRecencyBars,
     };
   }).filter((zone) => zone.active);
@@ -213,6 +214,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     minSeparationBars: 6,
     maxRecencyBars: 288,
     maxDistancePct: 0.04,
+    timeframe: "5m",
   });
   const oneZones = useOneMinute
     ? discoverZones(oneCandles, atrOne, currentPrice, {
@@ -222,6 +224,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
         minSeparationBars: 8,
         maxRecencyBars: 240,
         maxDistancePct: 0.025,
+        timeframe: "1m",
       })
     : { highs: [], lows: [], pivotHighs: 0, pivotLows: 0 };
 
@@ -372,7 +375,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     mode: "TREND_HOLD",
     holdMinutes: 180,
     entryTimeframe: useOneMinute ? "1m" : "5m",
-    zoneTimeframe: useOneMinute && (signalZone.recencyBars <= 240) ? "1m" : "5m",
+    zoneTimeframe: signalZone.timeframe || "5m",
     targetZonePrice: targetPrice,
     targetSource,
     stopAnchorPrice,
