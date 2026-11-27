@@ -189,7 +189,19 @@ assert.ok(noEntryDiagnostics.length>0);
 
 const stale5m = fixture5m("SHORT").map(row=>({...row,open_ts_ms:row.open_ts_ms-20*60_000,close_ts_ms:row.close_ts_ms-20*60_000}));
 const stale5mDiagnostics=[];
-assert.equal(analyzeLimitReach("ETH",stale5m,now,stale5mDiagnostics),null);
+assert.equal(analyzeLimitReach("ETH",stale5m,now,stale5mDiagnostics),null,
+  "stale 5m data without fresh 1m structure must still be rejected");
+
+const staleFiveFreshMinuteDiagnostics = [];
+const staleFiveFreshMinute = analyzeLimitReach("ETH", stale5m, now, staleFiveFreshMinuteDiagnostics, fixture1m("SHORT"));
+assert.ok(staleFiveFreshMinute, "fresh 1m range history should remain actionable when the 5m context has gone stale");
+assert.equal(staleFiveFreshMinute.entryTimeframe, "1m");
+assert.equal(staleFiveFreshMinuteDiagnostics.length, 0);
+
+const staleFiveShortMinute = fixture1m("SHORT").slice(-120);
+const staleFiveShortMinuteDiagnostics = [];
+assert.equal(analyzeLimitReach("ETH", stale5m, now, staleFiveShortMinuteDiagnostics, staleFiveShortMinute), null,
+  "less than three hours of 1m history must not replace stale 5m structure");
 
 const strategySource = await readFile("src/limit-reach.js", "utf8");
 assert.ok(!strategySource.includes("env.DB") && !strategySource.includes("fetch("));
@@ -202,6 +214,8 @@ assert.ok(strategySource.includes("minimumReactions: 2"));
 assert.ok(strategySource.includes("minimumAnchorReactions = Number(options.minimumAnchorReactions ?? 3)"));
 assert.ok(strategySource.includes("minimumTargetReactions = Number(options.minimumTargetReactions ?? 2)"));
 assert.ok(strategySource.includes("rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt"));
+assert.ok(strategySource.includes("oneMinuteStructureReady = useOneMinute && oneCandles.length >= 180"));
+assert.ok(strategySource.includes("const fiveZones = fiveMinuteReady"));
 assert.ok(strategySource.includes("LIMIT_REACH_NO_VALID_PAIRED_RANGE"));
 assert.ok(!strategySource.includes("ATR_RISK_PROJECTION"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close < candle.open)"));

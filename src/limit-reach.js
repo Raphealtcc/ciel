@@ -272,38 +272,54 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   };
 
   const candles = normalizeCandles(rows, Number(now));
-  if (candles.length < 72) {
-    return reject("LIMIT_REACH_INSUFFICIENT_CLOSED_5M_HISTORY", { closedBars: candles.length, minimumBars: 72 });
-  }
-  const lastFive = candles[candles.length - 1];
-  const fiveAgeMs = Number(now) - lastFive.closeAt;
-  if (fiveAgeMs < 0 || fiveAgeMs > 7 * 60_000) {
-    return reject("LIMIT_REACH_STALE_OR_FUTURE_5M_CANDLE", { candleAgeMs: fiveAgeMs });
-  }
-  const atrFive = calculateAtr(candles);
-  if (!(atrFive > 0 && lastFive.close > 0)) return reject("LIMIT_REACH_5M_ATR_UNAVAILABLE", { atr: atrFive, lastClose: lastFive.close });
-
   const oneCandles = normalizeCandles(entryRows, Number(now)).slice(-240);
   const lastOne = oneCandles[oneCandles.length - 1] || null;
   const oneAgeMs = lastOne ? Number(now) - lastOne.closeAt : Infinity;
   const oneMinuteReady = oneCandles.length >= 48 && oneAgeMs >= 0 && oneAgeMs <= 2 * 60_000;
   const atrOne = oneMinuteReady ? calculateAtr(oneCandles) : 0;
   const useOneMinute = oneMinuteReady && atrOne > 0;
+
+  const lastFive = candles[candles.length - 1] || null;
+  const fiveAgeMs = lastFive ? Number(now) - lastFive.closeAt : Infinity;
+  const atrFive = candles.length >= 2 ? calculateAtr(candles) : 0;
+  const fiveMinuteReady = candles.length >= 72 && fiveAgeMs >= 0 &&
+    fiveAgeMs <= 7 * 60_000 && atrFive > 0 && Number(lastFive?.close) > 0;
+  // A delayed 5m context must not veto a fresh 1m range. Require three hours
+  // of 1m bars before using it as the sole structure source.
+  const oneMinuteStructureReady = useOneMinute && oneCandles.length >= 180;
+  if (!fiveMinuteReady && !oneMinuteStructureReady) {
+    const reason = candles.length < 72
+      ? "LIMIT_REACH_INSUFFICIENT_CLOSED_5M_HISTORY"
+      : fiveAgeMs < 0 || fiveAgeMs > 7 * 60_000
+        ? "LIMIT_REACH_STALE_OR_FUTURE_5M_CANDLE"
+        : "LIMIT_REACH_5M_ATR_UNAVAILABLE";
+    return reject(reason, {
+      closedBars: candles.length,
+      minimumBars: 72,
+      candleAgeMs: fiveAgeMs,
+      oneMinuteHistory: oneCandles.length,
+      oneMinuteAgeMs: Number.isFinite(oneAgeMs) ? oneAgeMs : null,
+      oneMinuteStructureMinimumBars: 180,
+    });
+  }
+
   const entryCandles = useOneMinute ? oneCandles : candles;
   const entryAtr = useOneMinute ? atrOne : atrFive;
   const last = entryCandles[entryCandles.length - 1];
   const currentPrice = last.close;
 
-  const fiveZones = discoverZones(candles, atrFive, currentPrice, {
-    atrMultiplier: 0.65,
-    minTolerancePct: 0.0010,
-    maxTolerancePct: 0.005,
-    minSeparationBars: 6,
-    maxRecencyBars: 288,
-    maxDistancePct: 0.05,
-    minimumReactions: 2,
-    timeframe: "5m",
-  });
+  const fiveZones = fiveMinuteReady
+    ? discoverZones(candles, atrFive, currentPrice, {
+        atrMultiplier: 0.65,
+        minTolerancePct: 0.0010,
+        maxTolerancePct: 0.005,
+        minSeparationBars: 6,
+        maxRecencyBars: 288,
+        maxDistancePct: 0.05,
+        minimumReactions: 2,
+        timeframe: "5m",
+      })
+    : { highs: [], lows: [], pivotHighs: 0, pivotLows: 0 };
   const oneZones = useOneMinute
     ? discoverZones(oneCandles, atrOne, currentPrice, {
         atrMultiplier: 1.25,
@@ -330,6 +346,8 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       supportZones: supportZones.length,
       minimumAnchorReactions: 3,
       minimumTargetReactions: 2,
+      fiveMinuteContextFresh: fiveMinuteReady,
+      fiveMinuteCandleAgeMs: Number.isFinite(fiveAgeMs) ? fiveAgeMs : null,
       selectedRangeGapPct: selectedRange.rangeGapPct ?? null,
       oneMinuteHistory: oneCandles.length,
       fiveMinutePivotHighs: fiveZones.pivotHighs,
