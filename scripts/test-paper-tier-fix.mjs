@@ -94,7 +94,7 @@ assert.equal(paperDirectionalStopRiskPct({side:"SHORT",entryPrice:100,stopPrice:
 assert.equal(paperDirectionalStopRiskMon({side:"SHORT",entryPrice:100,stopPrice:95,marginMon:22.13240955,leverage:100}),0);
 
 // Current HYPE setup: $0.43 / $0.012645 MON at 50x with a 0.372% stop.
-// It needs ~6.32 MON stop-risk. AAVE already uses ~3.63 MON; combined remains <10.
+// It needs ~6.32 MON stop-risk. AAVE already uses ~3.63 MON; combined remains <20.
 const currentMonUsd = 0.012645;
 const hypeMinimumMargin = minimumMarginForMarketLeverage(50, currentMonUsd);
 const hypeStopPct = (59.2596 - 59.04) / 59.04 * 100;
@@ -104,7 +104,7 @@ const hypeRiskLimits = paperMarginLimits(hypeMinimumMargin, 167.1072557, 100, 50
 assert.equal(hypeRiskLimits.feasible, true);
 assert.ok(hypeMinimumMargin > 34 && hypeRiskLimits.maxMarginMon >= hypeMinimumMargin);
 assert.equal(hypeRiskLimits.tradeRiskBudgetMon, 7.5);
-assert.ok(aaveOpenRiskMon + hypeMinimumMargin * 50 * hypeStopPct / 100 <= 10);
+assert.ok(aaveOpenRiskMon + hypeMinimumMargin * 50 * hypeStopPct / 100 <= 20);
 const limitReachRiskLimits = paperMarginLimits(hypeMinimumMargin, 167.1072557, 100, 50, hypeStopPct, aaveOpenRiskMon, "LIMIT_REACH_RANGE_REVERSAL");
 assert.equal(limitReachRiskLimits.tradeRiskBudgetMon, 5);
 assert.equal(limitReachRiskLimits.feasible, false);
@@ -125,7 +125,8 @@ assert.equal(limits100.maxMarginMon, 12.5);
 assert.equal(choosePaperMargin(12.2, limits100), 12.2);
 assert.equal(choosePaperMargin(1, limits100), 1.15);
 assert.equal(choosePaperMargin(null, limits100), 1.15);
-assert.equal(paperMarginLimits(2.15, 100, 100, 50, 0.4, 9.7).feasible, false);
+assert.equal(paperMarginLimits(2.15, 100, 100, 50, 0.4, 9.7).feasible, true, "10 MON of open risk still leaves room within the 20 MON portfolio cap");
+assert.equal(paperMarginLimits(2.15, 100, 100, 50, 0.4, 19.7).feasible, false, "19.7 MON of open risk leaves too little room for the minimum trade");
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.BTC, 100);
 assert.equal(context.LEVERUP_MARKET_MAX_LEVERAGE.ETH, 100);
 assert.equal(minimumMarginForMarketLeverage(context.LEVERUP_MARKET_MAX_LEVERAGE.QNT, 0.20), null);
