@@ -190,19 +190,6 @@ function discoverZones(candles, atr, currentPrice, options) {
   return { highs, lows, pivotHighs: pivots.highs.length, pivotLows: pivots.lows.length };
 }
 
-function uniqueZones(primary, secondary) {
-  const output = [];
-  for (const zone of [...primary, ...secondary]) {
-    const duplicate = output.find((item) =>
-      Math.abs(item.level - zone.level) <= Math.max(item.tolerance || 0, zone.tolerance || 0) * 0.5);
-    if (!duplicate) output.push(zone);
-    else if (zone.reactions > duplicate.reactions || (zone.reactions === duplicate.reactions && zone.recencyBars < duplicate.recencyBars)) {
-      output[output.indexOf(duplicate)] = zone;
-    }
-  }
-  return output;
-}
-
 /*
  * Pair only distinct range boundaries. The entry edge should be the closest
  * qualified edge to current price; the opposing boundary is the outermost
@@ -214,6 +201,7 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
   const maximumEdgeDistancePct = Number(options.maximumEdgeDistancePct ?? 0.045);
   const minimumAnchorReactions = Number(options.minimumAnchorReactions ?? 3);
   const minimumTargetReactions = Number(options.minimumTargetReactions ?? 2);
+  const anchorTieBufferPct = Number(options.anchorTieBufferPct ?? 0.0001);
   const distanceToZone = (zone, price) => price < zone.lower
     ? (zone.lower - price) / price
     : price > zone.upper ? (price - zone.upper) / price : 0;
@@ -225,29 +213,56 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
     .sort((a, b) => a.distancePct - b.distancePct || b.zone.reactions - a.zone.reactions).map((item) => item.zone);
   const pairs = [];
   for (const resistance of nearbyResistance) for (const support of nearbySupport) {
+    // A valid range must have distinct, non-overlapping support and resistance
+    // bands. A nearby interior pivot cannot be paired across an overlapping band.
+    if (!(support.level < resistance.level && support.upper < resistance.lower)) continue;
     const rangeGapPct = resistance.level / support.level - 1;
     if (!(rangeGapPct >= minimumGapPct && rangeGapPct <= maximumGapPct)) continue;
     const resistanceDistancePct = distanceToZone(resistance, currentPrice);
     const supportDistancePct = distanceToZone(support, currentPrice);
-    const anchorSide = resistanceDistancePct <= supportDistancePct ? "RESISTANCE" : "SUPPORT";
-    const anchor = anchorSide === "RESISTANCE" ? resistance : support;
-    const target = anchorSide === "RESISTANCE" ? support : resistance;
-    if (anchor.reactions < minimumAnchorReactions || target.reactions < minimumTargetReactions) continue;
-    pairs.push({ resistance, support, anchorSide,
+    const distanceDifferencePct = Math.abs(resistanceDistancePct - supportDistancePct);
+    // Do not silently resolve a midpoint/tie as resistance.
+    const anchorSide = distanceDifferencePct <= anchorTieBufferPct
+      ? null
+      : resistanceDistancePct < supportDistancePct ? "RESISTANCE" : "SUPPORT";
+    const anchor = anchorSide === "RESISTANCE" ? resistance
+      : anchorSide === "SUPPORT" ? support
+      : null;
+    const target = anchorSide === "RESISTANCE" ? support
+      : anchorSide === "SUPPORT" ? resistance
+      : null;
+    if (anchor) {
+      if (anchor.reactions < minimumAnchorReactions || target.reactions < minimumTargetReactions) continue;
+    } else if (Math.max(resistance.reactions, support.reactions) < minimumAnchorReactions ||
+               Math.min(resistance.reactions, support.reactions) < minimumTargetReactions) {
+      continue;
+    }
+    pairs.push({
+      resistance, support, anchorSide,
       anchorDistancePct: Math.min(resistanceDistancePct, supportDistancePct),
-      anchorReactions: anchor.reactions, targetReactions: target.reactions, rangeGapPct,
+      anchorReactions: anchor ? anchor.reactions : Math.max(resistance.reactions, support.reactions),
+      targetReactions: target ? target.reactions : Math.min(resistance.reactions, support.reactions),
+      minimumEdgeReactions: Math.min(resistance.reactions, support.reactions),
+      maximumEdgeReactions: Math.max(resistance.reactions, support.reactions),
+      rangeGapPct,
       combinedReactions: resistance.reactions + support.reactions,
-      combinedRecency: resistance.recencyBars + support.recencyBars });
+      combinedRecency: resistance.recencyBars + support.recencyBars,
+    });
   }
-  pairs.sort((a,b)=>a.anchorDistancePct-b.anchorDistancePct || b.anchorReactions-a.anchorReactions ||
-    b.rangeGapPct-a.rangeGapPct || b.targetReactions-a.targetReactions ||
-    b.combinedReactions-a.combinedReactions || a.combinedRecency-b.combinedRecency);
+  // Prefer a range whose two boundaries both have repeated evidence before
+  // considering which boundary is nearest. This stops a tiny interior pivot
+  // from winning solely because price is a few ticks away from it.
+  pairs.sort((a, b) => b.minimumEdgeReactions - a.minimumEdgeReactions ||
+    b.combinedReactions - a.combinedReactions ||
+    b.maximumEdgeReactions - a.maximumEdgeReactions ||
+    a.combinedRecency - b.combinedRecency ||
+    a.anchorDistancePct - b.anchorDistancePct);
   if (pairs.length) return pairs[0];
-  return { resistance:null, support:null, anchorSide:null, rangeGapPct:null };
+  return { resistance: null, support: null, anchorSide: null, rangeGapPct: null };
 }
 
 /**
- * Limit Reach v7: repeated intraday range edges with edge-anchored 1m entry timing.
+ * Limit Reach v8: repeated intraday range edges with edge-anchored 1m entry timing.
  *
  * Structure:
  * - Four-hour native 1m candles identify repeated micro-range edges.
@@ -334,14 +349,27 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       })
     : { highs: [], lows: [], pivotHighs: 0, pivotLows: 0 };
 
-  const resistanceZones = uniqueZones(oneZones.highs, fiveZones.highs).sort((a, b) => a.level - b.level);
-  const supportZones = uniqueZones(oneZones.lows, fiveZones.lows).sort((a, b) => b.level - a.level);
-  const selectedRange = selectRangeEdges(resistanceZones, supportZones, currentPrice);
+  const structuralCandidates = [];
+  if (fiveMinuteReady) structuralCandidates.push({ timeframe: "5m", zones: fiveZones });
+  if (useOneMinute) structuralCandidates.push({ timeframe: "1m", zones: oneZones });
+  let selectedRange = { resistance: null, support: null, anchorSide: null, rangeGapPct: null };
+  let selectedStructure = structuralCandidates[0] || { timeframe: useOneMinute ? "1m" : "5m", zones: { highs: [], lows: [] } };
+  for (const candidate of structuralCandidates) {
+    const pairedRange = selectRangeEdges(candidate.zones.highs, candidate.zones.lows, currentPrice);
+    if (pairedRange.resistance && pairedRange.support) {
+      selectedRange = { ...pairedRange, structureTimeframe: candidate.timeframe };
+      selectedStructure = candidate;
+      break;
+    }
+  }
+  const resistanceZones = selectedStructure.zones.highs || [];
+  const supportZones = selectedStructure.zones.lows || [];
   const resistance = selectedRange.resistance || null;
   const support = selectedRange.support || null;
   if (!resistance || !support || !(selectedRange.rangeGapPct >= 0.002 && selectedRange.rangeGapPct <= 0.045)) {
     return reject("LIMIT_REACH_NO_VALID_PAIRED_RANGE", {
       entryTimeframe: useOneMinute ? "1m" : "5m",
+      structureTimeframe: selectedStructure.timeframe,
       resistanceZones: resistanceZones.length,
       supportZones: supportZones.length,
       minimumAnchorReactions: 3,
@@ -390,16 +418,14 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     candle.close > support.level + departure &&
     candle.close > candle.open &&
     Math.min(candle.open, candle.close) - candle.low >= wickFloor);
-  const shortRejection = selectedRange.anchorSide === "RESISTANCE" &&
-    touchedResistance && resistance &&
+  const shortRejection = Boolean(touchedResistance && resistance &&
     currentPrice <= resistance.level - departure &&
     resistance.level - currentPrice <= maxEntryChase &&
-    shortRejectionCandles.length > 0;
-  const longRejection = selectedRange.anchorSide === "SUPPORT" &&
-    touchedSupport && support &&
+    shortRejectionCandles.length > 0);
+  const longRejection = Boolean(touchedSupport && support &&
     currentPrice >= support.level + departure &&
     currentPrice - support.level <= maxEntryChase &&
-    longRejectionCandles.length > 0;
+    longRejectionCandles.length > 0);
   const rejectionCandle = shortRejection ? shortRejectionCandles.at(-1)
     : longRejection ? longRejectionCandles.at(-1) : null;
 
@@ -512,16 +538,16 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     targetPct,
     confidence,
     scoreComponents,
-    scoreModel: "limit-reach-paired-range-rejection-v7",
+    scoreModel: "limit-reach-paired-range-rejection-v8",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
     regime: "COUNTER_TREND_REVERSAL",
     mode: "TREND_HOLD",
     holdMinutes: 180,
     entryTimeframe: useOneMinute ? "1m" : "5m",
     rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt,
-    zoneTimeframe: signalZone.timeframe || "5m",
+    zoneTimeframe: signalZone.timeframe || selectedRange.structureTimeframe || "5m",
     rangeGapPct: selectedRange.rangeGapPct,
-    rangeAnchorSide: selectedRange.anchorSide,
+    rangeAnchorSide: side === "SHORT" ? "RESISTANCE" : "SUPPORT",
     targetZonePrice: targetPrice,
     targetSource,
     stopAnchorPrice,
@@ -542,7 +568,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       invalidation: zoneId(signalZone),
     },
     evidenceScore: Math.round(confidence * 100),
-    reason: "Limit Reach v7 confirmed a " + side.toLowerCase() +
+    reason: "Limit Reach v8 confirmed a " + side.toLowerCase() +
       " rejection at a repeated " + (side === "SHORT" ? "resistance" : "support") +
       " edge near " + signalZone.level.toPrecision(8) +
       " after " + signalZone.reactions + " independent reactions. Entry timing: " +
