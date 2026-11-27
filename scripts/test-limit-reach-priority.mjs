@@ -5,6 +5,7 @@ const worker = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") || worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
 assert.ok(worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0;'), "Limit Reach remains eligible but receives no ranking bonus");
 assert.ok(worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)"));
+assert.ok(!worker.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")'), "Limit Reach must not be promoted in the strategy queue");
 assert.ok(worker.includes("const strategyCandidateQueues = new Map()"));
 assert.ok(worker.includes("while (strategyQueuesRemain)"));
 assert.ok(worker.includes("strategyFairProcessingOrder.push(queue.shift())"));

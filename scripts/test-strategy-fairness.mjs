@@ -6,6 +6,7 @@ assert.ok(source.includes('const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWE
 assert.ok(source.includes("rotatedPrimaryStrategies"));
 assert.ok(source.includes("const strategyCandidateQueues = new Map()"));
 assert.ok(source.includes("const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)"));
+assert.ok(!source.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")'), "Limit Reach must not be moved ahead of the rotating strategy queue");
 assert.ok(source.includes("while (strategyQueuesRemain)"));
 assert.ok(source.includes("strategyFairProcessingOrder.push(queue.shift())"));
 assert.ok(source.includes("candidates.splice(0, candidates.length, ...strategyFairProcessingOrder)"));

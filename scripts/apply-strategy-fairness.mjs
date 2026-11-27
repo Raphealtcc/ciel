@@ -1,6 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
-const source = await readFile("reconstructed/patched-worker.js", "utf8");
+const workerPath = "reconstructed/patched-worker.js";
+let source = await readFile(workerPath, "utf8");
+const strategyFair = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
+const strategyPrioritized = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
+const legacyLimitReachFirst = /const strategyReviewOrder\\s*=\\s*\\(presentPrimaryStrategies\\.includes\\("LIMIT_REACH_RANGE_REVERSAL"\\)\\s*\\?\\s*\\["LIMIT_REACH_RANGE_REVERSAL",\\s*\\.\\.\\.presentPrimaryStrategies\\.filter\\(\\(strategy\\)\\s*=>\\s*strategy\\s*!==\\s*"LIMIT_REACH_RANGE_REVERSAL"\\)\\]\\s*:\\s*presentPrimaryStrategies\\)\\.concat\\(rotatedSecondaryStrategies\\);/;
+if (source.includes(strategyPrioritized)) source = source.replace(strategyPrioritized, strategyFair);
+if (legacyLimitReachFirst.test(source)) source = source.replace(legacyLimitReachFirst, strategyFair);
+if (!source.includes(strategyFair)) throw new Error("Strategy-review order is missing.");
+if (source.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")')) throw new Error("Limit Reach first-in-queue override remains.");
+await writeFile(workerPath, source);
 
 const required = [
   'const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];',

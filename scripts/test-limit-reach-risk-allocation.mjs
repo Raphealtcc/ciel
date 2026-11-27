@@ -37,6 +37,8 @@ assert.ok(!worker.includes("comparePaperRiskCandidates(a, b, adaptiveStrategyPri
   "bundle must not call the Limit Reach-first comparator");
 assert.ok(!worker.includes("prioritizePaperRiskStrategies(presentPrimaryStrategies)"),
   "bundle must not promote Limit Reach ahead of the rotating strategy queue");
+assert.ok(!worker.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")'),
+  "bundle must not move Limit Reach to the front of the rotating queue");
 assert.ok(worker.includes("const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)"),
   "rotating strategy round robin remains the queue source");
 assert.ok(worker.includes("const latestPaperState = paperStorage ? await paperStorage.get(PAPER_ACCOUNT_KEY)"),
