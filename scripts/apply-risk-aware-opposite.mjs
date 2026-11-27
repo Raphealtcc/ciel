@@ -83,7 +83,7 @@ const riskFilter = [
   "      for (const item of sized) if (item !== feasible[0]) scanDiagnostics.push({ symbol, side: item.candidate.side, strategy: item.candidate.strategy, reason: 'SYMBOL_CANDIDATE_SUPERSEDED_BY_BEST_FEASIBLE_SETUP' });",
   "      continue;",
   "    }",
-  "    const riskRejected = sized.find((item) => item.requiredStopRiskMon !== null && item.requiredStopRiskMon > Number(item.limits.tradeRiskBudgetMon) + 1e-9 && !String(item.candidate.strategy || '').toUpperCase().includes('LIMIT_REACH'));",
+  "    const riskRejected = sized.find((item) => item.requiredStopRiskMon !== null && item.requiredStopRiskMon > Number(item.limits.tradeRiskBudgetMon) + 1e-9)",
   "    if (riskRejected) {",
   "      const rejected = riskRejected.candidate;",
   "      scanDiagnostics.push({ symbol, side: rejected.side, strategy: rejected.strategy, reason: 'MINIMUM_STOP_RISK_EXCEEDS_PER_TRADE_ALLOWANCE', requiredStopRiskMon: Number(riskRejected.requiredStopRiskMon.toFixed(4)), perTradeAllowanceMon: Number(riskRejected.limits.tradeRiskBudgetMon.toFixed(4)), remainingPortfolioAllowanceMon: Number(riskRejected.limits.remainingPortfolioRiskMon.toFixed(4)) });",

@@ -8,6 +8,8 @@ const qualitySource = await readFile("src/signal-quality.js", "utf8");
 assert.ok(worker.includes("function analyzeRiskAwareOppositeSetup("), "independent opposite-side analyzer must be present");
 assert.ok(worker.includes('strategy: "RISK_AWARE_OPPOSITE_SETUP"'), "alternate must be a separately tracked strategy");
 assert.ok(worker.includes("MINIMUM_STOP_RISK_EXCEEDS_PER_TRADE_ALLOWANCE"), "over-budget candidates must trigger opposite-side evaluation");
+assert.ok(worker.includes("const riskRejected = sized.find((item) => item.requiredStopRiskMon !== null && item.requiredStopRiskMon > Number(item.limits.tradeRiskBudgetMon) + 1e-9)"), "all strategies must obey the same minimum stop-risk gate");
+assert.ok(!worker.includes("item.candidate.strategy || '').toUpperCase().includes('LIMIT_REACH'"), "Limit Reach must not be exempted from minimum stop-risk checks");
 assert.ok(worker.includes("RISK_AWARE_OPPOSITE_SETUP_SELECTED"), "selected alternatives must have explicit diagnostics");
 assert.ok(worker.includes("OPPOSITE_SETUP_STILL_EXCEEDS_PAPER_RISK_OR_COLLATERAL_BUDGET"), "alternative sizing failures must be visible");
 assert.ok(worker.includes("if (market.topDepthUsd < 250)"), "market-quality gate must use the new depth floor");
