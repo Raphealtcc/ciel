@@ -542,12 +542,12 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       invalidation: zoneId(signalZone),
     },
     evidenceScore: Math.round(confidence * 100),
-    reason: "Limit Reach v6 confirmed a " + side.toLowerCase() +
+    reason: "Limit Reach v7 confirmed a " + side.toLowerCase() +
       " rejection at a repeated " + (side === "SHORT" ? "resistance" : "support") +
       " edge near " + signalZone.level.toPrecision(8) +
       " after " + signalZone.reactions + " independent reactions. Entry timing: " +
       (useOneMinute ? "closed 1m candle" : "closed 5m candle") +
       "; target source: " + targetSource + " at " + targetPrice.toPrecision(8) +
-      ". Both range edges have at least three independent reactions; entry requires a real rejection wick; stop is beyond the triggering edge and minimum 1.45R remains active.",
+      ". The active entry edge has at least three reactions and the opposing target edge at least two; entry requires a real rejection wick; stop is beyond the triggering edge and minimum 1.45R remains active.",
   };
 }

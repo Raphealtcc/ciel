@@ -214,6 +214,8 @@ assert.ok(strategySource.includes("minimumReactions: 2"));
 assert.ok(strategySource.includes("minimumAnchorReactions = Number(options.minimumAnchorReactions ?? 3)"));
 assert.ok(strategySource.includes("minimumTargetReactions = Number(options.minimumTargetReactions ?? 2)"));
 assert.ok(strategySource.includes("rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt"));
+assert.ok(strategySource.includes('reason: "Limit Reach v7 confirmed a "'));
+assert.ok(strategySource.includes("the opposing target edge at least two"));
 assert.ok(strategySource.includes("oneMinuteStructureReady = useOneMinute && oneCandles.length >= 180"));
 assert.ok(strategySource.includes("const fiveZones = fiveMinuteReady"));
 assert.ok(strategySource.includes("LIMIT_REACH_NO_VALID_PAIRED_RANGE"));
