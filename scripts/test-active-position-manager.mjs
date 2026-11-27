@@ -162,7 +162,9 @@ assert.ok(managerSource.includes("hyperliquidPriceRawForPosition(position, marke
 assert.ok(coordinator.includes('import { evaluateHardStopReversal } from "./adaptive-hard-stop-reversal.js";'));
 assert.ok(managerSource.includes("fixedStopTriggered && !isLimitReachPosition"), "live hard-stop reversal watch must use the same strategy-scoped policy as paper");
 assert.ok(managerSource.includes("fixedAction.reverseConfirmed = hardStopAssessment.reverseConfirmed === true"));
-assert.ok(managerSource.includes('const liveTrailProfile = liveStrategyKeys.some'), "live strategy profile must remain in scope for exit and reversal handling");
+assert.ok(managerSource.includes("const liveTrailProfile = resolveAdaptivePositionProfile"), "live positions must resolve an explicit strategy-specific management profile");
+assert.ok(managerSource.includes("trailProfile: liveTrailProfile"), "the same resolved profile must reach the adaptive exit evaluator");
+assert.ok(managerSource.includes('strategy: liveTrailProfile === "LIMIT_REACH"'), "reversal queue records must retain the Limit Reach profile distinction");
 assert.ok(!managerSource.includes("(dependencies.fetchPrices || fetchLatestOraclePrices)"), "live manager must not poll LeverUp oracle prices");
 assert.ok(managerSource.includes("(dependencies.readPair || readPairByBaseV4)(position.pairBase"), "LeverUp pair metadata may only be read at execution time");
 
