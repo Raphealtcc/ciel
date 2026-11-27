@@ -1378,7 +1378,8 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       maxHoldMinutes: effectiveHoldMinutes,
       partialTakeProfits: partials, completedPartialLevels: completed,
     });
-    const liveTargetPrice = isLimitReachPosition ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : 0;
+    const isLimitReachStrategy = String(saved?.strategy || saved?.strategyName || candidate?.strategy || "").toUpperCase().includes("LIMIT_REACH");
+    const liveTargetPrice = isLimitReachStrategy ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : 0;
     // Hard-stop closes use the same secondary reversal assessment as paper. This
     // only affects the optional opposite-side watch; it never delays the close.
     const fixedStopTriggered = fixedAction.action === "MARKET_CLOSE" &&
