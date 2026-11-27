@@ -112,13 +112,14 @@ export function evaluateAdaptiveMarketPosition({
   // This is a protective stop adjustment, not a forced time-based exit.
   let proposedStop = stop;
   const limitReachProfile = String(trailProfile || "DEFAULT").toUpperCase() === "LIMIT_REACH";
-  const trailingArmPct = limitReachProfile ? Math.max(stopDistancePct * 0.50, atrProxyPct * 3.5) : Math.max(stopDistancePct * 0.60, atrProxyPct * 4.0, 0.35);
+  const trendProfile = String(trailProfile || "DEFAULT").toUpperCase() === "TREND";
+  const trailingArmPct = limitReachProfile ? Math.max(stopDistancePct * 0.50, atrProxyPct * 3.5) : trendProfile ? Math.max(stopDistancePct * 0.90, atrProxyPct * 5.0, 0.55) : Math.max(stopDistancePct * 0.60, atrProxyPct * 4.0, 0.35);
   const trailingArmed = peakFavourablePct >= trailingArmPct;
   if (trailingArmed && atrProxyPct > 0) {
-    const weakening = closeScore >= 2 || adverseStreak >= 2;
-    const trailMultiplier = limitReachProfile ? (weakening ? 3.0 : 4.2) : (weakening ? 3.4 : 4.4);
-    const trailFloorPct = limitReachProfile ? (weakening ? 0.12 : 0.16) : (weakening ? 0.16 : 0.20);
-    const trailCapPct = limitReachProfile ? Math.max(weakening ? 0.20 : 0.28, stopDistancePct * (weakening ? 0.90 : 1.10)) : Math.max(weakening ? 0.22 : 0.30, stopDistancePct * (weakening ? 0.85 : 1.0));
+    const weakening = closeScore >= (trendProfile ? 3 : 2) || adverseStreak >= (trendProfile ? 3 : 2);
+    const trailMultiplier = limitReachProfile ? (weakening ? 3.0 : 4.2) : trendProfile ? (weakening ? 4.0 : 5.0) : (weakening ? 3.4 : 4.4);
+    const trailFloorPct = limitReachProfile ? (weakening ? 0.12 : 0.16) : trendProfile ? (weakening ? 0.28 : 0.34) : (weakening ? 0.16 : 0.20);
+    const trailCapPct = limitReachProfile ? Math.max(weakening ? 0.20 : 0.28, stopDistancePct * (weakening ? 0.90 : 1.10)) : trendProfile ? Math.max(weakening ? 0.40 : 0.55, stopDistancePct * (weakening ? 1.05 : 1.35)) : Math.max(weakening ? 0.22 : 0.30, stopDistancePct * (weakening ? 0.85 : 1.0));
     const trailDistancePct = clamp(atrProxyPct * trailMultiplier, trailFloorPct, trailCapPct);
     const candidateStop = direction === 1
       ? highWaterPrice * (1 - trailDistancePct / 100)

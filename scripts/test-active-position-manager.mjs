@@ -58,6 +58,13 @@ assert.equal(shouldQueuePaperReversalWatch({
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "BTC" }, [{ symbol: "BTC", price: 65000 }]), "65000000000000000000000");
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "ETH-USD" }, [{ coin: "ETH", mid: "3000.5" }]), "3000500000000000000000");
 assert.equal(hyperliquidPriceRawForPosition({ symbol: "UNKNOWN" }, [{ symbol: "BTC", price: 65000 }]), null);
+const trailSamples = samples([100.3,100.4,100.5,100.6,100.7,100.8,100.9,101.0],1_000);
+const genericTrail = evaluateAdaptiveMarketPosition({side:"LONG",entryPrice:100,currentPrice:101.1,stopPrice:99.7,targetPrice:110,state:{history:trailSamples,highWaterPrice:101},now:1_481_000,trailProfile:"DEFAULT"});
+const trendTrail = evaluateAdaptiveMarketPosition({side:"LONG",entryPrice:100,currentPrice:101.1,stopPrice:99.7,targetPrice:110,state:{history:trailSamples,highWaterPrice:101},now:1_481_000,trailProfile:"TREND"});
+assert.equal(genericTrail.action,"UPDATE_LEVELS");
+assert.equal(trendTrail.action,"UPDATE_LEVELS");
+assert.ok(trendTrail.stopPrice<genericTrail.stopPrice,"trend trail should leave more room than default");
+assert.ok(trendTrail.stopPrice>100,"trend trail should still lock a portion of profit");
 const extension = evaluateAdaptiveMarketPosition({
   side: "LONG", entryPrice: 100, currentPrice: 103.1, stopPrice: 98.8, targetPrice: 103,
   state: { history: samples([100, 100.2, 100.4, 100.7, 101, 101.4, 101.8, 102.2, 102.7, 103]), highWaterPrice: 103 },
@@ -134,6 +141,8 @@ assert.notEqual(minorPullback.action, "CLOSE", "ordinary pullback must not trigg
 const sustainedReversal = evaluateAdaptiveMarketPosition({ side: "LONG", entryPrice: 100, currentPrice: 103, stopPrice: 96, targetPrice: 110, state: { history: samples([110,109,108,107,106,105,104.5,104,103.8,103.5,103.2]), highWaterPrice: 110, peakFavourablePct: 10 }, now: 661_000 });
 assert.equal(sustainedReversal.action, "CLOSE", "sustained reversal should still close");
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
+assert.ok(worker.includes("t.exitDiagnostics=exitDiagnostics"),"paper exit diagnostics must persist");
+assert.ok(worker.includes("peak favourable"),"paper close notification must report peak and stop context");
 const coordinator = await readFile("src/leverup-coordinator.js", "utf8");
 assert.ok(coordinator.includes('const expectedTarget = 0n;'),"live manager clears fixed take profits");
 assert.ok(coordinator.includes('const expectedStop = actualStop > 0n ? actualStop'),"live manager must preserve an already-trailed exchange stop");
