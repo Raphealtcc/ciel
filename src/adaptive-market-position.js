@@ -154,8 +154,9 @@ export function evaluateAdaptiveMarketPosition({
     : trendProfile ? Math.max(stopDistancePct * 0.90, atrProxyPct * 5.0, 0.55)
     : Math.max(stopDistancePct * 0.60, atrProxyPct * 4.0, 0.35);
   const trailingArmed = peakFavourablePct >= trailingArmPct;
+  let weakening = false;
   if (trailingArmed && atrProxyPct > 0) {
-    const weakening = closeScore >= (scalpProfile ? 2 : trendProfile ? 3 : 2) ||
+    weakening = closeScore >= (scalpProfile ? 2 : trendProfile ? 3 : 2) ||
       adverseStreak >= (scalpProfile ? 2 : trendProfile ? 3 : 2);
     const trailMultiplier = scalpProfile ? (weakening ? 1.8 : 2.6)
       : limitReachProfile ? (weakening ? 3.0 : 4.2)
