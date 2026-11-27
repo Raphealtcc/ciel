@@ -59,7 +59,8 @@ const minuteShort = analyzeLimitReach("ETH", fixture5m("SHORT"), now, minuteShor
 assert.ok(minuteShort, "a repeated 1m resistance rejection should produce a SHORT without waiting for the next 5m close");
 assert.equal(minuteShort.side, "SHORT");
 assert.equal(minuteShort.entryTimeframe, "1m");
-assert.equal(minuteShort.scoreModel, "limit-reach-paired-range-rejection-v7");
+assert.equal(minuteShort.zoneTimeframe, "5m", "fresh 5m structure must define the paired range while 1m candles time the entry");
+assert.equal(minuteShort.scoreModel, "limit-reach-paired-range-rejection-v8");
 assert.ok(minuteShort.stopPrice > fixture1m("SHORT").at(-1).high_price, "SHORT stop must sit beyond the 1m rejection wick");
 assert.ok(minuteShort.targetPct / minuteShort.stopPct >= 1.45);
 assert.ok(minuteShort.rangeGapPct >= 0.005, "selected range edges must be materially separated");
@@ -97,6 +98,7 @@ const minuteLong = analyzeLimitReach("ETH", fixture5m("LONG"), now, minuteLongDi
 assert.ok(minuteLong, "a repeated 1m support rejection should produce a LONG");
 assert.equal(minuteLong.side, "LONG");
 assert.equal(minuteLong.entryTimeframe, "1m");
+assert.equal(minuteLong.zoneTimeframe, "5m", "fresh 5m structure must define the paired range while 1m candles time the entry");
 assert.ok(minuteLong.stopPrice < fixture1m("LONG").at(-1).low_price, "LONG stop must sit beyond the 1m rejection wick");
 assert.equal(minuteLongDiagnostics.length, 0);
 
@@ -196,6 +198,7 @@ const staleFiveFreshMinuteDiagnostics = [];
 const staleFiveFreshMinute = analyzeLimitReach("ETH", stale5m, now, staleFiveFreshMinuteDiagnostics, fixture1m("SHORT"));
 assert.ok(staleFiveFreshMinute, "fresh 1m range history should remain actionable when the 5m context has gone stale");
 assert.equal(staleFiveFreshMinute.entryTimeframe, "1m");
+assert.equal(staleFiveFreshMinute.zoneTimeframe, "1m", "1m structure is used only when 5m context is stale");
 assert.equal(staleFiveFreshMinuteDiagnostics.length, 0);
 
 const staleFiveShortMinute = fixture1m("SHORT").slice(-120);
@@ -214,7 +217,7 @@ assert.ok(strategySource.includes("minimumReactions: 2"));
 assert.ok(strategySource.includes("minimumAnchorReactions = Number(options.minimumAnchorReactions ?? 3)"));
 assert.ok(strategySource.includes("minimumTargetReactions = Number(options.minimumTargetReactions ?? 2)"));
 assert.ok(strategySource.includes("rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt"));
-assert.ok(strategySource.includes('reason: "Limit Reach v7 confirmed a "'));
+assert.ok(strategySource.includes('reason: "Limit Reach v8 confirmed a "'));
 assert.ok(strategySource.includes("the opposing target edge at least two"));
 assert.ok(strategySource.includes("oneMinuteStructureReady = useOneMinute && oneCandles.length >= 180"));
 assert.ok(strategySource.includes("const fiveZones = fiveMinuteReady"));
@@ -223,9 +226,21 @@ assert.ok(!strategySource.includes("ATR_RISK_PROJECTION"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close < candle.open)"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close > candle.open)"));
 assert.ok(strategySource.includes("LIMIT_REACH_OPPOSING_RANGE_EDGE_UNAVAILABLE"));
-console.log("PASS: Limit Reach v7 preserves three entry-edge reactions, accepts two target-edge reactions, and keeps stop/target/R:R gates.");
+console.log("PASS: Limit Reach v8 preserves three entry-edge reactions, accepts two target-edge reactions, and keeps stop/target/R:R gates.");
 
 assert.ok(strategySource.includes("const reactionEvidence = Math.min(0.08"));
 assert.ok(strategySource.includes("const wickEvidence = clamp(rejectionWickStrength"));
 assert.ok(strategySource.includes("const timeframeEvidence = useOneMinute ? 0.02 : 0"));
 assert.ok(!strategySource.includes("0.76 + Math.min(0.08, (signalZone.reactions - 2)"));
+
+assert.ok(strategySource.includes("support.upper < resistance.lower"),
+  "a structural range must have distinct, non-overlapping support and resistance bands");
+assert.ok(strategySource.includes("const structuralCandidates = []"),
+  "the strategy must select one coherent timeframe pair rather than merge unrelated 1m/5m zones");
+assert.ok(!strategySource.includes('shortRejection = selectedRange.anchorSide === "RESISTANCE"'),
+  "a short must be determined by an actual rejection at resistance, not a distance heuristic");
+assert.ok(!strategySource.includes('longRejection = selectedRange.anchorSide === "SUPPORT"'),
+  "a long must be determined by an actual rejection at support, not a distance heuristic");
+assert.ok(strategySource.includes("Do not silently resolve a midpoint/tie as resistance."),
+  "equal-distance boundaries must not default to SHORT");
+console.log("PASS: Limit Reach v8 requires coherent non-overlapping range boundaries and derives direction from the actual rejected edge.");
