@@ -14,7 +14,7 @@ assert.ok(writer.includes("NO_VALID_CLOSED_CANDLES"), "empty candle responses mu
 assert.ok(writer.includes("STALE_OR_FUTURE_5M_CANDLE"), "stale or future candles must not count as fresh");
 assert.ok(writer.includes("return { updatedCount: coreTrendFreshSymbols.size, requiredCount: coreTrendRequiredSymbols.length"), "writer must report refresh coverage");
 
-const sampleStart = source.indexOf("const refreshCandles = now - this.lastCandleSnapshotAt");
+const sampleStart = source.indexOf("const currentCandleSlot = Math.floor(now / (5 * 60 * 1e3));");
 const sampleEnd = source.indexOf("await Promise.all(background);", sampleStart);
 assert.ok(sampleStart >= 0 && sampleEnd > sampleStart, "feed refresh block must exist");
 const refresh = source.slice(sampleStart, sampleEnd);
