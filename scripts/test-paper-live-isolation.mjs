@@ -48,9 +48,11 @@ assert.ok(entryExecution.includes("paperSizing?.riskBudgetMon"));
 assert.ok(entryExecution.includes("paperSizing?.tradeRiskBudgetMon"));
 assert.ok(entryExecution.includes("paperSizing?.portfolioRiskBudgetMon"));
 const liveManager = coordinator.slice(coordinator.indexOf("export async function runLeverUpPositionManager("));
-assert.ok(liveManager.includes("sampleLimit: isLimitReachPosition ? 24 : 16, sampleIntervalMs: 45_000"), "live non-Limit-Reach exit must use paper sample count and interval");
+assert.ok(liveManager.includes("sampleLimit: isLimitReachPosition ? 24 : isScalpPosition ? 12 : 16"), "live exit must use strategy-specific sample counts");
+assert.ok(liveManager.includes("sampleIntervalMs: isScalpPosition ? 30_000 : 45_000"), "live scalp exits must sample more frequently than structural and Limit Reach exits");
 assert.ok(liveManager.includes("liquidityImbalance"), "live adaptive exit must use paper-equivalent fresh-book imbalance");
-assert.ok(liveManager.includes('maxHoldAdverseClose = fixedAction.maxHoldReached === true'), "paper and live must apply the same adverse max-hold close rule to Limit Reach and other strategies");
+assert.ok(liveManager.includes('maxHoldAdverseClose = !isScalpPosition && fixedAction.maxHoldReached === true'), "structural and range strategies retain their longer-horizon adverse expiry policy");
+assert.ok(liveManager.includes('scalpTimeExit = isScalpPosition && fixedAction.maxHoldReached === true'), "short-term scalp positions must not receive an automatic hour-long extension without continuation evidence");
 assert.ok(!liveManager.includes('liveTrailProfile !== "LIMIT_REACH" && fixedAction.maxHoldReached === true'), "Limit Reach must not have a separate live max-hold exclusion");
 
 assert.ok(!entryExecution.includes("evaluateLeverUpPortfolioRisk("));
