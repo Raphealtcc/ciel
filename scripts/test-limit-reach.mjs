@@ -4,14 +4,14 @@ import { analyzeLimitReach } from "../src/limit-reach.js";
 
 const now = 1_800_000_000_000;
 
-function fixture5m(side = "SHORT") {
+function fixture5m(side = "SHORT", supportReactionCount = 5, supportPrice = 99.5) {
   const rows = [];
   const highs = new Set([30, 80, 130, 180, 230]);
-  const lows = new Set([55, 105, 155, 205, 255]);
+  const lows = new Set([55, 105, 155, 205, 255].slice(0, supportReactionCount));
   for (let i = 0; i < 288; i++) {
     let open = 100.25, high = 100.35, low = 100.15, close = 100.25;
     if (highs.has(i)) { open = 100.42; high = 100.5; low = 100.26; close = 100.3; }
-    if (lows.has(i)) { open = 99.62; high = 99.74; low = 99.5; close = 99.7; }
+    if (lows.has(i)) { open = supportPrice + 0.12; high = supportPrice + 0.24; low = supportPrice; close = supportPrice + 0.20; }
     rows.push({
       open_ts_ms: now - (288 - i) * 300_000,
       close_ts_ms: now - (287 - i) * 300_000 - 30_000,
@@ -24,15 +24,15 @@ function fixture5m(side = "SHORT") {
   return rows;
 }
 
-function fixture1m(side = "SHORT", delayedTouch = false) {
+function fixture1m(side = "SHORT", delayedTouch = false, supportReactionCount = 5, supportPrice = 99.5) {
   const rows = [];
   const highs = new Set([20, 60, 100, 140, 180, 220]);
-  const lows = new Set([40, 80, 120, 160, 200]);
+  const lows = new Set([40, 80, 120, 160, 200].slice(0, supportReactionCount));
   const interiorLows = new Set([30, 70, 110, 150, 190, 230]);
   for (let i = 0; i < 240; i++) {
     let open = 100.25, high = 100.32, low = 100.18, close = 100.25;
     if (highs.has(i)) { open = 100.42; high = 100.5; low = 100.26; close = 100.3; }
-    if (lows.has(i)) { open = 99.62; high = 99.74; low = 99.5; close = 99.7; }
+    if (lows.has(i)) { open = supportPrice + 0.12; high = supportPrice + 0.24; low = supportPrice; close = supportPrice + 0.20; }
     // Frequent interior lows must not displace the outer repeated range floor.
     if (interiorLows.has(i)) { open = 100.05; high = 100.12; low = 99.95; close = 100.04; }
     rows.push({
@@ -59,13 +59,31 @@ const minuteShort = analyzeLimitReach("ETH", fixture5m("SHORT"), now, minuteShor
 assert.ok(minuteShort, "a repeated 1m resistance rejection should produce a SHORT without waiting for the next 5m close");
 assert.equal(minuteShort.side, "SHORT");
 assert.equal(minuteShort.entryTimeframe, "1m");
-assert.equal(minuteShort.scoreModel, "limit-reach-four-hour-micro-range-v5");
+assert.equal(minuteShort.scoreModel, "limit-reach-paired-range-rejection-v7");
 assert.ok(minuteShort.stopPrice > fixture1m("SHORT").at(-1).high_price, "SHORT stop must sit beyond the 1m rejection wick");
 assert.ok(minuteShort.targetPct / minuteShort.stopPct >= 1.45);
 assert.ok(minuteShort.rangeGapPct >= 0.005, "selected range edges must be materially separated");
 assert.ok(minuteShort.zones.support.level <= 99.7, "outer repeated support must be selected instead of the frequent interior 99.95 pivots");
 assert.equal(minuteShort.targetSource, "OPPOSING_REPEATED_RANGE_EDGE");
 assert.equal(minuteShortDiagnostics.length, 0);
+
+// Entry edge can have stronger evidence than its opposing target edge.
+const sparseTargetDiagnostics = [];
+const sparseTarget = analyzeLimitReach("ETH", fixture5m("SHORT", 2), now, sparseTargetDiagnostics, fixture1m("SHORT", false, 2));
+assert.ok(sparseTarget, "three-plus resistance reactions with two opposing support reactions should remain actionable");
+assert.equal(sparseTarget.side, "SHORT");
+assert.ok(sparseTarget.repeatedTouches.high >= 3);
+assert.equal(sparseTarget.repeatedTouches.low, 2);
+assert.equal(sparseTargetDiagnostics.length, 0);
+
+// Do not reject a sound wider rotation solely because its range exceeds 1.5%.
+const wideRangeDiagnostics = [];
+const wideRange = analyzeLimitReach("ETH", fixture5m("SHORT", 2, 98.5), now, wideRangeDiagnostics, fixture1m("SHORT", false, 2, 98.5));
+assert.ok(wideRange, "a repeated resistance rejection may target a wider opposing edge");
+assert.ok(wideRange.rangeGapPct > 0.015);
+assert.ok(wideRange.targetPct <= 4.0);
+assert.equal(wideRange.targetSource, "OPPOSING_REPEATED_RANGE_EDGE");
+assert.equal(wideRangeDiagnostics.length, 0);
 
 const delayedTouchDiagnostics = [];
 const delayedTouch = analyzeLimitReach("ETH", fixture5m("SHORT"), now, delayedTouchDiagnostics, fixture1m("SHORT", true));
@@ -180,13 +198,16 @@ console.log("PASS: Limit Reach v4 selects distinct local range edges, times 1m r
 
 // v6 regressions: preserve overshot edges, require a paired range and a true wick.
 assert.ok(strategySource.includes("distanceToZone(zone) <= maxDistancePct"));
-assert.ok(strategySource.includes("minimumReactions: 3"));
+assert.ok(strategySource.includes("minimumReactions: 2"));
+assert.ok(strategySource.includes("minimumAnchorReactions = Number(options.minimumAnchorReactions ?? 3)"));
+assert.ok(strategySource.includes("minimumTargetReactions = Number(options.minimumTargetReactions ?? 2)"));
+assert.ok(strategySource.includes("rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt"));
 assert.ok(strategySource.includes("LIMIT_REACH_NO_VALID_PAIRED_RANGE"));
 assert.ok(!strategySource.includes("ATR_RISK_PROJECTION"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close < candle.open)"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close > candle.open)"));
 assert.ok(strategySource.includes("LIMIT_REACH_OPPOSING_RANGE_EDGE_UNAVAILABLE"));
-console.log("PASS: Limit Reach v6 requires a persistent paired range, three reactions per edge, genuine wick rejection and the actual opposing edge as target.");
+console.log("PASS: Limit Reach v7 preserves three entry-edge reactions, accepts two target-edge reactions, and keeps stop/target/R:R gates.");
 
 assert.ok(strategySource.includes("const reactionEvidence = Math.min(0.08"));
 assert.ok(strategySource.includes("const wickEvidence = clamp(rejectionWickStrength"));

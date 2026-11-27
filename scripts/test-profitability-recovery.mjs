@@ -22,6 +22,21 @@ assert.equal(blocked.suppress, true);
 assert.equal(blocked.reason, "PAPER_RECENT_LOSING_STOP_REENTRY_COOLDOWN");
 assert.equal(blocked.rearmPct, 0.35);
 
+const freshLimitReachRejection = shouldSuppressRecentPaperReentry({
+  trades:[prior],
+  candidate:{...candidate,rejectionAtMs:now-10_000},
+  now,
+});
+assert.equal(freshLimitReachRejection.suppress,false);
+assert.equal(freshLimitReachRejection.reason,"PAPER_LIMIT_REACH_NEW_REJECTION_AFTER_LOSS");
+
+const oldLimitReachRejection = shouldSuppressRecentPaperReentry({
+  trades:[prior],
+  candidate:{...candidate,rejectionAtMs:prior.closedAtMs},
+  now,
+});
+assert.equal(oldLimitReachRejection.suppress,true);
+
 const rearmed = shouldSuppressRecentPaperReentry({
   trades: [prior],
   candidate: { ...candidate, entry: 1691.7 * 1.004 },
@@ -63,4 +78,5 @@ assert.equal(shouldSuppressRecentPaperReentry({
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
 assert.ok(source.includes('import { shouldSuppressRecentPaperReentry } from "../src/paper-reentry.js"'));
 assert.ok(source.includes("reentryCooldown.suppress"));
-console.log("PASS: paper re-entry suppression is loss-only, per symbol/side/strategy, re-armable by price displacement, and independent of KV.");
+assert.ok(source.includes("rejectionAtMs: Number(params.rejectionAtMs) || null"));
+console.log("PASS: loss re-entry cooldown remains; a new closed Limit Reach rejection can re-arm at the same price.");

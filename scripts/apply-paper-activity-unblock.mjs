@@ -5,12 +5,13 @@ let source = await readFile(file, "utf8");
 const before = '    const cooldownMs = String(candidate.strategy || "").toUpperCase().includes("MARKET_BREADTH_IMPULSE") ? 3 * 6e4 : trendCooldownMs;';
 const after = `    const strategyKey = String(candidate.strategy || "").toUpperCase();
     const shortHorizonStrategy = /^(1M_|5M_)|LIMIT_REACH|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|TREND_PULLBACK_ENTRY|TREND_BREAKOUT_RETEST/.test(strategyKey);
-    const cooldownMs = strategyKey.includes("MARKET_BREADTH_IMPULSE") ? 3 * 6e4 : shortHorizonStrategy ? 5 * 6e4 : trendCooldownMs;`;
+    const cooldownMs = strategyKey.includes("MARKET_BREADTH_IMPULSE") ? 3 * 6e4 : strategyKey.includes("LIMIT_REACH") ? 1 * 6e4 : shortHorizonStrategy ? 5 * 6e4 : trendCooldownMs;`;
 const count = source.split(before).length - 1;
 if (count !== 1) throw new Error("Expected exactly one strategy review cooldown block, found " + count);
 source = source.replace(before, after);
 const required = [
   "const shortHorizonStrategy = /^(1M_|5M_)|LIMIT_REACH|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|TREND_PULLBACK_ENTRY|TREND_BREAKOUT_RETEST/.test(strategyKey);",
+  "strategyKey.includes(\"LIMIT_REACH\") ? 1 * 6e4",
   "shortHorizonStrategy ? 5 * 6e4 : trendCooldownMs",
   "strategyKey.includes(\"MARKET_BREADTH_IMPULSE\") ? 3 * 6e4"
 ];

@@ -145,7 +145,7 @@ once(duplicateAnchor, duplicateReplacement, "suppress repeated setups with KV in
 
 once(
   '    if ((inserted.meta?.changes || 0) > 0) {',
-  '    if ((inserted.meta?.changes || 0) > 0) {\n      await env.CIEL_STATE.put(duplicateSignalKey, JSON.stringify({created_at_ms: now, entry_price: candidate.entry}), {expirationTtl: 5400}).catch(() => void 0);\n      if (candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM") pullbackDirectionSubmittedThisCycle.add(candidate.side);',
+  '    if ((inserted.meta?.changes || 0) > 0) {\n      await env.CIEL_STATE.put(duplicateSignalKey, JSON.stringify({created_at_ms: now, entry_price: candidate.entry, rejection_at_ms: Number(candidate.rejectionAtMs) || null}), {expirationTtl: 5400}).catch(() => void 0);\n      if (candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM") pullbackDirectionSubmittedThisCycle.add(candidate.side);',
   "persist duplicate-suppression state only after a proposal is inserted"
 );
 

@@ -239,6 +239,29 @@ const rearmed = shouldSuppressDuplicateSignal({
 });
 assert.equal(rearmed.suppress, false);
 
+const limitReachSameCandle = shouldSuppressDuplicateSignal({
+  candidate: { ...base.candidate, strategy:"LIMIT_REACH_RANGE_REVERSAL", entry:100.1, rejectionAtMs:1_050_000 },
+  priorSignal: { created_at_ms:1_000_000, entry_price:100.1, rejection_at_ms:1_050_000 },
+  now:1_060_000,
+});
+assert.equal(limitReachSameCandle.suppress,true);
+assert.equal(limitReachSameCandle.reason,"SAME_LIMIT_REACH_REJECTION_CANDLE");
+
+const limitReachFreshCandle = shouldSuppressDuplicateSignal({
+  candidate: { ...base.candidate, strategy:"LIMIT_REACH_RANGE_REVERSAL", entry:100.1, rejectionAtMs:1_110_000 },
+  priorSignal: { created_at_ms:1_000_000, entry_price:100.1, rejection_at_ms:1_050_000 },
+  now:1_120_000,
+});
+assert.equal(limitReachFreshCandle.suppress,false);
+assert.equal(limitReachFreshCandle.reason,"NEW_LIMIT_REACH_REJECTION_CANDLE");
+
+const legacyPriorFreshCandle = shouldSuppressDuplicateSignal({
+  candidate: { ...base.candidate, strategy:"LIMIT_REACH_RANGE_REVERSAL", entry:100.1, rejectionAtMs:1_110_000 },
+  priorSignal: { created_at_ms:1_000_000, entry_price:100.1 },
+  now:1_120_000,
+});
+assert.equal(legacyPriorFreshCandle.suppress,false);
+
 const swing = evaluateSignalQuality({
   ...base,
   candidate: {
@@ -255,6 +278,7 @@ assert.ok(worker.includes("evaluateSignalQuality({candidate,forecast:forecastFor
 assert.ok(worker.includes("primaryHorizonMinutes: 60"));
 assert.ok(worker.includes("Forecast 60m: "));
 assert.ok(worker.includes("REPEATED_SETUP_SUPPRESSED"));
+assert.ok(worker.includes("rejection_at_ms: Number(candidate.rejectionAtMs) || null"));
 assert.ok(worker.includes("ciel:advisor:duplicate:v1:"));
 assert.ok(worker.includes("pullbackDirectionSubmittedThisCycle"));
 assert.ok(worker.includes("CORRELATED_PULLBACK_DIRECTION_ALREADY_SUBMITTED_THIS_CYCLE"));

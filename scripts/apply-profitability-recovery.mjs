@@ -21,7 +21,7 @@ once(
   '    if (!Array.isArray(state.trades)) state.trades = [];\n' +
     '    const reentryCooldown = shouldSuppressRecentPaperReentry({\n' +
     '      trades: state.trades,\n' +
-    '      candidate: { symbol, side: params.side, strategy: params.strategy, entry: Number(params.entryPrice) },\n' +
+    '      candidate: { symbol, side: params.side, strategy: params.strategy, entry: Number(params.entryPrice), rejectionAtMs: Number(params.rejectionAtMs) || null },\n' +
     '      now,\n' +
     '    });\n' +
     '    if (reentryCooldown.suppress) {\n' +

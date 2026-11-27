@@ -310,8 +310,19 @@ export function shouldSuppressDuplicateSignal({ candidate, priorSignal, now }) {
   const mode = String(candidate.mode || "").toUpperCase();
   const windowMs = 30 * 60000;
   const ageMs = Number(now) - createdAt;
-  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= windowMs) return { suppress: false, reason: "OUTSIDE_REARM_WINDOW", ageMs, windowMs };
+  if (!Number.isFinite(ageMs) || ageMs < 0) return { suppress: false, reason: "INVALID_OR_FUTURE_PRIOR_SIGNAL", ageMs };
   const displacementPct = Math.abs(entry / priorEntry - 1) * 100;
+  if (strategy.includes("LIMIT_REACH")) {
+    const rejectionAtMs = finite(candidate.rejectionAtMs);
+    if (rejectionAtMs !== null) {
+      const priorRejectionAtMs = finite(priorSignal.rejection_at_ms) ?? createdAt;
+      const newRejection = rejectionAtMs > priorRejectionAtMs;
+      return { suppress: !newRejection,
+        reason: newRejection ? "NEW_LIMIT_REACH_REJECTION_CANDLE" : "SAME_LIMIT_REACH_REJECTION_CANDLE",
+        ageMs, windowMs, rejectionAtMs, priorRejectionAtMs, displacementPct };
+    }
+  }
+  if (ageMs >= windowMs) return { suppress: false, reason: "OUTSIDE_REARM_WINDOW", ageMs, windowMs };
   const stop = finite(candidate.stopPct) || 0.25;
   const rearmBase = Math.max(0.35, stop);
   const rearmPct = clamp(rearmBase, 0.25, 1.0);
