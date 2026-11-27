@@ -12,23 +12,17 @@ function once(before, after, label) {
 }
 
 const importLine = 'import { comparePaperRiskCandidates, prioritizePaperRiskStrategies } from "../src/paper-risk-allocation.js";';
-if (!source.includes(importLine)) source = importLine + "\n" + source;
+source = source.replace(importLine + "\\n", "").replace(importLine, "");
 
-// A Limit Reach setup gets first choice over every other strategy for the same
-// symbol. If it is not feasible, the best feasible alternative may still run.
-once(
-  'const ranked = group.slice().sort((a, b) => (Number(b.confidence) || 0) + adaptiveStrategyPriority(b) - ((Number(a.confidence) || 0) + adaptiveStrategyPriority(a)));',
-  'const ranked = group.slice().sort((a, b) => comparePaperRiskCandidates(a, b, adaptiveStrategyPriority));',
-  "prefer Limit Reach when competing strategies target the same symbol"
-);
-
-// Do not let the five-minute strategy rotation put another strategy ahead of
-// Limit Reach when several approved candidates compete for the shared budget.
-once(
-  'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);',
-  'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);',
-  "give Limit Reach first claim on the scan-wide risk allocation order"
-);
+// Preserve confidence/adaptive ranking and the advisor's rotating strategy queue.
+const rankedPriority = 'const ranked = group.slice().sort((a, b) => comparePaperRiskCandidates(a, b, adaptiveStrategyPriority));';
+const rankedFair = 'const ranked = group.slice().sort((a, b) => (Number(b.confidence) || 0) + adaptiveStrategyPriority(b) - ((Number(a.confidence) || 0) + adaptiveStrategyPriority(a)));';
+if (source.includes(rankedPriority)) source = source.replace(rankedPriority, rankedFair);
+else if (!source.includes(rankedFair)) throw new Error("Candidate-ranking anchor missing; refusing to change allocation behavior.");
+const strategyPriority = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
+const strategyFair = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
+if (source.includes(strategyPriority)) source = source.replace(strategyPriority, strategyFair);
+else if (!source.includes(strategyFair)) throw new Error("Strategy-review-order anchor missing; refusing to change allocation behavior.");
 
 // Earlier candidates can consume margin and stop-risk during this same scan.
 // Re-read the Durable Object ledger before sizing each subsequent candidate.
@@ -47,4 +41,4 @@ const newSizing = `    const latestPaperState = paperStorage ? await paperStorag
 once(oldSizing, newSizing, "refresh free margin and aggregate open stop-risk before each candidate is sized");
 
 await writeFile(file, source);
-console.log("Applied Limit Reach-first paper risk allocation and per-candidate live ledger sizing.");
+console.log("Applied neutral strategy allocation and per-candidate paper ledger risk sizing.");

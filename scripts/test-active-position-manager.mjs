@@ -164,7 +164,6 @@ assert.ok(worker.includes('import { runLeverUpPositionManager } from "../src/lev
 assert.ok(worker.includes("runLeverUpPositionManager({ env, db: env.DB, now, dependencies: { hyperliquidMarketData: marketSnapshot } })"), "scheduled manager must receive the fresh Hyperliquid snapshot");
 assert.ok(worker.includes("function evaluateAdaptiveMarketPosition("), "paper manager must include the shared adaptive evaluator");
 assert.ok(worker.includes("function evaluateHardStopReversal("), "paper manager must assess hard-stop reversals");
-assert.ok(worker.includes('t.strategy!=="LIMIT_REACH_RANGE_REVERSAL"'), "new assessment explicitly excludes Limit Reach");
 const managerStart = coordinator.indexOf("export async function runLeverUpPositionManager(");
 assert.ok(managerStart >= 0, "source module must export the live position manager");
 const managerSource = coordinator.slice(managerStart);
@@ -174,7 +173,6 @@ assert.ok(managerSource.includes("fixedStopTriggered && !isLimitReachPosition"),
 assert.ok(managerSource.includes("fixedAction.reverseConfirmed = hardStopAssessment.reverseConfirmed === true"));
 assert.ok(managerSource.includes("const liveTrailProfile = resolveAdaptivePositionProfile"), "live positions must resolve an explicit strategy-specific management profile");
 assert.ok(managerSource.includes("trailProfile: liveTrailProfile"), "the same resolved profile must reach the adaptive exit evaluator");
-assert.ok(managerSource.includes('strategy: liveTrailProfile === "LIMIT_REACH"'), "reversal queue records must retain the Limit Reach profile distinction");
 assert.ok(!managerSource.includes("(dependencies.fetchPrices || fetchLatestOraclePrices)"), "live manager must not poll LeverUp oracle prices");
 assert.ok(managerSource.includes("(dependencies.readPair || readPairByBaseV4)(position.pairBase"), "LeverUp pair metadata may only be read at execution time");
 
@@ -189,9 +187,9 @@ assert.ok(paperPatch.includes("resolveAdaptivePositionProfile") && paperPatch.in
 assert.ok(paperPatch.includes("t.exitDiagnostics=exitDiagnostics"));
 assert.ok(paperPatch.includes("exitPrice:exit,entryPrice:entry,exitDiagnostics"),"close notification records must carry the persisted exit diagnostics");
 assert.ok(paperPatch.includes("peak favourable"));
-assert.ok(paperPatch.includes("targetPrice:managementProfile===\\\"LIMIT_REACH\\\"?(Number(t.targetPrice)||0):0"));
-assert.ok(paperPatch.includes('liquidityImbalance:managementProfile===\\\"LIMIT_REACH\\\"?false:imbalance'));
-assert.ok(paperPatch.includes('sampleLimit:managementProfile===\\\"LIMIT_REACH\\\"?24:managementProfile===\\\"SCALP\\\"?12:16'));
+assert.ok(paperPatch.includes("targetPrice:String(t.strategy||\\\"\\\").toUpperCase().includes(\\\"LIMIT_REACH\\\")?(Number(t.targetPrice)||0):0"));
+assert.ok(paperPatch.includes("liquidityImbalance:imbalance"));
+assert.ok(paperPatch.includes("sampleLimit:16,sampleIntervalMs:45000"));
 assert.ok(coordinator.includes('maxHoldAdverseClose = !isScalpPosition && fixedAction.maxHoldReached === true'), "longer-horizon max-hold close remains distinct from short-term scalp expiry");
 assert.ok(coordinator.includes('scalpTimeExit = isScalpPosition && fixedAction.maxHoldReached === true'), "short-term expiry requires continuation confirmation to extend");
 assert.ok(coordinator.includes('maxHoldReviewAtMs: now + (isScalpPosition ? 15 : 60) * 60_000'), "only confirmed scalp continuation receives a shorter 15-minute extension");
@@ -213,51 +211,23 @@ assert.ok(paperPatch.includes("strategy:t.strategy"),"paper reversal queue recor
 
 
 
-assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION"}),"SCALP");
-assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION",mode:"TREND_HOLD"}),"SCALP");
-assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND+1M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION"}),"DEFAULT");
+assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION",mode:"TREND_HOLD"}),"DEFAULT");
+assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND+1M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"DEFAULT");
+assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND_MOMENTUM_BREAKOUT"}),"DEFAULT");
+assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_PULLBACK_ENTRY",timeframe:"5m"}),"DEFAULT");
+assert.equal(resolveAdaptivePositionProfile({strategy:"LIMIT_REACH_RANGE_REVERSAL"}),"DEFAULT");
 assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"STRUCTURE");
-assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"}),"SCALP");
-assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_PULLBACK_ENTRY",timeframe:"5m"}),"SCALP");
-assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM"}),"STRUCTURE",
-  "the higher timeframe must take precedence over the lower-timeframe pullback leg");
 assert.equal(resolveAdaptivePositionProfile({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"}),"STRUCTURE");
 assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_HOLD"}),"STRUCTURE");
-assert.equal(resolveAdaptivePositionProfile({strategy:"LIMIT_REACH_RANGE_REVERSAL"}),"LIMIT_REACH");
-
-const scalpLoss = evaluateAdaptiveMarketPosition({
-  side:"LONG",entryPrice:100,currentPrice:99.8,stopPrice:97,targetPrice:0,trailProfile:"SCALP",
-  state:{history:samples([100,99.98,99.95,99.92,99.89,99.86,99.83]),highWaterPrice:100},now:541_000,
-});
-assert.equal(scalpLoss.action,"CLOSE");
-assert.equal(scalpLoss.reason,"SCALP_CONTINUATION_FAILED");
-
-const scalpProfit = evaluateAdaptiveMarketPosition({
-  side:"LONG",entryPrice:100,currentPrice:100.7,stopPrice:97,targetPrice:0,trailProfile:"SCALP",
-  state:{history:samples([101,100.98,100.95,100.92,100.9,100.87,100.84]),highWaterPrice:101,peakFavourablePct:1},now:541_000,
-});
-assert.equal(scalpProfit.action,"CLOSE");
-assert.equal(scalpProfit.reason,"SCALP_PROFIT_CAPTURE");
-
-const scalpStillRunning = evaluateAdaptiveMarketPosition({
-  side:"LONG",entryPrice:100,currentPrice:100.5,stopPrice:99.7,targetPrice:0,trailProfile:"SCALP",
-  state:{history:samples([100,100.05,100.1,100.15,100.2,100.25,100.3]),highWaterPrice:100.5},now:541_000,
-});
-assert.notEqual(scalpStillRunning.action,"CLOSE",
-  "a profitable short-term trade with healthy continuation evidence should remain open");
-
-const limitReachNearTarget = evaluateAdaptiveMarketPosition({
-  side:"LONG",entryPrice:100,currentPrice:100.8,stopPrice:99.5,targetPrice:101,trailProfile:"LIMIT_REACH",
-  state:{history:samples([100,100.1,100.2,100.3,100.4,100.5,100.6]),highWaterPrice:100.8},now:541_000,
-});
-assert.notEqual(limitReachNearTarget.reason,"TREND_CONTINUATION_TARGET_EXTENSION",
-  "Limit Reach must not move its predicted opposite-zone destination farther away");
-
-const limitReachMidJourney = evaluateAdaptiveMarketPosition({
-  side:"LONG",entryPrice:100,currentPrice:100.45,stopPrice:99.5,targetPrice:105,trailProfile:"LIMIT_REACH",
-  state:{history:samples([100.2,100.25,100.3,100.35,100.4,100.42,100.44]),highWaterPrice:100.5,peakFavourablePct:0.5},now:541_000,
-});
-assert.notEqual(limitReachMidJourney.action,"CLOSE",
-  "Limit Reach must tolerate ordinary mid-range movement before the target zone");
-
-console.log("PASS: strategy-specific scalp, structural and Limit Reach exits plus existing lifecycle checks");
+for (const strategy of ["1M_TREND_MOMENTUM_CONTINUATION","5M_TREND+1M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL"]) {
+  const profile = resolveAdaptivePositionProfile({strategy,mode:"TREND_HOLD"});
+  const general = evaluateAdaptiveMarketPosition({
+    side:"LONG",entryPrice:100,currentPrice:100.12,stopPrice:99.7,targetPrice:0,trailProfile:profile,
+    state:{history:samples([100,100.02,100.04,100.06,100.08,100.10,100.11]),highWaterPrice:100.12},
+    now:541_000,
+  });
+  assert.notEqual(general.reason,"SCALP_PROFIT_CAPTURE",strategy+" must not use scalp profit-fading exit");
+  assert.notEqual(general.reason,"SCALP_CONTINUATION_FAILED",strategy+" must not use scalp continuation-failed exit");
+}
+console.log("PASS: 1m/5m and Limit Reach use general exits; structural management remains.");
