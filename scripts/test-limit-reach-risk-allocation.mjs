@@ -57,5 +57,6 @@ assert.ok(worker.includes("comparePaperRiskCandidates(a, b, adaptiveStrategyPrio
 assert.ok(worker.includes("prioritizePaperRiskStrategies(presentPrimaryStrategies)"));
 assert.ok(worker.includes("const latestPaperState = paperStorage ? await paperStorage.get(PAPER_ACCOUNT_KEY)"));
 assert.ok(worker.includes("candidateOpenPaperRiskMon"));
+assert.ok(worker.includes("paperDirectionalStopRiskMon(trade, candidateStartingBalance)"));
 assert.ok(worker.includes("paperMarginLimits(sizingMinimumMargin, candidatePaperCash, candidateStartingBalance"));
 console.log("PASS: Limit Reach claims first allocation priority; later candidates are sized against the updated paper ledger.");

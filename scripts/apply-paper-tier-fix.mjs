@@ -5,6 +5,8 @@ const root = process.cwd();
 const input = path.join(root, "reconstructed", "worker.js");
 const output = path.join(root, "reconstructed", "patched-worker.js");
 let source = await readFile(input, "utf8");
+const directionalRiskHelper = (await readFile(path.join(root, "src", "paper-stop-risk.js"), "utf8"))
+  .replace(/^export\\s+(?=function\\b)/gm, "");
 
 replaceExactlyOnce(
   "BTC: 1001, ETH: 1001, MON: 25, BNB: 50, XRP: 100,",
@@ -170,6 +172,12 @@ replaceExactlyOnce(
   "add strategy-aware sizing: 7.5% only for core pullback, 5% elsewhere and 10% combined",
 );
 replaceExactlyOnce(
+  "function paperTradeRiskLimitPct(strategy) {",
+  directionalRiskHelper + "function paperTradeRiskLimitPct(strategy) {",
+  "add direction-aware open-stop-risk calculation helpers",
+);
+
+replaceExactlyOnce(
   'if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };',
   'if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };\n  const selectedLeverage = Number(params.leverage) || (maxLeverage >= 100 ? 100 : PAPER_LEVERAGE);\n  if (!(selectedLeverage > 0 && selectedLeverage <= maxLeverage)) return { opened: false, reason: "Requested paper leverage exceeds the verified market maximum." };',
   "enforce the verified selected leverage in paper execution",
@@ -214,7 +222,7 @@ replaceExactlyOnce(
 );
 replaceExactlyOnce(
   'const paperCash = Number(paperState?.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);',
-  'const paperCash = Number(paperState?.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n  const paperStartingBalance = Number(paperState?.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n  const openPaperRiskMon = (paperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => { const margin = Number(trade.marginMon) || 0, lev = Number(trade.leverage) || 0, stop = Number(trade.stopPct) || 0; return sum + (margin > 0 && lev > 0 && stop > 0 ? margin * lev * stop / 100 : margin); }, 0);',
+  'const paperCash = Number(paperState?.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n  const paperStartingBalance = Number(paperState?.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n  const openPaperRiskMon = (paperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, paperStartingBalance), 0);',
   "calculate the 100 MON budget and remaining portfolio stop-risk",
 );
 replaceExactlyOnce(
@@ -304,7 +312,8 @@ replaceExactlyOnce(
 );
 replaceExactlyOnce(
   '    const available = Number(state.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);',
-  '    const available = Number(state.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n    const startingBalance = Number(state.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n    const stopPct = Number(params.stopPct);\n    if (!(selectedLeverage > 0 && Number.isFinite(stopPct) && stopPct > 0 && stopPct < 100)) { result = { opened: false, reason: "Paper stop or leverage is invalid.", availableBalanceMon: Number.isFinite(available) ? available : 0 }; return; }\n    const openRiskMon = (state.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => { const m = Number(trade.marginMon), l = Number(trade.leverage), s = Number(trade.stopPct); return sum + (m > 0 && l > 0 && s > 0 ? m * l * s / 100 : startingBalance); }, 0);\n    const proposedRiskMon = margin * selectedLeverage * stopPct / 100;\n    const tradeRiskLimitPct = paperTradeRiskLimitPct(params.strategy);\n    if (proposedRiskMon > startingBalance * tradeRiskLimitPct / 100 + 1e-9 || openRiskMon + proposedRiskMon > startingBalance * 0.10 + 1e-9) { result = { opened: false, reason: "Paper stop-risk exceeds the " + tradeRiskLimitPct + "% per-trade or 10% combined portfolio cap.", availableBalanceMon: Number.isFinite(available) ? available : 0, proposedRiskMon, openRiskMon, tradeRiskLimitPct }; return; }',
+  '    const available = Number(state.availableBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n    const startingBalance = Number(state.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);\n    const stopPct = Number(params.stopPct);\n    if (!(selectedLeverage > 0 && Number.isFinite(stopPct) && stopPct > 0 && stopPct < 100)) { result = { opened: false, reason: "Paper stop or leverage is invalid.", availableBalanceMon: Number.isFinite(available) ? available : 0 }; return; }\n    const openRiskMon = (state.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, startingBalance), 0);\n    const proposedStopRiskPct = paperDirectionalStopRiskPct({ side: params.side, entryPrice: params.entryPrice, stopPrice: params.stopPrice, stopPct });
+    const proposedRiskMon = margin * selectedLeverage * (proposedStopRiskPct ?? stopPct) / 100;\n    const tradeRiskLimitPct = paperTradeRiskLimitPct(params.strategy);\n    if (proposedRiskMon > startingBalance * tradeRiskLimitPct / 100 + 1e-9 || openRiskMon + proposedRiskMon > startingBalance * 0.10 + 1e-9) { result = { opened: false, reason: "Paper stop-risk exceeds the " + tradeRiskLimitPct + "% per-trade or 10% combined portfolio cap.", availableBalanceMon: Number.isFinite(available) ? available : 0, proposedRiskMon, openRiskMon, tradeRiskLimitPct }; return; }',
   "enforce paper risk caps inside the ledger transaction"
 );
 

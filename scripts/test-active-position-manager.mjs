@@ -204,6 +204,9 @@ assert.ok(paperPatch.includes("strategy:t.strategy"),"paper reversal queue recor
 
 
 assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION",mode:"TREND_HOLD"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND+1M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"STRUCTURE");
 assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"}),"SCALP");
 assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_PULLBACK_ENTRY",timeframe:"5m"}),"SCALP");
 assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM"}),"STRUCTURE",

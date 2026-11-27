@@ -16,6 +16,8 @@
       entryPrice: trade.entryPrice, currentPrice: current > 0 ? current : null,
       pnlMon: pnl ? pnl.mon : null, pnlUsd: pnl ? pnl.usd : null,
       roiPct: pnl ? pnl.roiPct : null, stopPrice: trade.stopPrice,
+      stopRiskPct: paperDirectionalStopRiskPct(trade),
+      stopRiskMon: paperDirectionalStopRiskPct(trade) === null ? null : paperDirectionalStopRiskMon(trade, 0),
       targetPrice: trade.targetPrice, openedAtMs: trade.openedAtMs,
       expiresAtMs: trade.expiresAtMs
     });
@@ -44,6 +46,7 @@
   }));
   return {
     starterBalanceMon: startingBalanceMon, availableBalanceMon, openMarginMon,
+    openStopRiskMon: (state.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, startingBalanceMon), 0),
     realizedPnlMon: Number(state.realizedPnlMon || 0),
     unrealizedPnlMon: allMarksAvailable ? unrealizedPnlMon : null,
     unrealizedPnlUsd: allMarksAvailable ? unrealizedPnlUsd : null,

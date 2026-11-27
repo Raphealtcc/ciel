@@ -67,7 +67,7 @@ async function openPaperTrade(storage, params) {
       maxMarketLeverage: maxLeverage, leverage: PAPER_LEVERAGE, marginMon: margin,
       entryPrice: entry, entryMonUsd,
       stopPrice: Number(params.stopPrice), targetPrice: Number(params.targetPrice),
-      stopPct: Number(params.stopPct), targetPct: Number(params.targetPct),
+      stopPct: Number(params.stopPct), stopRiskPct: paperDirectionalStopRiskPct({ side: params.side, entryPrice: entry, stopPrice: params.stopPrice, stopPct: params.stopPct }), targetPct: Number(params.targetPct),
       confidence: Number(params.confidence) || null, strategy: String(params.strategy || ""),
       openedAtMs: now, expiresAtMs: now + Number(params.holdMinutes || 90) * 60000,
       status: "OPEN"

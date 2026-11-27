@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { paperDirectionalStopRiskMon, paperDirectionalStopRiskPct } from "../src/paper-stop-risk.js";
+assert.equal(paperDirectionalStopRiskPct({side:"SHORT",entryPrice:100,stopPrice:95,stopPct:4.5}),0);
+assert.equal(paperDirectionalStopRiskPct({side:"LONG",entryPrice:100,stopPrice:105,stopPct:4.5}),0);
+assert.equal(paperDirectionalStopRiskPct({side:"SHORT",entryPrice:100,stopPrice:105}),5);
+assert.equal(paperDirectionalStopRiskPct({side:"LONG",entryPrice:100,stopPrice:95}),5);
+assert.equal(paperDirectionalStopRiskPct({side:"SHORT",entryPrice:100,stopPrice:100}),0);
+const xrp={side:"SHORT",entryPrice:0.96892,stopPrice:0.949991,stopPct:1.9536164152627822,marginMon:22.13240955,leverage:100};
+assert.equal(paperDirectionalStopRiskPct(xrp),0);
+assert.equal(paperDirectionalStopRiskMon(xrp),0);
+assert.ok(Math.abs(paperDirectionalStopRiskMon({side:"SHORT",entryPrice:100,stopPrice:105,marginMon:2,leverage:50})-5)<1e-12);
+assert.equal(paperDirectionalStopRiskPct({side:"LONG",entryPrice:100,stopPct:1.25}),1.25);
+assert.equal(paperDirectionalStopRiskPct({side:"LONG"}),null);
+assert.equal(paperDirectionalStopRiskMon({side:"LONG",marginMon:2,leverage:50},100),100);
+console.log("PASS: profitable protective stops consume zero directional downside risk; adverse and legacy stops remain conservatively accounted.");

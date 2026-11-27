@@ -39,10 +39,7 @@ const oldSizing = `    const sizingMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVER
 const newSizing = `    const latestPaperState = paperStorage ? await paperStorage.get(PAPER_ACCOUNT_KEY).catch(() => paperState) : paperState;
     const candidatePaperCash = Number(latestPaperState?.availableBalanceMon ?? paperCash);
     const candidateStartingBalance = Number(latestPaperState?.startingBalanceMon ?? paperStartingBalance);
-    const candidateOpenPaperRiskMon = (latestPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => {
-      const margin = Number(trade.marginMon) || 0, leverage = Number(trade.leverage) || 0, stop = Number(trade.stopPct) || 0;
-      return sum + (margin > 0 && leverage > 0 && stop > 0 ? margin * leverage * stop / 100 : candidateStartingBalance);
-    }, 0);
+    const candidateOpenPaperRiskMon = (latestPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateStartingBalance), 0);
     const sizingMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
     const sizingLeverage = sizingMaxLeverage >= 100 ? 100 : PAPER_LEVERAGE;
     const sizingMinimumMargin = minimumMarginForMarketLeverage(sizingMaxLeverage, prices.MON);

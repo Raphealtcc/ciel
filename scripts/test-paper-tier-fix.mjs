@@ -38,10 +38,10 @@ const definitions = [
 ].join("\n");
 
 vm.runInContext(
-  definitions + "\nglobalThis.paperTests = { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperTradeRiskLimitPct, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary };",
+  definitions + "\nglobalThis.paperTests = { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperTradeRiskLimitPct, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary, paperDirectionalStopRiskPct, paperDirectionalStopRiskMon };",
   context,
 );
-const { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperTradeRiskLimitPct, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary } = context.paperTests;
+const { paperCollateralUsdForLeverage, minimumMarginForMarketLeverage, paperTradeRiskLimitPct, paperMarginLimits, choosePaperMargin, openPaperTrade, paperTradePnl, managePaperTrades, getPaperSummary, paperDirectionalStopRiskPct, paperDirectionalStopRiskMon } = context.paperTests;
 
 function makeStorage(initialBalance = 100, trades = []) {
   const data = new Map([["ciel:paper:account:v1", {
@@ -88,6 +88,10 @@ assert.equal(minimumMarginForMarketLeverage(25, 0.20), null);
 assert.equal(paperTradeRiskLimitPct("5M_TREND+1M_PULLBACK+RECLAIM"), 7.5);
 assert.equal(paperTradeRiskLimitPct("LIMIT_REACH_RANGE_REVERSAL"), 5);
 assert.equal(paperTradeRiskLimitPct("TREND_HOLD"), 5);
+assert.equal(paperDirectionalStopRiskPct({side:"SHORT",entryPrice:100,stopPrice:95,stopPct:5}),0);
+assert.equal(paperDirectionalStopRiskPct({side:"LONG",entryPrice:100,stopPrice:105,stopPct:5}),0);
+assert.equal(paperDirectionalStopRiskPct({side:"SHORT",entryPrice:100,stopPrice:105}),5);
+assert.equal(paperDirectionalStopRiskMon({side:"SHORT",entryPrice:100,stopPrice:95,marginMon:22.13240955,leverage:100}),0);
 
 // Current HYPE setup: $0.43 / $0.012645 MON at 50x with a 0.372% stop.
 // It needs ~6.32 MON stop-risk. AAVE already uses ~3.63 MON; combined remains <10.
@@ -193,6 +197,7 @@ assert.equal(opened100.opened, true);
 assert.equal(opened100.trade.marginMon, minimumMarginForMarketLeverage(100, 0.20));
 assert.equal(opened100.trade.leverage, 100);
 assert.equal(opened100.availableBalanceMon, 100 - minimumMarginForMarketLeverage(100, 0.20));
+assert.equal(opened100.trade.stopRiskPct, 0.4);
 
 const thousandMarket = makeStorage();
 const openedBtc = await openPaperTrade(thousandMarket, params("BTC", "test-btc-100"));
@@ -274,6 +279,7 @@ const summary = await getPaperSummary(summaryStorage, { MON: 0.2, BNB: 99.68018 
 assert.ok(Math.abs(summary.totalPnlMon - (summary.realizedPnlMon + summary.unrealizedPnlMon)) < 1e-9);
 assert.ok(Math.abs(summary.equityMon - (summary.starterBalanceMon + summary.totalPnlMon)) < 1e-9);
 assert.ok(Math.abs(summary.equityMon - (summary.availableBalanceMon + summary.openMarginMon + summary.unrealizedPnlMon)) < 1e-6);
+assert.equal(summary.openStopRiskMon, 0.43);
 
 // Prevent misleading 50x-only copy after the paper engine becomes leverage-tiered.
 assert.ok(source.includes("CIEL PAPER TRADING — AUTOMATIC / LEVERAGE-TIERED"));
@@ -282,6 +288,9 @@ assert.ok(!source.includes("automatic 50x paper-trading balance and P&L"));
 assert.ok(source.includes('String(p.leverage) + "x notional estimate at 100% collateral ratio ≈ "'));
 assert.ok(source.includes("free balance is below the eligible market's minimum margin"));
 assert.ok(source.includes("const selectedPaperMargin = sizingLimits.feasible ? choosePaperMargin("));
+assert.ok(source.includes("paperDirectionalStopRiskMon(trade2, startingBalance)"));
+assert.ok(source.includes("paperDirectionalStopRiskMon(trade, paperStartingBalance)"));
+assert.ok(source.includes("stopRiskMon:"));
 assert.ok(source.includes("const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin :"));
 assert.ok(source.includes('const marginSizingSource = Number.isFinite(selectedPaperMargin) ?'));
 assert.ok(source.includes('"PAPER_SIZE_UNAVAILABLE"'));

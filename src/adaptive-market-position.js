@@ -2,11 +2,17 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
 
 export function resolveAdaptivePositionProfile({ strategy, strategyName, strategyId, strategyKey, mode, timeframe } = {}) {
-  const identity = [strategy, strategyName, strategyId, strategyKey, mode, timeframe]
+  const strategyIdentity = [strategy, strategyName, strategyId, strategyKey]
     .map((value) => String(value || "").toUpperCase()).join(" ");
-  if (identity.includes("LIMIT_REACH")) return "LIMIT_REACH";
-  if (/1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|TREND_HOLD|SWING|POSITIONAL|STRUCTURE/.test(identity)) return "STRUCTURE";
-  if (/1M|5M|ONE_MINUTE|FIVE_MINUTE|MOMENTUM|CORE_PULLBACK_SCALP|RANGE_SCALP|TREND_PULLBACK_ENTRY|SCALP/.test(identity)) return "SCALP";
+  const modeIdentity = [mode, timeframe]
+    .map((value) => String(value || "").toUpperCase()).join(" ");
+  if (strategyIdentity.includes("LIMIT_REACH")) return "LIMIT_REACH";
+  const oneMinute = /1M|ONE_MINUTE|MOMENTUM|CORE_PULLBACK_SCALP|RANGE_SCALP|TREND_PULLBACK_ENTRY/.test(strategyIdentity);
+  const higherTimeframe = /1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|SWING|POSITIONAL|STRUCTURE/.test(strategyIdentity);
+  if (higherTimeframe) return "STRUCTURE";
+  if (oneMinute) return "SCALP";
+  if (/TREND_HOLD|SWING|POSITIONAL|STRUCTURE/.test(modeIdentity)) return "STRUCTURE";
+  if (/5M|FIVE_MINUTE|SCALP/.test(strategyIdentity)) return "SCALP";
   return "DEFAULT";
 }
 
