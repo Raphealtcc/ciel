@@ -188,9 +188,16 @@ const combinedRiskStorage = makeStorage(100, [
   { signalId: "open-bnb", symbol: "BNB", status: "OPEN", marginMon: 22, leverage: 50, stopPct: 0.4 },
   { signalId: "open-xrp", symbol: "XRP", status: "OPEN", marginMon: 11, leverage: 100, stopPct: 0.4 },
 ]);
-const overPortfolioCap = await openPaperTrade(combinedRiskStorage, params("SOL", "over-portfolio-cap", { marginMon: 11, leverage: 100 }));
+const combinedRiskWithin20 = await openPaperTrade(combinedRiskStorage, params("SOL", "combined-risk-under-20", { marginMon: 11, leverage: 100 }));
+assert.equal(combinedRiskWithin20.opened, true, "13.2 MON combined risk must pass the 20 MON aggregate cap");
+
+const overTwentyRiskStorage = makeStorage(100, [
+  { signalId: "open-bnb", symbol: "BNB", status: "OPEN", marginMon: 30, leverage: 50, stopPct: 0.6 },
+  { signalId: "open-xrp", symbol: "XRP", status: "OPEN", marginMon: 30, leverage: 50, stopPct: 0.6 },
+]);
+const overPortfolioCap = await openPaperTrade(overTwentyRiskStorage, params("SOL", "over-portfolio-cap", { marginMon: 11, leverage: 100 }));
 assert.equal(overPortfolioCap.opened, false);
-assert.match(overPortfolioCap.reason, /10% combined portfolio cap/i);
+assert.match(overPortfolioCap.reason, /20% combined portfolio cap/i);
 
 const hundred = makeStorage();
 const opened100 = await openPaperTrade(hundred, params("BTC", "test-100"));
