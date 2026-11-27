@@ -500,6 +500,8 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     holdMinutes: 180,
     entryTimeframe: useOneMinute ? "1m" : "5m",
     zoneTimeframe: signalZone.timeframe || "5m",
+    rangeGapPct: selectedRange.rangeGapPct,
+    rangeAnchorSide: selectedRange.anchorSide,
     targetZonePrice: targetPrice,
     targetSource,
     stopAnchorPrice,
