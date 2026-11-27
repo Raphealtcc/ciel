@@ -64,6 +64,38 @@ function findConfirmedPivots(candles, atr) {
  * wider absolute floor than the former 5m-only detector and requires reactions
  * to be separate in time, not merely adjacent bars in one move.
  */
+/*
+ * Close-based pivots are a secondary 1m level-discovery path. They use only
+ * completed bars and require a real move away from the pivot; entry still
+ * requires a wick-confirmed rejection from native OHLC.
+ */
+function findConfirmedClosePivots(candles, atr) {
+  const highs = [], lows = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    const c = candles[i], left1 = candles[i - 1], left2 = candles[i - 2], right1 = candles[i + 1], right2 = candles[i + 2];
+    const highMove = c.close - Math.min(right1.close, right2.close);
+    const lowMove = Math.max(right1.close, right2.close) - c.close;
+    if (c.close >= left1.close && c.close >= left2.close &&
+        c.close > right1.close && c.close > right2.close && highMove >= atr * 0.18) {
+      highs.push({ index: i, price: c.close, strength: highMove / Math.max(atr, 1e-12), source: "CLOSE_PIVOT" });
+    }
+    if (c.close <= left1.close && c.close <= left2.close &&
+        c.close < right1.close && c.close < right2.close && lowMove >= atr * 0.18) {
+      lows.push({ index: i, price: c.close, strength: lowMove / Math.max(atr, 1e-12), source: "CLOSE_PIVOT" });
+    }
+  }
+  return { highs, lows };
+}
+
+function mergePivotEvidence(primary, secondary) {
+  const byIndex = new Map();
+  for (const point of [...primary, ...secondary]) {
+    const existing = byIndex.get(point.index);
+    if (!existing || point.strength > existing.strength) byIndex.set(point.index, point);
+  }
+  return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
 function buildZones(pivots, atr, currentPrice, latestIndex, options = {}) {
   const atrMultiplier = Number(options.atrMultiplier ?? 0.45);
   const minTolerancePct = Number(options.minTolerancePct ?? 0.0008);
@@ -132,7 +164,14 @@ function zoneId(zone) {
 }
 
 function discoverZones(candles, atr, currentPrice, options) {
-  const pivots = findConfirmedPivots(candles, atr);
+  const wickPivots = findConfirmedPivots(candles, atr);
+  const closePivots = options.closePivotFallback
+    ? findConfirmedClosePivots(candles, atr)
+    : { highs: [], lows: [] };
+  const pivots = {
+    highs: mergePivotEvidence(wickPivots.highs, closePivots.highs),
+    lows: mergePivotEvidence(wickPivots.lows, closePivots.lows),
+  };
   const latestIndex = candles.length - 1;
   const maxDistancePct = Number(options.maxDistancePct ?? 0.04);
   const highs = buildZones(pivots.highs, atr, currentPrice, latestIndex, options)
@@ -225,6 +264,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
         maxRecencyBars: 240,
         maxDistancePct: 0.025,
         timeframe: "1m",
+        closePivotFallback: true,
       })
     : { highs: [], lows: [], pivotHighs: 0, pivotLows: 0 };
 
