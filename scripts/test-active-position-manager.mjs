@@ -175,6 +175,7 @@ assert.ok((limitReachShort.stopPrice-98.6)/98.6*100>=0.27,"Limit Reach short tra
 const paperPatch=await readFile("scripts/apply-active-position-manager.mjs","utf8");
 assert.ok(paperPatch.includes("trailProfile:t.strategy") && paperPatch.includes("TREND_HOLD") && paperPatch.includes("peakFavourablePct"), "paper trend entries must use the patient trend trail and expose exit diagnostics");
 assert.ok(paperPatch.includes("t.exitDiagnostics=exitDiagnostics"));
+assert.ok(paperPatch.includes("exitPrice:exit,entryPrice:entry,exitDiagnostics"),"close notification records must carry the persisted exit diagnostics");
 assert.ok(paperPatch.includes("peak favourable"));
 assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes('liquidityImbalance:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?false:imbalance'));
