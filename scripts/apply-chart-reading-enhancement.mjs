@@ -97,7 +97,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
     const emaUp=fast>slow&&fast>priorFast,emaDown=fast<slow&&fast<priorFast;
     const structureUp=higherHighs&&higherLows,structureDown=lowerHighs&&lowerLows;
     if(!emaUp&&!emaDown)return reject("CONTINUATION_EMA_DIRECTION_NOT_CONFIRMED",{ema9:fast,ema21:slow,priorEma9:priorFast});
-    if(!(emaUp&&structureUp)&&!(emaDown&&structureDown))return reject("CONTINUATION_SWING_STRUCTURE_NOT_CONFIRMED",{higherHighs,higherLows,lowerHighs,lowerLows});
+    if(!(emaUp&&structureUp)&&!(emaDown&&structureDown))return reject("CONTINUATION_SWING_STRUCTURE_NOT_CONFIRMED",{higherHighs,higherLows,lowerHighs,lowerLows,rsi,macdHistogram:histogram,priorMacdHistogram:priorHistogram,longBreakout,shortBreakout,longMomentum,shortMomentum,lastClose:last.c,lastOpen:last.o,lastVolume:last.v,averageVolume,bodyAtr:atr>0?Math.abs(last.c-last.o)/atr:null,ema9:fast,ema21:slow});
     if(!(longMomentum||shortMomentum))return reject("CONTINUATION_RSI_MACD_MOMENTUM_NOT_CONFIRMED",{rsi,histogram,priorHistogram});
     if(!(longBreakout||shortBreakout))return reject("CONTINUATION_BREAKOUT_RETEST_NOT_CONFIRMED",{resistance,support,breakoutClose:null,retestLow:last.l,retestHigh:last.h,retestClose:last.c,breakoutWindowBars:breakoutWindow.length});
     return reject("CONTINUATION_DIRECTIONAL_CONFLUENCE_NOT_CONFIRMED");
@@ -115,7 +115,7 @@ const replacement = `function analyzeCoreTrendContinuation(symbol, fiveMinuteRow
       ? ["5M_EMA_TREND","5M_RANGE_EXPANSION","5M_MOMENTUM_CLOSE","RELATIVE_VOLUME_CONFIRMATION"]
       : ["5M_EMA_TREND","5M_HIGHER_HIGHS_HIGHER_LOWS","5M_MACD_MOMENTUM","5M_RSI_MOMENTUM","5M_BREAKOUT_RETEST","5M_VOLUME_CONFIRMATION"],
     scoreModel:momentumEntry?"core-5m-momentum-continuation-v1":"core-5m-chart-confluence-v2",
-    strategy:momentumEntry?"5M_TREND_CONTINUATION+BREAKOUT_RETEST":"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
+    strategy:momentumEntry?"5M_TREND_MOMENTUM_BREAKOUT":"5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST",
     regime:side==="LONG"?"TREND_UP":"TREND_DOWN",mode:"TREND_HOLD",holdMinutes:180,
     rsi,bounce:null,cci:null,stochRsi:null,rangePositionPct:null,
     chartEvidence:{entryType:momentumEntry?"MOMENTUM_BREAKOUT":"BREAKOUT_RETEST",higherHighs,higherLows,lowerHighs,lowerLows,ema9:fast,ema21:slow,macdHistogram:histogram,priorMacdHistogram:priorHistogram,rsi,breakoutLevel:momentumEntry?momentumLevel:(side==="LONG"?resistance:support),averageVolume,breakoutVolume:breakout.v,retestVolume:last.v,breakoutAgeBars:rows.length-1-rows.indexOf(breakout)},
