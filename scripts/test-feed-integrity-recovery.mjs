@@ -23,6 +23,9 @@ assert.ok(refresh.includes("const candleRefresh = await this.writeCandleSnapshot
 assert.ok(refresh.includes("candleRefresh.updatedCount >= candleRefresh.requiredCount"), "all required markets must be fresh");
 assert.ok(refresh.indexOf("await this.writeCandleSnapshots(now)") < refresh.indexOf("this.lastCandleSnapshotAt = now;"), "success timestamp must only move after refresh completion");
 assert.ok(refresh.includes("ciel:feed:5m-refresh-health:v1"), "refresh status must be persisted");
+assert.ok(source.includes("const currentCandleSlot = Math.floor(now / (5 * 60 * 1e3));"), "5m refresh must align to the exchange candle slot");
+assert.ok(source.includes("const lastSuccessfulCandleSlot = this.lastCandleSnapshotAt > 0 ? Math.floor(this.lastCandleSnapshotAt / (5 * 60 * 1e3)) : -1;"), "refresh cadence must use the last fully successful slot");
+assert.ok(source.includes("const refreshCandles = currentCandleSlot > lastSuccessfulCandleSlot;"), "a new 5m candle slot must trigger refresh immediately");
 assert.ok(source.includes("lastCandleHealthPersistAt"), "cache heartbeat must be throttled to 30 seconds");
 assert.ok(source.includes("HYPERLIQUID_FEED_DO_CACHE"), "heartbeat must identify the in-memory strategy cache");
 assert.ok(source.includes("candleAgesMs"), "heartbeat must expose per-symbol candle ages");
