@@ -32,7 +32,8 @@ const momentumQuality = evaluateSignalQuality({
 });
 const momentumStructure = momentumQuality.components.find((item) => item.key === "PRICE_STRUCTURE");
 assert.equal(momentumStructure.score,25,"5m momentum receives full structure credit for its own four checks");
-assert.equal(momentumStructure.complete,true);
+assert.equal(momentumStructure.max,25);
+assert.equal(momentumStructure.detail,"4/4 required structure checks");
 assert.ok(!momentumQuality.vetoes.includes("INCOMPLETE_STRATEGY_STRUCTURE"));
 
 const chartConfluence = evaluateSignalQuality({
