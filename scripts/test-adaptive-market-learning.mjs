@@ -141,7 +141,7 @@ const momentumLong=analyzeCoreTrendContinuation("HYPE",momentumContinuationCandl
 const momentumShort=analyzeCoreTrendContinuation("SOL",momentumContinuationCandles(-1),now);
 assert.equal(momentumLong?.side,"LONG","strong 5m bullish continuation must not require a separate retest");
 assert.equal(momentumShort?.side,"SHORT","strong 5m bearish continuation must not require a separate retest");
-assert.equal(momentumLong?.strategy,"5M_TREND_CONTINUATION+BREAKOUT_RETEST");
+assert.equal(momentumLong?.strategy,"5M_TREND_MOMENTUM_BREAKOUT");
 assert.ok(momentumLong.stopPct>0&&momentumLong.stopPct<=0.45&&momentumLong.targetPct>=momentumLong.stopPct*1.8);
 const momentumLowVolume=momentumContinuationCandles(1);
 momentumLowVolume[59].volume=30;
