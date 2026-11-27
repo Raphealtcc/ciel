@@ -149,9 +149,7 @@ export function evaluateAdaptiveMarketPosition({
     if (tightens) proposedStop = candidateStop;
   }
   if (proposedStop > 0 && proposedStop !== stop) {
-    return { action: "UPDATE_LEVELS", reason: scalpProfile
-      ? (weakening ? "SCALP_MOMENTUM_WEAKENING_TRAIL" : "SCALP_CONTINUATION_TRAIL")
-      : weakeningTrailReason(closeScore, adverseStreak), stopPrice: proposedStop,
+    return { action: "UPDATE_LEVELS", reason: weakeningTrailReason(closeScore, adverseStreak), stopPrice: proposedStop,
       targetPrice: target, targetExtended: nextState.targetExtended, reverseConfirmed: false, ...nextState.metrics, state: nextState };
   }
   return { action: "HOLD", reason: closeScore >= 2 ? "ADVERSE_MARKET_WATCH" : "ADAPTIVE_TREND_INTACT", reverseConfirmed: false, ...nextState.metrics, state: nextState };

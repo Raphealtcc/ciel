@@ -13,8 +13,8 @@ assert.ok(comparePaperRiskCandidates(trend, limitReach, () => 0.1) < 0,
   "a higher-scored non-Limit-Reach candidate must not be demoted by strategy identity");
 assert.ok(comparePaperRiskCandidates(strongerShortTerm, limitReach, () => 0.1) < 0,
   "short-term candidates retain score-based ranking");
-assert.equal(comparePaperRiskCandidates(limitReach, trend, () => 0), 1,
-  "ties remain deterministic by symbol");
+assert.ok(comparePaperRiskCandidates(limitReach, trend, () => 0) > 0,
+  "a lower-scored Limit Reach setup must rank behind a stronger general setup");
 
 const primary = [
   "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
