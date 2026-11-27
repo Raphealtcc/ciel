@@ -6,7 +6,7 @@ const input = path.join(root, "reconstructed", "worker.js");
 const output = path.join(root, "reconstructed", "patched-worker.js");
 let source = await readFile(input, "utf8");
 const directionalRiskHelper = (await readFile(path.join(root, "src", "paper-stop-risk.js"), "utf8"))
-  .replace(/^export\\s+(?=function\\b)/gm, "");
+  .replace(/^export function /gm, "");
 
 replaceExactlyOnce(
   "BTC: 1001, ETH: 1001, MON: 25, BNB: 50, XRP: 100,",
