@@ -36,6 +36,16 @@ assert.equal(momentumStructure.max,25);
 assert.equal(momentumStructure.detail,"4/4 required structure checks");
 assert.ok(!momentumQuality.vetoes.includes("INCOMPLETE_STRATEGY_STRUCTURE"));
 
+const oneMinuteMomentumQuality = evaluateSignalQuality({
+  ...base,
+  candidate: { ...base.candidate, strategy: "1M_TREND_MOMENTUM_CONTINUATION",
+    scoreComponents: ["5M_TREND_FILTER","1M_RANGE_EXPANSION","1M_MOMENTUM_CLOSE","1M_VOLUME_CONFIRMATION"] },
+});
+const oneMinuteMomentumStructure = oneMinuteMomentumQuality.components.find((item) => item.key === "PRICE_STRUCTURE");
+assert.equal(oneMinuteMomentumStructure.score,25,"1m momentum receives full structure credit for its own four checks");
+assert.equal(oneMinuteMomentumStructure.detail,"4/4 required structure checks");
+assert.ok(!oneMinuteMomentumQuality.vetoes.includes("INCOMPLETE_STRATEGY_STRUCTURE"));
+
 const chartConfluence = evaluateSignalQuality({
   ...base,
   candidate: { ...base.candidate,
