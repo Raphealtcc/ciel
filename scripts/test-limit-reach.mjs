@@ -59,7 +59,7 @@ const minuteShort = analyzeLimitReach("ETH", fixture5m("SHORT"), now, minuteShor
 assert.ok(minuteShort, "a repeated 1m resistance rejection should produce a SHORT without waiting for the next 5m close");
 assert.equal(minuteShort.side, "SHORT");
 assert.equal(minuteShort.entryTimeframe, "1m");
-assert.equal(minuteShort.scoreModel, "limit-reach-four-hour-micro-range-v4");
+assert.equal(minuteShort.scoreModel, "limit-reach-four-hour-micro-range-v5");
 assert.ok(minuteShort.stopPrice > fixture1m("SHORT").at(-1).high_price, "SHORT stop must sit beyond the 1m rejection wick");
 assert.ok(minuteShort.targetPct / minuteShort.stopPct >= 1.45);
 assert.ok(minuteShort.rangeGapPct >= 0.005, "selected range edges must be materially separated");
