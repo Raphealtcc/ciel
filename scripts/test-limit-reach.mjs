@@ -32,6 +32,12 @@ assert.equal(short.strategy, "LIMIT_REACH_RANGE_REVERSAL");
 assert.equal(short.scoreModel, "limit-reach-causal-rotation-v2");
 assert.ok(short.repeatedTouches.high >= 2 && short.repeatedTouches.low >= 2);
 assert.ok(short.targetPct / short.stopPct >= 1.45);
+assert.ok(short.stopPrice > fixture("SHORT").at(-1).high_price,
+  "SHORT stop must be above the full triggering rejection-candle wick");
+assert.ok(long.stopPrice < fixture("LONG").at(-1).low_price,
+  "LONG stop must be below the full triggering rejection-candle wick");
+assert.ok(short.stopAnchorPrice >= fixture("SHORT").at(-1).high_price);
+assert.ok(long.stopAnchorPrice <= fixture("LONG").at(-1).low_price);
 assert.ok(short.scoreComponents.includes("LIMIT_REACH_BREAKOUT_INVALIDATION"));
 assert.equal(shortDiagnostics.length, 0);
 

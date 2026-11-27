@@ -186,9 +186,15 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
 
   const side = shortRejection ? "SHORT" : "LONG";
   const entry = last.close;
+  // The stop must sit beyond both the repeated range edge and the
+  // rejection candle that triggered entry. A stop inside that wick can be
+  // crossed by the very move used to confirm the setup.
+  const stopAnchorPrice = side === "SHORT"
+    ? Math.max(resistance.upper, last.high)
+    : Math.min(support.lower, last.low);
   const stopPrice = side === "SHORT"
-    ? resistance.upper + atr * 0.45
-    : support.lower - atr * 0.45;
+    ? stopAnchorPrice + atr * 0.45
+    : stopAnchorPrice - atr * 0.45;
   const targetPrice = side === "SHORT" ? support.upper : resistance.lower;
   const stopPct = side === "SHORT"
     ? (stopPrice / entry - 1) * 100
@@ -200,7 +206,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
 
   if (!(stopPct >= 0.08 && stopPct <= 1.25 && targetPct >= 0.20 && targetPct <= 4.0 && rewardRisk >= 1.45)) {
     return reject("LIMIT_REACH_RANGE_TRADE_NOT_WORTH_TAKING", {
-      side, stopPct, targetPct, rewardRisk, minimumRewardRisk: 1.45,
+      side, stopPct, targetPct, rewardRisk, stopAnchorPrice, minimumRewardRisk: 1.45,
       maximumStopPct: 1.25, maximumTargetPct: 4.0,
     });
   }
@@ -236,6 +242,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     stochRsi: null,
     rangePositionPct: null,
     targetZonePrice: targetPrice,
+    stopAnchorPrice,
     repeatedTouches: { high: resistance.reactions, low: support.reactions },
     zones: {
       resistance: { level: resistance.level, lower: resistance.lower, upper: resistance.upper, reactions: resistance.reactions, recencyBars: resistance.recencyBars },
@@ -248,6 +255,6 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       (side === "SHORT" ? resistance.level : support.level).toPrecision(8) +
       " after " + (side === "SHORT" ? resistance.reactions : support.reactions) +
       " independent reactions; target is the opposite repeated zone at " +
-      targetPrice.toPrecision(8) + ". Two confirmed closes beyond a zone invalidate fading it.",
+      targetPrice.toPrecision(8) + ". Stop is beyond the range edge and triggering rejection wick; two confirmed closes beyond a zone invalidate fading it.",
   };
 }
