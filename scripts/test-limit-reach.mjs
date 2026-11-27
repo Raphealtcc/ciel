@@ -100,6 +100,32 @@ assert.equal(limitReachQuality.threshold, 76);
 assert.equal(limitReachQuality.allowed, true, "valid countertrend structure should not receive continuation-only disagreement veto");
 assert.ok(!limitReachQuality.vetoes.includes("HIGHER_TIMEFRAME_FORECAST_DISAGREEMENT"));
 
+const shortLimitReachQuality = quality.evaluateSignalQuality({
+  candidate: {
+    symbol: "BTC", side: "SHORT", entry: 100, stopPct: 0.25, targetPct: 0.5,
+    strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
+    regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
+    scoreComponents: ["LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS","LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE","LIMIT_REACH_CURRENT_EDGE_REJECTION","LIMIT_REACH_ATR_PROJECTION_TARGET"],
+  },
+  forecast: { available: true, medianReturnPct: -0.01, components: { return5mPct: -0.15, return15mPct: -0.15, return60mPct: -0.50, trendProjection5mPct: -0.40 } },
+  market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },
+  eventIntel: { marketImpact: "NEUTRAL" },
+});
+assert.equal(shortLimitReachQuality.allowed, true, "a resistance-only SHORT with an ATR target must pass the direction-specific structure gate");
+
+const wrongEdgeQuality = quality.evaluateSignalQuality({
+  candidate: {
+    symbol: "BTC", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
+    strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
+    regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
+    scoreComponents: ["LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS","LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE","LIMIT_REACH_CURRENT_EDGE_REJECTION","LIMIT_REACH_ATR_PROJECTION_TARGET"],
+  },
+  forecast: { available: true, medianReturnPct: 0.01, components: { return5mPct: 0.15, return15mPct: 0.15, return60mPct: 0.50, trendProjection5mPct: 0.40 } },
+  market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },
+  eventIntel: { marketImpact: "NEUTRAL" },
+});
+assert.ok(wrongEdgeQuality.vetoes.some((item) => item.startsWith("INCOMPLETE_STRATEGY_STRUCTURE:")), "a LONG must not pass with resistance-only structure evidence");
+
 const opposed = quality.evaluateSignalQuality({
   candidate: {
     symbol: "BTC", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
