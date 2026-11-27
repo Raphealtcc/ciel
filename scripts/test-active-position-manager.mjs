@@ -182,8 +182,9 @@ assert.ok(paperPatch.includes("peak favourable"));
 assert.ok(paperPatch.includes("targetPrice:managementProfile===\\\"LIMIT_REACH\\\"?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes('liquidityImbalance:managementProfile===\\\"LIMIT_REACH\\\"?false:imbalance'));
 assert.ok(paperPatch.includes('sampleLimit:managementProfile===\\\"LIMIT_REACH\\\"?24:managementProfile===\\\"SCALP\\\"?12:16'));
-assert.ok(coordinator.includes('maxHoldAdverseClose = fixedAction.maxHoldReached === true'));
-assert.ok(coordinator.includes('maxHoldReviewAtMs: now + 60 * 60_000'));
+assert.ok(coordinator.includes('maxHoldAdverseClose = !isScalpPosition && fixedAction.maxHoldReached === true'), "longer-horizon max-hold close remains distinct from short-term scalp expiry");
+assert.ok(coordinator.includes('scalpTimeExit = isScalpPosition && fixedAction.maxHoldReached === true'), "short-term expiry requires continuation confirmation to extend");
+assert.ok(coordinator.includes('maxHoldReviewAtMs: now + (isScalpPosition ? 15 : 60) * 60_000'), "only confirmed scalp continuation receives a shorter 15-minute extension");
 assert.ok(coordinator.includes('nextPositionActionIntentId(db, baseSignalId)'));
 assert.ok(paperPatch.includes('if(!reason&&now>=Number(t.expiresAtMs)){'));
 
