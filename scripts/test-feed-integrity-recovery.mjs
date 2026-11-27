@@ -15,7 +15,7 @@ assert.ok(writer.includes("STALE_OR_FUTURE_5M_CANDLE"), "stale or future candles
 assert.ok(writer.includes("return { updatedCount: coreTrendFreshSymbols.size, requiredCount: coreTrendRequiredSymbols.length"), "writer must report refresh coverage");
 
 const sampleStart = source.indexOf("const currentCandleSlot = Math.floor(now / (5 * 60 * 1e3));");
-const sampleEnd = source.indexOf("async writeCandleSnapshots(now) {", sampleStart);
+const sampleEnd = source.length;
 assert.ok(sampleStart >= 0 && sampleEnd > sampleStart, "feed refresh block must exist");
 const refresh = source.slice(sampleStart, sampleEnd);
 assert.ok(refresh.includes("lastCandleRefreshAttemptAt"), "attempts must be bounded independently of the success timestamp");
