@@ -20,6 +20,33 @@ function componentSet(candidate) {
 function structureEvidence(candidate) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
   const components = componentSet(candidate);
+  if (strategy.includes("LIMIT_REACH")) {
+    const side = String(candidate?.side || "").toUpperCase();
+    const edgeComponent = side === "LONG"
+      ? "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS"
+      : side === "SHORT"
+        ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS"
+        : null;
+    const required = [
+      edgeComponent,
+      "LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE",
+      "LIMIT_REACH_CURRENT_EDGE_REJECTION",
+    ].filter(Boolean);
+    const present = required.filter((key) => components.has(key)).length;
+    const hasTarget = components.has("LIMIT_REACH_OPPOSITE_ZONE_TARGET") ||
+      components.has("LIMIT_REACH_ATR_PROJECTION_TARGET");
+    const total = required.length + 1;
+    const score = Math.round(25 * (present + Number(hasTarget)) / Math.max(1, total));
+    const missing = required.filter((key) => !components.has(key));
+    if (!hasTarget) missing.push("LIMIT_REACH_OPPOSITE_ZONE_TARGET_OR_ATR_PROJECTION");
+    if (!edgeComponent) missing.push("VALID_LIMIT_REACH_DIRECTION");
+    return {
+      score,
+      complete: Boolean(edgeComponent) && present === required.length && hasTarget,
+      detail: (present + Number(hasTarget)) + "/" + total + " direction-specific Limit Reach structure checks",
+      missing,
+    };
+  }
   const requiredKey = Object.keys(REQUIRED_COMPONENTS).find((key) => strategy.includes(key));
   if (requiredKey) {
     const required = REQUIRED_COMPONENTS[requiredKey];
