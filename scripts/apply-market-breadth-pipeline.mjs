@@ -110,6 +110,25 @@ advisor = replaceOnce(advisor, '  const maxProposalsPerCycle = 5;\n  for (const 
 advisor = replaceOnce(advisor, '    const cooldownMs = trendCooldownMs;', '    const cooldownMs = String(candidate.strategy || "").toUpperCase().includes("MARKET_BREADTH_IMPULSE") ? 3 * 6e4 : trendCooldownMs;', 'allow distinct breadth-impulse triggers to be reviewed without the 30-minute strategy cooldown');
 advisor = replaceOnce(
   advisor,
+  '    const priorReviewAt = Number(await env.CIEL_STATE.get(reviewCooldownKey)) || 0;\n    if (candidate.reversalRequestId) {',
+  '    const priorReviewAt = Number(await env.CIEL_STATE.get(reviewCooldownKey)) || 0;\n    let reversalReviewCooldownKey = null;\n    if (candidate.reversalRequestId) {',
+  'declare the reversal cooldown key outside its conditional block'
+);
+advisor = replaceOnce(
+  advisor,
+  '      const reversalReviewCooldownKey = "ciel:advisor:review:reversal:" + candidate.reversalRequestId;',
+  '      reversalReviewCooldownKey = "ciel:advisor:review:reversal:" + candidate.reversalRequestId;',
+  'retain reversal cooldown key through the expensive-review gate'
+);
+advisor = replaceOnce(
+  advisor,
+  '      await env.CIEL_STATE.put(reversalReviewCooldownKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);\n',
+  '',
+  'do not stamp reversal cooldown before a deferred candidate is reviewed'
+);
+
+advisor = replaceOnce(
+  advisor,
   '    reviewerMarket.marketBreadth = liveEvidence?.[candidate.symbol]?.marketBreadth || null;',
   '    reviewerMarket.marketBreadth = liveEvidence?.[candidate.symbol]?.marketBreadth || { ...marketBreadthSummary, symbol: candidate.symbol, symbolReturn3mPct: marketBreadth.bySymbol?.[candidate.symbol]?.return3mPct ?? null, symbolAccelerationPct: marketBreadth.bySymbol?.[candidate.symbol]?.accelerationPct ?? null, candidateEvidence: candidate.marketBreadth || null };',
   'retain the locally calculated breadth evidence for the reviewer'
@@ -123,9 +142,15 @@ advisor = replaceOnce(
 
 advisor = replaceOnce(
   advisor,
+  '    await env.CIEL_STATE.put(reviewCooldownKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);\n    const reviewed = candidate.strategy ===',
   '    const reviewed = candidate.strategy ===',
-  '    const deterministicLocalReview = candidate.strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST" || candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM";\n    if (!deterministicLocalReview && expensiveReviewChecks >= 10) {\n      deferredReviewCandidates.push({ candidate, queuedAtMs: Number(candidate.reviewQueueQueuedAtMs) || now });\n      recordCandidateReview(candidate, "REVIEW_QUEUE", "EXPENSIVE_REVIEW_BUDGET_DEFERRED", { expensiveReviewChecks, limit: 10 });\n      continue;\n    }\n    if (!deterministicLocalReview) expensiveReviewChecks++;\n    const reviewed = candidate.strategy ===',
-  'allocate the 10 expensive reviews only after local forecasts and deterministic gates'
+  'move standard cooldown write until after the expensive-review budget is granted'
+);
+advisor = replaceOnce(
+  advisor,
+  '    const reviewed = candidate.strategy ===',
+  '    const deterministicLocalReview = candidate.strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST" || candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM";\n    if (!deterministicLocalReview && expensiveReviewChecks >= 10) {\n      deferredReviewCandidates.push({ candidate, queuedAtMs: Number(candidate.reviewQueueQueuedAtMs) || now });\n      recordCandidateReview(candidate, "REVIEW_QUEUE", "EXPENSIVE_REVIEW_BUDGET_DEFERRED", { expensiveReviewChecks, limit: 10 });\n      continue;\n    }\n    if (!deterministicLocalReview) expensiveReviewChecks++;\n    if (reversalReviewCooldownKey) await env.CIEL_STATE.put(reversalReviewCooldownKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);\n    else await env.CIEL_STATE.put(reviewCooldownKey, String(now), { expirationTtl: 86400 }).catch(() => void 0);\n    const reviewed = candidate.strategy ===',
+  'allocate review budget before writing normal or reversal cooldowns'
 );
 
 advisor = replaceOnce(
@@ -155,6 +180,13 @@ advisor = replaceOnce(
   'proposalCount: proposalCountThisCycle, expensiveReviewChecks, deferredCandidateCount: nextReviewQueue.length, reasonCounts: reviewReasonCounts, candidates:',
   'surface queue size in review diagnostics'
 );
+
+const reviewBudgetGateIndex = advisor.indexOf('if (!deterministicLocalReview && expensiveReviewChecks >= 10)');
+const normalCooldownWriteIndex = advisor.indexOf('await env.CIEL_STATE.put(reviewCooldownKey, String(now)');
+const reversalCooldownWriteIndex = advisor.indexOf('await env.CIEL_STATE.put(reversalReviewCooldownKey, String(now)');
+if (reviewBudgetGateIndex < 0 || normalCooldownWriteIndex < reviewBudgetGateIndex || reversalCooldownWriteIndex < reviewBudgetGateIndex) {
+  throw new Error('Deferred candidates would be cooldown-blocked before their next review; refusing to write Worker source.');
+}
 
 worker = worker.slice(0, advisorStart) + advisor + worker.slice(advisorEnd + 2);
 await writeFile(workerFile, worker);
