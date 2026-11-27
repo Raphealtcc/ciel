@@ -56,6 +56,7 @@ function adaptiveStrategyPriority(candidate) {
   if (strategy === "MULTI_MARKET_LEVEL_SWEEP_RECLAIM") return 0.12;
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.10;
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.08;
+  if (strategy === "5M_TREND_MOMENTUM_BREAKOUT" || strategy === "1M_TREND_MOMENTUM_CONTINUATION") return 0.06;
   if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.04;
   return 0;
 }
@@ -194,10 +195,12 @@ const newCandidateBuild = `    const beforeCount = candidates.length;
       } else {
         const scalpCandidateStart = candidates.length;
         for (const side of ["LONG","SHORT"]) {
-          const scalp = analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side);
+          const scalp = analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side,scanDiagnostics);
           if (scalp) candidates.push(scalp);
         }
-        if (candidates.length === scalpCandidateStart) scanDiagnostics.push({symbol:sym,strategy:"TREND_PULLBACK_ENTRY",reason:"PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE"});
+        if (candidates.length === scalpCandidateStart && !scanDiagnostics.some((item) => item.symbol === sym && item.strategy === "TREND_PULLBACK_ENTRY")) scanDiagnostics.push({symbol:sym,strategy:"TREND_PULLBACK_ENTRY",reason:"PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE"});
+        const oneMinuteMomentum = analyzeOneMinuteMomentumContinuation(sym,candles.one,candles.five,now,scanDiagnostics);
+        if (oneMinuteMomentum) candidates.push(oneMinuteMomentum);
       }
       if (!candles || candles.five.length < 40) {
         scanDiagnostics.push({symbol:sym,strategy:"TREND_BREAKOUT_RETEST",reason:"INSUFFICIENT_CLOSED_5M_HISTORY"});

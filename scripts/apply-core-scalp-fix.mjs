@@ -88,7 +88,8 @@ once(
   "refresh 1m core candles only after the background task queue is initialized",
 );
 
-const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, fiveMinuteRows, now, requestedSide = null) {
+const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, fiveMinuteRows, now, requestedSide = null, diagnostics = null) {
+  const reject = (reason, details = {}) => { if (Array.isArray(diagnostics)) diagnostics.push({ symbol, strategy: "TREND_PULLBACK_ENTRY", side: requestedSide || null, reason, ...details }); return null; };
   const normalize = (rows, intervalMs) => (Array.isArray(rows) ? rows : [])
     .map((row) => ({
       t: Number(row.close_ts_ms || row.open_ts_ms + intervalMs),
@@ -99,9 +100,9 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
     .filter((c) => c.t > 0 && [c.o,c.h,c.l,c.c].every((v) => Number.isFinite(v) && v > 0))
     .sort((a,b) => a.t-b.t);
   const m1 = normalize(oneMinuteRows, 60e3), m5 = normalize(fiveMinuteRows, 300e3);
-  if (m1.length < 25 || m5.length < 30) return null;
+  if (m1.length < 25 || m5.length < 30) return reject("PULLBACK_INSUFFICIENT_CLOSED_CANDLE_HISTORY", { oneMinuteBars: m1.length, fiveMinuteBars: m5.length });
   const last1 = m1[m1.length-1], last5 = m5[m5.length-1];
-  if (now-last1.t > 125e3 || now-last5.t > 7*60e3 || last1.t > now+15e3 || last5.t > now+15e3) return null;
+  if (now-last1.t > 125e3 || now-last5.t > 7*60e3 || last1.t > now+15e3 || last5.t > now+15e3) return reject("PULLBACK_STALE_OR_FUTURE_CANDLES", { oneMinuteAgeMs: now-last1.t, fiveMinuteAgeMs: now-last5.t });
   const ema = (values, period) => {
     if (values.length < period) return NaN;
     const k=2/(period+1); let value=values[0];
@@ -113,7 +114,7 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   const priorFast5=ema(closes5.slice(-31,-1),9);
   const fast1=ema(closes1.slice(-25),9);
   const priorFast1=ema(closes1.slice(-26,-1),9);
-  if (![fast5,slow5,priorFast5,fast1,priorFast1].every(Number.isFinite)) return null;
+  if (![fast5,slow5,priorFast5,fast1,priorFast1].every(Number.isFinite)) return reject("PULLBACK_EMA_DATA_UNAVAILABLE");
   const higherTrend = (periodMs, candlesPerBar) => {
     const buckets=new Map();
     for(const candle of m5){const key=Math.floor((candle.t-1)/periodMs);const group=buckets.get(key)||{count:0,close:candle.c,t:candle.t};group.count++;group.close=candle.c;group.t=candle.t;buckets.set(key,group);}
@@ -160,23 +161,27 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
       }
     }
   }
-  if (requestedSide && !((requestedSide === "LONG" && trendUp) || (requestedSide === "SHORT" && trendDown))) return null;
-  if (!trendUp && !trendDown) return null;
+  if (requestedSide && !((requestedSide === "LONG" && trendUp) || (requestedSide === "SHORT" && trendDown))) return reject("PULLBACK_REQUESTED_SIDE_NOT_ALIGNED_WITH_5M_TREND", { trendUp, trendDown });
+  if (!trendUp && !trendDown) return reject("PULLBACK_5M_TREND_NOT_CONFIRMED", { fast5, slow5, trend15, trend1h });
   // The advisor reviews every 10 minutes. Keep a bounded 8-bar pullback window,
   // then require the newest closed candle to reclaim and hold the trend.
   const recent=m1.slice(-9,-1), latest=m1[m1.length-1], previous=m1[m1.length-2];
   const ranges=m1.slice(-15).map(c=>c.h-c.l).filter(v=>v>0);
   const atr=ranges.reduce((a,b)=>a+b,0)/Math.max(1,ranges.length);
-  if (!(atr>0)) return null;
+  if (!(atr>0)) return reject("PULLBACK_ATR_UNAVAILABLE");
   const averageVolume=m1.slice(-21,-1).reduce((sum,c)=>sum+c.v,0)/20;
   let side=null, pivot=0, volumeConfirmed=false;
+  let rejectionReason = "PULLBACK_RECLAIM_NOT_CONFIRMED", rejectionDetails = {};
   if (trendUp) {
     const touchedBars=recent.filter(c=>c.c<c.o && c.l<=priorFast1+atr*0.25 && c.l>=priorFast1-atr*0.9);
     const touchAverageVolume=touchedBars.length?touchedBars.reduce((sum,c)=>sum+c.v,0)/touchedBars.length:0;
     const requiredVolume=averageVolume>0?Math.max(averageVolume*0.35,touchAverageVolume*1.10):touchAverageVolume*1.10;
     const volumeOk=(averageVolume<=0&&touchAverageVolume<=0)||latest.v>=requiredVolume;
     const notExtended=latest.c-fast1<=atr*2.0;
-    if (touchedBars.length && volumeOk && notExtended && latest.c>latest.o && latest.c>previous.h && latest.c>fast1) {
+    const reclaim=latest.c>latest.o&&latest.c>previous.h&&latest.c>fast1;
+    rejectionReason=!touchedBars.length?"PULLBACK_NO_EMA9_RETEST":!volumeOk?"PULLBACK_RECLAIM_VOLUME_CONFIRMATION_FAILED":!notExtended?"PULLBACK_TOO_EXTENDED_FROM_EMA9":!reclaim?"PULLBACK_WAITING_FOR_DIRECTIONAL_RECLAIM":rejectionReason;
+    rejectionDetails={trend:"UP",touchCount:touchedBars.length,averageVolume,touchAverageVolume,requiredVolume,latestVolume:latest.v,atr,ema9:fast1,reclaim,notExtended};
+    if (touchedBars.length && volumeOk && notExtended && reclaim) {
       side="LONG"; pivot=Math.min(...touchedBars.map(c=>c.l),latest.l); volumeConfirmed=true;
     }
   } else {
@@ -185,17 +190,20 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
     const requiredVolume=averageVolume>0?Math.max(averageVolume*0.35,touchAverageVolume*1.10):touchAverageVolume*1.10;
     const volumeOk=(averageVolume<=0&&touchAverageVolume<=0)||latest.v>=requiredVolume;
     const notExtended=fast1-latest.c<=atr*2.0;
-    if (touchedBars.length && volumeOk && notExtended && latest.c<latest.o && latest.c<previous.l && latest.c<fast1) {
+    const reclaim=latest.c<latest.o&&latest.c<previous.l&&latest.c<fast1;
+    rejectionReason=!touchedBars.length?"PULLBACK_NO_EMA9_RETEST":!volumeOk?"PULLBACK_RECLAIM_VOLUME_CONFIRMATION_FAILED":!notExtended?"PULLBACK_TOO_EXTENDED_FROM_EMA9":!reclaim?"PULLBACK_WAITING_FOR_DIRECTIONAL_RECLAIM":rejectionReason;
+    rejectionDetails={trend:"DOWN",touchCount:touchedBars.length,averageVolume,touchAverageVolume,requiredVolume,latestVolume:latest.v,atr,ema9:fast1,reclaim,notExtended};
+    if (touchedBars.length && volumeOk && notExtended && reclaim) {
       side="SHORT"; pivot=Math.max(...touchedBars.map(c=>c.h),latest.h); volumeConfirmed=true;
     }
   }
-  if (!side) return null;
+  if (!side) return reject(rejectionReason,rejectionDetails);
   const entry=latest.c, direction=side==="LONG"?1:-1;
   const rawStop=side==="LONG"?(entry-pivot)/entry*100:(pivot-entry)/entry*100;
   const stopPct=Math.max(0.12,rawStop+0.04);
   // The 100x tier's $0.23 USD-equivalent collateral floor converts to MON at
   // the current MON/USD quote; a wider stop is rejected, not resized upward.
-  if (!(stopPct>0 && stopPct<=0.45)) return null;
+  if (!(stopPct>0 && stopPct<=0.45)) return reject("PULLBACK_STOP_WIDER_THAN_0_45_PCT", { stopPct });
   const targetPct=Math.max(0.25,stopPct*1.6);
   const body=Math.abs(latest.c-latest.o)/entry*100;
   const confidence=Math.min(0.88,0.76+Math.min(0.07,body*0.12)+(volumeConfirmed?0.02:0));
@@ -211,6 +219,56 @@ const analyzer = `function analyzeTrendPullbackEntry(symbol, oneMinuteRows, five
   };
 }
 __name(analyzeTrendPullbackEntry, "analyzeTrendPullbackEntry");
+
+function analyzeOneMinuteMomentumContinuation(symbol, oneMinuteRows, fiveMinuteRows, now, diagnostics = null) {
+  const reject=(reason,details={})=>{if(Array.isArray(diagnostics))diagnostics.push({symbol,strategy:"ONE_MINUTE_MOMENTUM_CONTINUATION",reason,...details});return null;};
+  const normalize=(rows,intervalMs)=>(Array.isArray(rows)?rows:[]).map(row=>({
+    t:Number(row.close_ts_ms||row.open_ts_ms+intervalMs),o:Number(row.open_price),h:Number(row.high_price),
+    l:Number(row.low_price),c:Number(row.close_price),v:Number(row.volume)||0
+  })).filter(c=>c.t>0&&[c.o,c.h,c.l,c.c].every(v=>Number.isFinite(v)&&v>0)&&c.h>=c.l).sort((a,b)=>a.t-b.t);
+  const m1=normalize(oneMinuteRows,60e3),m5=normalize(fiveMinuteRows,300e3);
+  if(m1.length<30||m5.length<30)return reject("MOMENTUM_INSUFFICIENT_CLOSED_CANDLE_HISTORY",{oneMinuteBars:m1.length,fiveMinuteBars:m5.length});
+  const last=m1.at(-1),last5=m5.at(-1);
+  if(now-last.t>125e3||now-last5.t>7*60e3||last.t>now+15e3||last5.t>now+15e3)return reject("MOMENTUM_STALE_OR_FUTURE_CANDLES",{oneMinuteAgeMs:now-last.t,fiveMinuteAgeMs:now-last5.t});
+  const ema=(values,period)=>{if(values.length<period)return NaN;const k=2/(period+1);let v=values[0];for(let i=1;i<values.length;i++)v=values[i]*k+v*(1-k);return v;};
+  const closes5=m5.map(c=>c.c),closes1=m1.map(c=>c.c);
+  const fast5=ema(closes5.slice(-30),9),slow5=ema(closes5.slice(-30),21),priorFast5=ema(closes5.slice(-31,-1),9),fast1=ema(closes1.slice(-20),9);
+  if(![fast5,slow5,priorFast5,fast1].every(Number.isFinite))return reject("MOMENTUM_EMA_DATA_UNAVAILABLE");
+  const trendUp=fast5>slow5&&fast5>priorFast5&&last5.c>slow5,trendDown=fast5<slow5&&fast5<priorFast5&&last5.c<slow5;
+  if(!trendUp&&!trendDown)return reject("MOMENTUM_5M_TREND_NOT_CONFIRMED",{ema9:fast5,ema21:slow5,priorEma9:priorFast5});
+  const atrRows=m1.slice(-15),ranges=[];
+  for(let i=0;i<atrRows.length;i++){const c=atrRows[i],p=atrRows[Math.max(0,i-1)]?.c??c.c;ranges.push(Math.max(c.h-c.l,Math.abs(c.h-p),Math.abs(c.l-p)));}
+  const atr=ranges.reduce((a,b)=>a+b,0)/ranges.length;
+  if(!(atr>0))return reject("MOMENTUM_1M_ATR_UNAVAILABLE");
+  const recent=m1.slice(-9,-1),rangeHigh=Math.max(...recent.map(c=>c.h)),rangeLow=Math.min(...recent.map(c=>c.l));
+  const averageVolume=m1.slice(-21,-1).reduce((s,c)=>s+c.v,0)/20,volumeRatio=averageVolume>0?last.v/averageVolume:0;
+  const bodyAtr=Math.abs(last.c-last.o)/atr;
+  let side=null,level=0,pivot=0,extensionAtr=0;
+  if(trendUp){
+    extensionAtr=(last.c-fast1)/atr;
+    if(!(last.c>rangeHigh&&last.c>last.o))return reject("MOMENTUM_1M_RANGE_BREAKOUT_NOT_CONFIRMED",{rangeHigh,close:last.c,bodyAtr,volumeRatio,extensionAtr});
+    if(volumeRatio<1.15)return reject("MOMENTUM_1M_VOLUME_CONFIRMATION_FAILED",{volumeRatio,minimum:1.15,averageVolume,latestVolume:last.v});
+    if(bodyAtr<0.25)return reject("MOMENTUM_1M_BODY_EXPANSION_TOO_SMALL",{bodyAtr,minimum:0.25});
+    if(extensionAtr<0||extensionAtr>1.5)return reject("MOMENTUM_1M_TOO_EXTENDED_FROM_EMA9",{extensionAtr,maximum:1.5});
+    side="LONG";level=rangeHigh;pivot=Math.min(...m1.slice(-5).map(c=>c.l));
+  }else{
+    extensionAtr=(fast1-last.c)/atr;
+    if(!(last.c<rangeLow&&last.c<last.o))return reject("MOMENTUM_1M_RANGE_BREAKOUT_NOT_CONFIRMED",{rangeLow,close:last.c,bodyAtr,volumeRatio,extensionAtr});
+    if(volumeRatio<1.15)return reject("MOMENTUM_1M_VOLUME_CONFIRMATION_FAILED",{volumeRatio,minimum:1.15,averageVolume,latestVolume:last.v});
+    if(bodyAtr<0.25)return reject("MOMENTUM_1M_BODY_EXPANSION_TOO_SMALL",{bodyAtr,minimum:0.25});
+    if(extensionAtr<0||extensionAtr>1.5)return reject("MOMENTUM_1M_TOO_EXTENDED_FROM_EMA9",{extensionAtr,maximum:1.5});
+    side="SHORT";level=rangeLow;pivot=Math.max(...m1.slice(-5).map(c=>c.h));
+  }
+  const entry=last.c,stopPrice=side==="LONG"?pivot-atr*0.10:pivot+atr*0.10,stopPct=Math.max(0.08,Math.abs(entry-stopPrice)/entry*100);
+  if(!(stopPct>0&&stopPct<=0.45))return reject("MOMENTUM_1M_STOP_WIDER_THAN_0_45_PCT",{stopPct,stopPrice,entry});
+  const targetPct=Math.max(0.30,stopPct*1.9);
+  return {symbol,side,entry,stopPct,targetPct,confidence:Math.min(0.90,0.79+Math.min(0.07,bodyAtr*0.025)+Math.min(0.03,(volumeRatio-1.15)*0.04)),
+    scoreComponents:["5M_TREND_FILTER","1M_RANGE_EXPANSION","1M_MOMENTUM_CLOSE","1M_VOLUME_CONFIRMATION"],scoreModel:"core-1m-momentum-continuation-v1",
+    strategy:"1M_TREND_MOMENTUM_CONTINUATION",regime:side==="LONG"?"TREND_UP":"TREND_DOWN",mode:"TREND_HOLD",holdMinutes:180,
+    chartEvidence:{entryType:"ONE_MINUTE_MOMENTUM_BREAKOUT",ema9_5m:fast5,ema21_5m:slow5,ema9_1m:fast1,breakoutLevel:level,atr1m:atr,bodyAtr,volumeRatio,extensionAtr},
+    reason:"A closed 1m range breakout in the confirmed 5m trend with body expansion, relative volume, bounded EMA extension and a swing-anchored stop. No pullback is required."};
+}
+__name(analyzeOneMinuteMomentumContinuation,"analyzeOneMinuteMomentumContinuation");
 
 `;
 once(
