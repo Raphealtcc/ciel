@@ -169,7 +169,7 @@ assert.ok(managerStart >= 0, "source module must export the live position manage
 const managerSource = coordinator.slice(managerStart);
 assert.ok(managerSource.includes("hyperliquidPriceRawForPosition(position, marketData.markets)"), "live decisions must use Hyperliquid market prices");
 assert.ok(coordinator.includes('import { evaluateHardStopReversal } from "./adaptive-hard-stop-reversal.js";'));
-assert.ok(managerSource.includes("fixedStopTriggered && !isLimitReachPosition"), "live hard-stop reversal watch must use the same strategy-scoped policy as paper");
+assert.ok(managerSource.includes("if (fixedStopTriggered)"), "live hard-stop reversal assessment applies consistently to every strategy");
 assert.ok(managerSource.includes("fixedAction.reverseConfirmed = hardStopAssessment.reverseConfirmed === true"));
 assert.ok(managerSource.includes("const liveTrailProfile = resolveAdaptivePositionProfile"), "live positions must resolve an explicit strategy-specific management profile");
 assert.ok(managerSource.includes("trailProfile: liveTrailProfile"), "the same resolved profile must reach the adaptive exit evaluator");
@@ -190,9 +190,9 @@ assert.ok(paperPatch.includes("peak favourable"));
 assert.ok(paperPatch.includes("targetPrice:String(t.strategy||\\\"\\\").toUpperCase().includes(\\\"LIMIT_REACH\\\")?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes("liquidityImbalance:imbalance"));
 assert.ok(paperPatch.includes("sampleLimit:16,sampleIntervalMs:45000"));
-assert.ok(coordinator.includes('maxHoldAdverseClose = !isScalpPosition && fixedAction.maxHoldReached === true'), "longer-horizon max-hold close remains distinct from short-term scalp expiry");
-assert.ok(coordinator.includes('scalpTimeExit = isScalpPosition && fixedAction.maxHoldReached === true'), "short-term expiry requires continuation confirmation to extend");
-assert.ok(coordinator.includes('maxHoldReviewAtMs: now + (isScalpPosition ? 15 : 60) * 60_000'), "only confirmed scalp continuation receives a shorter 15-minute extension");
+assert.ok(coordinator.includes('const maxHoldAdverseClose = fixedAction.maxHoldReached === true'), "all profiles use the same adverse max-hold close rule");
+assert.ok(coordinator.includes('maxHoldReviewAtMs: now + 60 * 60_000'), "all profiles use the general one-hour review extension");
+assert.ok(!coordinator.includes("scalpTimeExit"), "specialised short-term time exits are removed");
 assert.ok(coordinator.includes('nextPositionActionIntentId(db, baseSignalId)'));
 assert.ok(paperPatch.includes('if(!reason&&now>=Number(t.expiresAtMs)){'));
 

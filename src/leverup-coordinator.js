@@ -1357,8 +1357,6 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     // its original entry metadata is missing. Fixed on-chain SL/TP remain authoritative.
     const candidate = saved?.candidate || {};
     const liveTrailProfile = resolveAdaptivePositionProfile({strategy:saved?.strategy,strategyName:saved?.strategyName,strategyId:candidate?.strategyId,strategyKey:candidate?.strategyKey,mode:candidate?.mode,timeframe:candidate?.timeframe});
-    const isLimitReachPosition = liveTrailProfile === "LIMIT_REACH";
-    const isScalpPosition = liveTrailProfile === "SCALP";
     const partials = []; // TP values are suggestions, not automatic partial-close instructions.
     const completed = Array.isArray(saved?.completedPartialLevels) ? saved.completedPartialLevels : [];
     const adaptiveKey = "ciel:leverup:adaptive-exit:v3:" + tradeId;
@@ -1366,7 +1364,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     try { adaptiveState = await env?.CIEL_STATE?.get(adaptiveKey, "json"); } catch {}
     const timestampValue = Number(position.timestamp || saved?.executedAt || saved?.createdAt || 0);
     const openedAtMs = timestampValue > 1e12 ? timestampValue : timestampValue * 1000;
-    const baseHoldMinutes = saved ? Math.max(0, Number(candidate.holdMinutes || (isScalpPosition ? 45 : 180))) : 0;
+    const baseHoldMinutes = saved ? Math.max(0, Number(candidate.holdMinutes || 180)) : 0;
     const baseHoldReviewAtMs = openedAtMs > 0 && baseHoldMinutes > 0 ? openedAtMs + baseHoldMinutes * 60_000 : 0;
     const nextHoldReviewAtMs = Number(adaptiveState?.maxHoldReviewAtMs) > 0
       ? Number(adaptiveState.maxHoldReviewAtMs) : baseHoldReviewAtMs;
@@ -1385,7 +1383,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     // only affects the optional opposite-side watch; it never delays the close.
     const fixedStopTriggered = fixedAction.action === "MARKET_CLOSE" &&
       ["STOP_LOSS_TRIGGERED", "PROFIT_LOCKED_TRAILING_STOP"].includes(fixedAction.reason);
-    if (fixedStopTriggered && !isLimitReachPosition) {
+    if (fixedStopTriggered) {
       const rawPrice = (value) => {
         try { return Number(BigInt(value || 0)) / 1e18; } catch { return 0; }
       };
@@ -1412,22 +1410,17 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       const bookFresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 180_000);
       const bidSize = bookFresh ? Number(book.bid_size) || 0 : 0;
       const askSize = bookFresh ? Number(book.ask_size) || 0 : 0;
-      const liquidityImbalance = !isLimitReachPosition && bidSize > 0 && askSize > 0 &&
+      const liquidityImbalance = bidSize > 0 && askSize > 0 &&
         (position.isLong ? bidSize / askSize < 0.35 : askSize / bidSize < 0.35);
       adaptive = evaluateAdaptiveLeverUpExit({ position, currentPriceRaw: latestPrice, state: adaptiveState || {}, now,
-        sampleLimit: isLimitReachPosition ? 24 : isScalpPosition ? 12 : 16,
-        sampleIntervalMs: isScalpPosition ? 30_000 : 45_000, liquidityImbalance,
+        sampleLimit: 16, sampleIntervalMs: 45_000, liquidityImbalance,
         trailProfile: liveTrailProfile, targetPrice: liveTargetPrice });
       if (adaptive?.state && env?.CIEL_STATE?.put) {
         await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(adaptive.state), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
       }
     }
-    const scalpContinuationConfirmed = isScalpPosition && Number(adaptive.favourablePct || 0) > 0 &&
-      Number(adaptive.trendPct || 0) > 0 && Number(adaptive.momentumPct || 0) > 0 && Number(adaptive.closeScore || 0) <= 1;
-    const maxHoldAdverseClose = !isScalpPosition && fixedAction.maxHoldReached === true &&
+    const maxHoldAdverseClose = fixedAction.maxHoldReached === true &&
       Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.favourablePct ?? 0) < 0;
-    const scalpTimeExit = isScalpPosition && fixedAction.maxHoldReached === true &&
-      fixedAction.action === "HOLD" && !scalpContinuationConfirmed;
     const minimumHoldActive = BigInt(position.earliestCloseTime || 0) > BigInt(Math.floor(now / 1000));
     // Reconcile exact entry SL/TP against the values stored on the live position.
     const actualStop = BigInt(position.stopLossRaw || 0);
@@ -1447,7 +1440,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     // Hard SL/TP and deterministic adaptive exits must not wait for a model call.
     const deterministicExitAlreadyTriggered = fixedAction.action === "MARKET_CLOSE" ||
       fixedAction.action === "PARTIAL_CLOSE" || adaptive.action === "MARKET_CLOSE" ||
-      maxHoldAdverseClose || scalpTimeExit || protectionRepair?.action === "MARKET_CLOSE";
+      maxHoldAdverseClose || protectionRepair?.action === "MARKET_CLOSE";
     const reviewAgeMinutes = Number(position.timestamp) > 0
       ? Math.max(0, (now - (Number(position.timestamp) > 1e12 ? Number(position.timestamp) : Number(position.timestamp) * 1000)) / 60000)
       : null;
@@ -1474,17 +1467,14 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     if (aiReview.status === "REVIEWED") aiReviewed++;
     if (aiReview.status === "FAILED" && aiReviewFailures.length < 3) aiReviewFailures.push(String(aiReview.reason || "GEMINI_REVIEW_FAILED").slice(0, 180));
     const aiCloseMinConfidence = Math.max(60, Math.min(100, Number(env?.GEMINI_POSITION_CLOSE_MIN_CONFIDENCE || 80)));
-    // Structural positions receive a one-hour review extension. A scalp only earns
-    // a shorter extension when price is profitable and trend plus momentum agree.
-    if (fixedAction.maxHoldReached === true && !maxHoldAdverseClose && !scalpTimeExit && env?.CIEL_STATE?.put) {
-      const stateToPersist = { ...(adaptive.state || adaptiveState || {}), maxHoldReviewAtMs: now + (isScalpPosition ? 15 : 60) * 60_000 };
+    // General position management defers an unconfirmed max-hold review by one hour.
+    if (fixedAction.maxHoldReached === true && !maxHoldAdverseClose && env?.CIEL_STATE?.put) {
+      const stateToPersist = { ...(adaptive.state || adaptiveState || {}), maxHoldReviewAtMs: now + 60 * 60_000 };
       adaptive.state = stateToPersist;
       await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(stateToPersist), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
     }
     const action = selectLeverUpPositionAction({
-      fixedAction: scalpTimeExit
-        ? { ...fixedAction, action: "MARKET_CLOSE", reason: Number(adaptive.favourablePct ?? 0) < 0 ? "SCALP_TIME_EXIT_ADVERSE" : "SCALP_TIME_EXIT" }
-        : maxHoldAdverseClose ? { ...fixedAction, action: "MARKET_CLOSE", reason: "MAX_HOLD_ADVERSE_CLOSE" } : fixedAction,
+      fixedAction: maxHoldAdverseClose ? { ...fixedAction, action: "MARKET_CLOSE", reason: "MAX_HOLD_ADVERSE_CLOSE" } : fixedAction,
       adaptive, protectionRepair, aiReview, aiCloseMinConfidence,
     });
     if (action.reverseConfirmed === true && !action.reverseSide) action.reverseSide = position.isLong ? "SHORT" : "LONG";
