@@ -93,6 +93,34 @@ const staleResult = analyzeLimitReach("ETH", fixture5m("SHORT"), now, staleDiagn
 assert.ok(staleResult, "stale 1m history should safely fall back to the valid 5m path");
 assert.equal(staleResult.entryTimeframe, "5m");
 
+
+// Regression: a resistance slightly overshot by the current quote must remain
+// the active edge. A stale support touch cannot turn that upper-edge test LONG.
+const upperEdgeDrift = fixture1m("LONG");
+for (let i = 0; i < upperEdgeDrift.length; i++) {
+  if (i % 40 === 20) Object.assign(upperEdgeDrift[i], {
+    open_price: 100.42, high_price: 100.56, low_price: 100.26, close_price: 100.30,
+  });
+}
+Object.assign(upperEdgeDrift.at(-3), {open_price:100.48,high_price:100.58,low_price:100.34,close_price:100.46});
+Object.assign(upperEdgeDrift.at(-2), {open_price:100.46,high_price:100.53,low_price:100.31,close_price:100.39});
+Object.assign(upperEdgeDrift.at(-1), {open_price:100.39,high_price:100.47,low_price:100.28,close_price:100.34});
+const upperEdgeDiagnostics = [];
+const upperEdgeResult = analyzeLimitReach("ETH", fixture5m("LONG"), now, upperEdgeDiagnostics, upperEdgeDrift);
+assert.ok(!upperEdgeResult || upperEdgeResult.side === "SHORT",
+  "an upper resistance test must never produce a LONG from an earlier support touch");
+
+// A support touch followed by a move toward the middle/upper range is stale;
+// no LONG should be entered merely because support was touched in the lookback.
+const chasedLong = fixture1m("LONG");
+Object.assign(chasedLong.at(-3), {open_price:99.52,high_price:99.65,low_price:99.45,close_price:99.60});
+Object.assign(chasedLong.at(-2), {open_price:99.90,high_price:100.12,low_price:99.88,close_price:100.08});
+Object.assign(chasedLong.at(-1), {open_price:100.08,high_price:100.22,low_price:100.02,close_price:100.18});
+const chasedDiagnostics = [];
+const chasedResult = analyzeLimitReach("ETH", fixture5m("LONG"), now, chasedDiagnostics, chasedLong);
+assert.ok(!chasedResult || chasedResult.side !== "LONG",
+  "a support touch followed by a chased entry must not produce a LONG");
+
 const quality = await import("../src/signal-quality.js");
 const longQuality = quality.evaluateSignalQuality({
   candidate: {

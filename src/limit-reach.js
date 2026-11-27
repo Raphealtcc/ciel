@@ -207,12 +207,24 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
   const minimumGapPct = Number(options.minimumGapPct ?? 0.005);
   const maximumGapPct = Number(options.maximumGapPct ?? 0.015);
   const maximumEdgeDistancePct = Number(options.maximumEdgeDistancePct ?? 0.015);
-  const nearbyResistance = resistanceZones.filter((zone) =>
-    zone.level > currentPrice && zone.level / currentPrice - 1 <= maximumEdgeDistancePct);
-  const nearbySupport = supportZones.filter((zone) =>
-    zone.level < currentPrice && currentPrice / zone.level - 1 <= maximumEdgeDistancePct);
+  const distanceToZone = (zone, price) => price < zone.lower
+    ? (zone.lower - price) / price
+    : price > zone.upper ? (price - zone.upper) / price : 0;
+  // A resistance remains resistance when price trades slightly through its
+  // band; a support remains support when price briefly dips below its band.
+  // Requiring the zone midpoint to be strictly beyond price mislabels an
+  // upper-edge test as a support-only setup after a small overshoot.
+  const nearbyResistance = resistanceZones
+    .map((zone) => ({ zone, distancePct: distanceToZone(zone, currentPrice) }))
+    .filter((item) => item.distancePct <= maximumEdgeDistancePct)
+    .sort((a, b) => a.distancePct - b.distancePct || b.zone.reactions - a.zone.reactions)
+    .map((item) => item.zone);
+  const nearbySupport = supportZones
+    .map((zone) => ({ zone, distancePct: distanceToZone(zone, currentPrice) }))
+    .filter((item) => item.distancePct <= maximumEdgeDistancePct)
+    .sort((a, b) => a.distancePct - b.distancePct || b.zone.reactions - a.zone.reactions)
+    .map((item) => item.zone);
   const pairs = [];
-
   for (const resistance of nearbyResistance) {
     const targets = nearbySupport
       .map((support) => ({ support, gapPct: resistance.level / support.level - 1 }))
@@ -221,36 +233,15 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
     if (!targets.length) continue;
     const support = targets[0].support;
     pairs.push({
-      resistance,
-      support,
-      anchorSide: "RESISTANCE",
-      anchorDistancePct: Math.abs(resistance.level / currentPrice - 1),
-      anchorReactions: resistance.reactions,
+      resistance, support,
+      anchorSide: distanceToZone(resistance, currentPrice) <= distanceToZone(support, currentPrice) ? "RESISTANCE" : "SUPPORT",
+      anchorDistancePct: Math.min(distanceToZone(resistance, currentPrice), distanceToZone(support, currentPrice)),
+      anchorReactions: distanceToZone(resistance, currentPrice) <= distanceToZone(support, currentPrice) ? resistance.reactions : support.reactions,
       rangeGapPct: resistance.level / support.level - 1,
       combinedReactions: resistance.reactions + support.reactions,
       combinedRecency: resistance.recencyBars + support.recencyBars,
     });
   }
-
-  for (const support of nearbySupport) {
-    const targets = nearbyResistance
-      .map((resistance) => ({ resistance, gapPct: resistance.level / support.level - 1 }))
-      .filter((item) => item.gapPct >= minimumGapPct && item.gapPct <= maximumGapPct)
-      .sort((a, b) => b.resistance.level - a.resistance.level);
-    if (!targets.length) continue;
-    const resistance = targets[0].resistance;
-    pairs.push({
-      resistance,
-      support,
-      anchorSide: "SUPPORT",
-      anchorDistancePct: Math.abs(currentPrice / support.level - 1),
-      anchorReactions: support.reactions,
-      rangeGapPct: resistance.level / support.level - 1,
-      combinedReactions: resistance.reactions + support.reactions,
-      combinedRecency: resistance.recencyBars + support.recencyBars,
-    });
-  }
-
   pairs.sort((a, b) =>
     a.anchorDistancePct - b.anchorDistancePct ||
     b.anchorReactions - a.anchorReactions ||
@@ -259,14 +250,12 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
   );
   if (pairs.length) return pairs[0];
 
-  // When the market has no defensible two-sided range, retain only the
-  // closest nearby repeated edge and use the existing bounded ATR target.
   const nearestResistance = nearbyResistance[0] || null;
   const nearestSupport = nearbySupport[0] || null;
   if (!nearestResistance) return { resistance: null, support: nearestSupport, anchorSide: "SUPPORT", rangeGapPct: null };
   if (!nearestSupport) return { resistance: nearestResistance, support: null, anchorSide: "RESISTANCE", rangeGapPct: null };
-  const resistanceDistance = Math.abs(nearestResistance.level / currentPrice - 1);
-  const supportDistance = Math.abs(currentPrice / nearestSupport.level - 1);
+  const resistanceDistance = distanceToZone(nearestResistance, currentPrice);
+  const supportDistance = distanceToZone(nearestSupport, currentPrice);
   if (resistanceDistance <= supportDistance) {
     return { resistance: nearestResistance, support: null, anchorSide: "RESISTANCE", rangeGapPct: null };
   }
@@ -274,7 +263,7 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
 }
 
 /**
- * Limit Reach v4: repeated intraday range edges with 1m entry timing.
+ * Limit Reach v5: repeated intraday range edges with edge-anchored 1m entry timing.
  *
  * Structure:
  * - Four-hour native 1m candles identify repeated micro-range edges.
@@ -381,14 +370,29 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   const previous = entryCandles.length > 1 ? entryCandles[entryCandles.length - 2] : null;
   const shortMomentumAway = Boolean(previous && last.close < previous.close && last.close < last.open);
   const longMomentumAway = Boolean(previous && last.close > previous.close && last.close > last.open);
-  const shortRejection = touchedResistance &&
-    last.close < resistance.level - departure &&
-    last.close < last.open &&
-    (recentUpperRejection || (useOneMinute && shortMomentumAway));
-  const longRejection = touchedSupport &&
-    last.close > support.level + departure &&
-    last.close > last.open &&
-    (recentLowerRejection || (useOneMinute && longMomentumAway));
+  const maxEntryChase = Math.max(entryAtr * 0.85, currentPrice * 0.0012);
+  const shortRejection = selectedRange.anchorSide === "RESISTANCE" &&
+    touchedResistance && resistance &&
+    currentPrice <= resistance.level - departure &&
+    resistance.level - currentPrice <= maxEntryChase &&
+    recentBars.some((candle) =>
+      candle.high >= resistance.lower - touchBuffer &&
+      candle.high <= resistance.upper + entryAtr * 0.75 &&
+      candle.close < resistance.level - departure &&
+      candle.close < candle.open &&
+      (candle.high - Math.max(candle.open, candle.close) >= wickFloor ||
+        (useOneMinute && candle.close < candle.open)));
+  const longRejection = selectedRange.anchorSide === "SUPPORT" &&
+    touchedSupport && support &&
+    currentPrice >= support.level + departure &&
+    currentPrice - support.level <= maxEntryChase &&
+    recentBars.some((candle) =>
+      candle.low <= support.upper + touchBuffer &&
+      candle.low >= support.lower - entryAtr * 0.75 &&
+      candle.close > support.level + departure &&
+      candle.close > candle.open &&
+      (Math.min(candle.open, candle.close) - candle.low >= wickFloor ||
+        (useOneMinute && candle.close > candle.open)));
 
   if (shortRejection === longRejection) {
     return reject("LIMIT_REACH_NO_CONFIRMED_EDGE_REJECTION", {
@@ -496,7 +500,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     targetPct,
     confidence,
     scoreComponents,
-    scoreModel: "limit-reach-four-hour-micro-range-v4",
+    scoreModel: "limit-reach-four-hour-micro-range-v5",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
     regime: "COUNTER_TREND_REVERSAL",
     mode: "TREND_HOLD",
