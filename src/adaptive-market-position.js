@@ -1,6 +1,15 @@
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const finitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
 
+export function resolveAdaptivePositionProfile({ strategy, strategyName, strategyId, strategyKey, mode, timeframe } = {}) {
+  const identity = [strategy, strategyName, strategyId, strategyKey, mode, timeframe]
+    .map((value) => String(value || "").toUpperCase()).join(" ");
+  if (identity.includes("LIMIT_REACH")) return "LIMIT_REACH";
+  if (/1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|TREND_HOLD|SWING|POSITIONAL|STRUCTURE/.test(identity)) return "STRUCTURE";
+  if (/1M|5M|ONE_MINUTE|FIVE_MINUTE|MOMENTUM|CORE_PULLBACK_SCALP|RANGE_SCALP|TREND_PULLBACK_ENTRY|SCALP/.test(identity)) return "SCALP";
+  return "DEFAULT";
+}
+
 /** Shared, deterministic market-aware position manager. Prices are decimal units. */
 export function evaluateAdaptiveMarketPosition({
   side, entryPrice, currentPrice, stopPrice = 0, targetPrice = 0,
@@ -8,6 +17,10 @@ export function evaluateAdaptiveMarketPosition({
   sampleIntervalMs = 45_000, sampleLimit = 16, trailProfile = "DEFAULT",
 } = {}) {
   const direction = String(side || "LONG").toUpperCase() === "SHORT" ? -1 : 1;
+  const profile = String(trailProfile || "DEFAULT").toUpperCase();
+  const limitReachProfile = profile === "LIMIT_REACH";
+  const scalpProfile = profile === "SCALP";
+  const trendProfile = profile === "TREND" || profile === "STRUCTURE";
   if (!finitePositive(entryPrice) || !finitePositive(currentPrice)) {
     return { action: "HOLD", reason: "ADAPTIVE_INPUT_INCOMPLETE", state };
   }
@@ -67,7 +80,7 @@ export function evaluateAdaptiveMarketPosition({
 
   const targetNear = targetDistancePct > 0 && peakFavourablePct >= targetDistancePct * 0.75;
   const trendStillHealthy = signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
-  if (targetNear && trendStillHealthy && !nextState.targetExtended) {
+  if (!limitReachProfile && !scalpProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
     if (finitePositive(extendedTarget) && extendedTarget !== target) {
       nextState.targetExtended = true;
@@ -86,13 +99,38 @@ export function evaluateAdaptiveMarketPosition({
   })();
   nextState.adverseStreak = adverseStreak;
   nextState.metrics.adverseStreak = adverseStreak;
+  const targetHit = target > 0 && (direction === 1 ? price >= target : price <= target);
+  if ((limitReachProfile || scalpProfile) && targetHit) {
+    return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
+  }
+
+  if (scalpProfile) {
+    const scalpProfitArmPct = Math.max(atrProxyPct * 1.6, 0.06);
+    const scalpGivebackTriggerPct = Math.max(atrProxyPct * 1.0, peakFavourablePct * 0.20, 0.04);
+    const scalpProfitFading = history.length >= 5 && peakFavourablePct >= scalpProfitArmPct &&
+      givebackPct >= scalpGivebackTriggerPct && closeScore >= 2 &&
+      (signedMomentumPct <= 0 || adverseStreak >= 2) &&
+      (adverseTrend || adverseMomentum || structureAgainst);
+    if (scalpProfitFading) {
+      return { action: "CLOSE", reason: "SCALP_PROFIT_CAPTURE", reverseConfirmed: false, ...nextState.metrics, state: nextState };
+    }
+    const scalpLossTriggerPct = Math.max(atrProxyPct * 1.5, 0.06);
+    const scalpContinuationFailed = history.length >= 5 && favourablePct < 0 &&
+      adverseMovePct >= scalpLossTriggerPct && closeScore >= 2 && adverseStreak >= 2 &&
+      (adverseTrend || adverseMomentum);
+    if (scalpContinuationFailed) {
+      return { action: "CLOSE", reason: "SCALP_CONTINUATION_FAILED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
+    }
+  }
+
   const profitArmPct = targetDistancePct > 0
     ? Math.max(targetDistancePct * 0.45, atrProxyPct * 3.5, 0.20)
     : Math.max(0.30, atrProxyPct * 4.0);
   const profitReversal = history.length >= 10 && peakFavourablePct >= profitArmPct &&
     givebackPct >= Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5) &&
     adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    closeScore >= 4 && adverseStreak >= 3;
+    closeScore >= 4 && adverseStreak >= 3 &&
+    (!limitReachProfile || (targetDistancePct > 0 && favourablePct >= targetDistancePct * 0.70));
   if (profitReversal) {
     const reverseConfirmed = adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && history.length >= 12 && adverseStreak >= 4;
     return { action: "CLOSE", reason: "ADAPTIVE_PROFIT_REVERSAL", reverseConfirmed, ...nextState.metrics, state: nextState };
@@ -105,21 +143,30 @@ export function evaluateAdaptiveMarketPosition({
     return { action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed, ...nextState.metrics, stopDistancePct, state: nextState };
   }
 
-  const targetHit = target > 0 && (direction === 1 ? price >= target : price <= target);
   if (targetHit) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
 
   // Give healthy trends more room; tighten only after measurable deterioration.
   // This is a protective stop adjustment, not a forced time-based exit.
   let proposedStop = stop;
-  const limitReachProfile = String(trailProfile || "DEFAULT").toUpperCase() === "LIMIT_REACH";
-  const trendProfile = String(trailProfile || "DEFAULT").toUpperCase() === "TREND";
-  const trailingArmPct = limitReachProfile ? Math.max(stopDistancePct * 0.50, atrProxyPct * 3.5) : trendProfile ? Math.max(stopDistancePct * 0.90, atrProxyPct * 5.0, 0.55) : Math.max(stopDistancePct * 0.60, atrProxyPct * 4.0, 0.35);
+  const trailingArmPct = scalpProfile
+    ? Math.max(stopDistancePct * 0.35, atrProxyPct * 1.8, 0.08)
+    : limitReachProfile ? Math.max(stopDistancePct * 0.50, atrProxyPct * 3.5)
+    : trendProfile ? Math.max(stopDistancePct * 0.90, atrProxyPct * 5.0, 0.55)
+    : Math.max(stopDistancePct * 0.60, atrProxyPct * 4.0, 0.35);
   const trailingArmed = peakFavourablePct >= trailingArmPct;
   if (trailingArmed && atrProxyPct > 0) {
-    const weakening = closeScore >= (trendProfile ? 3 : 2) || adverseStreak >= (trendProfile ? 3 : 2);
-    const trailMultiplier = limitReachProfile ? (weakening ? 3.0 : 4.2) : trendProfile ? (weakening ? 4.0 : 5.0) : (weakening ? 3.4 : 4.4);
-    const trailFloorPct = limitReachProfile ? (weakening ? 0.12 : 0.16) : trendProfile ? (weakening ? 0.28 : 0.34) : (weakening ? 0.16 : 0.20);
-    const trailCapPct = limitReachProfile ? Math.max(weakening ? 0.20 : 0.28, stopDistancePct * (weakening ? 0.90 : 1.10)) : trendProfile ? Math.max(weakening ? 0.40 : 0.55, stopDistancePct * (weakening ? 1.05 : 1.35)) : Math.max(weakening ? 0.22 : 0.30, stopDistancePct * (weakening ? 0.85 : 1.0));
+    const weakening = closeScore >= (scalpProfile ? 2 : trendProfile ? 3 : 2) ||
+      adverseStreak >= (scalpProfile ? 2 : trendProfile ? 3 : 2);
+    const trailMultiplier = scalpProfile ? (weakening ? 1.8 : 2.6)
+      : limitReachProfile ? (weakening ? 3.0 : 4.2)
+      : trendProfile ? (weakening ? 4.0 : 5.0) : (weakening ? 3.4 : 4.4);
+    const trailFloorPct = scalpProfile ? (weakening ? 0.05 : 0.07)
+      : limitReachProfile ? (weakening ? 0.12 : 0.16)
+      : trendProfile ? (weakening ? 0.28 : 0.34) : (weakening ? 0.16 : 0.20);
+    const trailCapPct = scalpProfile ? Math.max(weakening ? 0.10 : 0.14, stopDistancePct * (weakening ? 0.45 : 0.60))
+      : limitReachProfile ? Math.max(weakening ? 0.20 : 0.28, stopDistancePct * (weakening ? 0.90 : 1.10))
+      : trendProfile ? Math.max(weakening ? 0.40 : 0.55, stopDistancePct * (weakening ? 1.05 : 1.35))
+      : Math.max(weakening ? 0.22 : 0.30, stopDistancePct * (weakening ? 0.85 : 1.0));
     const trailDistancePct = clamp(atrProxyPct * trailMultiplier, trailFloorPct, trailCapPct);
     const candidateStop = direction === 1
       ? highWaterPrice * (1 - trailDistancePct / 100)
@@ -130,7 +177,9 @@ export function evaluateAdaptiveMarketPosition({
     if (tightens) proposedStop = candidateStop;
   }
   if (proposedStop > 0 && proposedStop !== stop) {
-    return { action: "UPDATE_LEVELS", reason: weakeningTrailReason(closeScore, adverseStreak), stopPrice: proposedStop,
+    return { action: "UPDATE_LEVELS", reason: scalpProfile
+      ? (weakening ? "SCALP_MOMENTUM_WEAKENING_TRAIL" : "SCALP_CONTINUATION_TRAIL")
+      : weakeningTrailReason(closeScore, adverseStreak), stopPrice: proposedStop,
       targetPrice: target, targetExtended: nextState.targetExtended, reverseConfirmed: false, ...nextState.metrics, state: nextState };
   }
   return { action: "HOLD", reason: closeScore >= 2 ? "ADVERSE_MARKET_WATCH" : "ADAPTIVE_TREND_INTACT", reverseConfirmed: false, ...nextState.metrics, state: nextState };

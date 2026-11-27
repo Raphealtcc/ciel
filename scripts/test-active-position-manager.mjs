@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { evaluateAdaptiveMarketPosition } from "../src/adaptive-market-position.js";
+import { evaluateAdaptiveMarketPosition, resolveAdaptivePositionProfile } from "../src/adaptive-market-position.js";
 import { evaluateHardStopReversal } from "../src/adaptive-hard-stop-reversal.js";
 import { hyperliquidPriceRawForPosition, selectLeverUpPositionAction, runLeverUpPositionManager } from "../src/leverup-coordinator.js";
 import {
@@ -173,7 +173,7 @@ const limitReachShort = evaluateAdaptiveMarketPosition({side:"SHORT",entryPrice:
 assert.equal(limitReachShort.action,"UPDATE_LEVELS");
 assert.ok((limitReachShort.stopPrice-98.6)/98.6*100>=0.27,"Limit Reach short trail must mirror long-side distance");
 const paperPatch=await readFile("scripts/apply-active-position-manager.mjs","utf8");
-assert.ok(paperPatch.includes("trailProfile:t.strategy") && paperPatch.includes("TREND_HOLD") && paperPatch.includes("peakFavourablePct"), "paper trend entries must use the patient trend trail and expose exit diagnostics");
+assert.ok(paperPatch.includes("resolveAdaptivePositionProfile") && paperPatch.includes("managementProfile") && paperPatch.includes("peakFavourablePct"), "paper positions must use explicit strategy profiles and retain exit diagnostics");
 assert.ok(paperPatch.includes("t.exitDiagnostics=exitDiagnostics"));
 assert.ok(paperPatch.includes("exitPrice:exit,entryPrice:entry,exitDiagnostics"),"close notification records must carry the persisted exit diagnostics");
 assert.ok(paperPatch.includes("peak favourable"));
@@ -199,4 +199,49 @@ assert.ok(liveCoordinator.includes('strategy: liveTrailProfile === "LIMIT_REACH"
 assert.ok(paperPatch.includes("strategy:t.strategy"),"paper reversal queue records the originating strategy for isolated matching");
 
 
-console.log("PASS: patient exits, sustained reversals, hard stops, Hyperliquid-only live module and paper reversal queue");
+
+assert.equal(resolveAdaptivePositionProfile({strategy:"1M_TREND_MOMENTUM_CONTINUATION"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND+1M_PULLBACK+RECLAIM"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_PULLBACK_ENTRY",timeframe:"5m"}),"SCALP");
+assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM"}),"STRUCTURE",
+  "the higher timeframe must take precedence over the lower-timeframe pullback leg");
+assert.equal(resolveAdaptivePositionProfile({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"}),"STRUCTURE");
+assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_HOLD"}),"STRUCTURE");
+assert.equal(resolveAdaptivePositionProfile({strategy:"LIMIT_REACH_RANGE_REVERSAL"}),"LIMIT_REACH");
+
+const scalpLoss = evaluateAdaptiveMarketPosition({
+  side:"LONG",entryPrice:100,currentPrice:99.8,stopPrice:97,targetPrice:0,trailProfile:"SCALP",
+  state:{history:samples([100,99.98,99.95,99.92,99.89,99.86,99.83]),highWaterPrice:100},now:541_000,
+});
+assert.equal(scalpLoss.action,"CLOSE");
+assert.equal(scalpLoss.reason,"SCALP_CONTINUATION_FAILED");
+
+const scalpProfit = evaluateAdaptiveMarketPosition({
+  side:"LONG",entryPrice:100,currentPrice:100.7,stopPrice:97,targetPrice:0,trailProfile:"SCALP",
+  state:{history:samples([101,100.98,100.95,100.92,100.9,100.87,100.84]),highWaterPrice:101,peakFavourablePct:1},now:541_000,
+});
+assert.equal(scalpProfit.action,"CLOSE");
+assert.equal(scalpProfit.reason,"SCALP_PROFIT_CAPTURE");
+
+const scalpStillRunning = evaluateAdaptiveMarketPosition({
+  side:"LONG",entryPrice:100,currentPrice:100.5,stopPrice:99.7,targetPrice:0,trailProfile:"SCALP",
+  state:{history:samples([100,100.05,100.1,100.15,100.2,100.25,100.3]),highWaterPrice:100.5},now:541_000,
+});
+assert.notEqual(scalpStillRunning.action,"CLOSE",
+  "a profitable short-term trade with healthy continuation evidence should remain open");
+
+const limitReachNearTarget = evaluateAdaptiveMarketPosition({
+  side:"LONG",entryPrice:100,currentPrice:100.8,stopPrice:99.5,targetPrice:101,trailProfile:"LIMIT_REACH",
+  state:{history:samples([100,100.1,100.2,100.3,100.4,100.5,100.6]),highWaterPrice:100.8},now:541_000,
+});
+assert.notEqual(limitReachNearTarget.reason,"TREND_CONTINUATION_TARGET_EXTENSION",
+  "Limit Reach must not move its predicted opposite-zone destination farther away");
+
+const limitReachMidJourney = evaluateAdaptiveMarketPosition({
+  side:"LONG",entryPrice:100,currentPrice:100.45,stopPrice:99.5,targetPrice:105,trailProfile:"LIMIT_REACH",
+  state:{history:samples([100.2,100.25,100.3,100.35,100.4,100.42,100.44]),highWaterPrice:100.5,peakFavourablePct:0.5},now:541_000,
+});
+assert.notEqual(limitReachMidJourney.action,"CLOSE",
+  "Limit Reach must tolerate ordinary mid-range movement before the target zone");
+
+console.log("PASS: strategy-specific scalp, structural and Limit Reach exits plus existing lifecycle checks");
