@@ -173,7 +173,9 @@ const limitReachShort = evaluateAdaptiveMarketPosition({side:"SHORT",entryPrice:
 assert.equal(limitReachShort.action,"UPDATE_LEVELS");
 assert.ok((limitReachShort.stopPrice-98.6)/98.6*100>=0.27,"Limit Reach short trail must mirror long-side distance");
 const paperPatch=await readFile("scripts/apply-active-position-manager.mjs","utf8");
-assert.ok(paperPatch.includes("trailProfile:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?\\\"LIMIT_REACH\\\":\\\"DEFAULT\\\""));
+assert.ok(paperPatch.includes("trailProfile:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?\\\"LIMIT_REACH\\\":(String(t.mode||\\\"\\\").toUpperCase()===\\\"TREND_HOLD\\\""));
+assert.ok(paperPatch.includes("t.exitDiagnostics=exitDiagnostics"));
+assert.ok(paperPatch.includes("peak favourable"));
 assert.ok(paperPatch.includes("targetPrice:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes('liquidityImbalance:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?false:imbalance'));
 assert.ok(paperPatch.includes('sampleLimit:t.strategy===\\\"LIMIT_REACH_RANGE_REVERSAL\\\"?24:16'));

@@ -209,7 +209,8 @@ assert.ok(source.includes("analyzeHourlyTrendPullback(sym,candles.five,now,scanD
 
 
 
-assert.ok(source.includes("5M_TREND_CONTINUATION+BREAKOUT_RETEST"));
+assert.ok(source.includes("1M_TREND_MOMENTUM_CONTINUATION"));
+assert.ok(source.includes("5M_TREND_MOMENTUM_BREAKOUT"));
 assert.ok(source.includes("5M_STRUCTURE+EMA+MACD+RSI+BREAKOUT_RETEST"));
 assert.ok(source.includes('const strategyStats = { trendHold: modeStats("TREND_HOLD") }'));
 assert.ok(!source.includes("strategyStats.rangeScalp") && !source.includes("strategyStats.corePullbackScalp") && !source.includes("strategyStats.coreTrendContinuation"));

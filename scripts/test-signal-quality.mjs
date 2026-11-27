@@ -24,6 +24,17 @@ const feeCovered = evaluateSignalQuality({
   candidate: { ...base.candidate, stopPct: 0.25, targetPct: 0.50 },
 });
 assert.equal(feeCovered.allowed, true, "a setup with sufficient net reward after fees should remain eligible");
+
+const momentumQuality = evaluateSignalQuality({
+  ...base,
+  candidate: { ...base.candidate, strategy: "5M_TREND_MOMENTUM_BREAKOUT",
+    scoreComponents: ["5M_EMA_TREND","5M_RANGE_EXPANSION","5M_MOMENTUM_CLOSE","RELATIVE_VOLUME_CONFIRMATION"] },
+});
+const momentumStructure = momentumQuality.components.find((item) => item.key === "PRICE_STRUCTURE");
+assert.equal(momentumStructure.score,25,"5m momentum receives full structure credit for its own four checks");
+assert.equal(momentumStructure.complete,true);
+assert.ok(!momentumQuality.vetoes.includes("INCOMPLETE_STRATEGY_STRUCTURE"));
+
 const chartConfluence = evaluateSignalQuality({
   ...base,
   candidate: { ...base.candidate,

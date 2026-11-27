@@ -14,8 +14,10 @@ assert.ok(source.includes('this.historyBootstrapDone = values[26] === true;'), "
 assert.ok(source.includes('this.lastHistoryBootstrapAt = Number(values[27]) || 0;'), "history bootstrap timestamp must restore from its own slot");
 assert.ok(!source.includes("processedCandidateSymbols"), "trend candidates must not reserve a symbol before scalp evaluation");
 assert.ok(source.includes('const isLimitReachCandidate = String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH");'), "Limit Reach retains its original symbol-level cooldown policy");
-assert.ok(source.includes('const reviewCooldownKey = isLimitReachCandidate ? "ciel:advisor:review:limit-reach:" + candidate.symbol + ":" + candidate.side : "ciel:advisor:review:trend:" + candidate.symbol + ":" + candidate.side;'), "Limit Reach uses an independent per-symbol, per-side review cooldown");
-assert.ok(source.includes('analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side)'), "both directional setups are generated and assessed independently");
+assert.ok(source.includes('const strategyCooldownSlug = String(candidate.strategy || candidate.mode || "UNKNOWN").toUpperCase()'), "trend cooldowns must be separated by strategy");
+assert.ok(source.includes('"ciel:advisor:review:v2:" + strategyCooldownSlug + ":" + candidate.symbol + ":" + candidate.side'), "review cooldown is keyed by strategy, symbol and side");
+assert.ok(source.includes('analyzeTrendPullbackEntry(sym,candles.one,candles.five,now,side,scanDiagnostics)'), "both directional setups emit detailed rejection diagnostics");
+assert.ok(source.includes("analyzeOneMinuteMomentumContinuation(sym,candles.one,candles.five,now,scanDiagnostics)"), "momentum continuation is evaluated independently of pullback entries");
 assert.ok(!source.includes('"ciel:advisor:review:ai:" + candidate.symbol'), "trend-only execution does not create a separate scalp/AI cooldown path");
 assert.ok(source.includes('const isScalpMode = false;'), "trend entries use the standard trend review path");
 assert.ok(source.includes("if (!isScalpMode) { if (forecastChecks >= 6) continue;"), "all markets share the same bounded forecast review budget");
@@ -42,6 +44,8 @@ assert.ok(start >= 0 && end > start, "Trend pullback analyzer must be present be
 const context = vm.createContext({ __name() {} });
 vm.runInContext(source.slice(start, end) + "\nglobalThis.analyze = analyzeTrendPullbackEntry;", context);
 const analyze = context.analyze;
+vm.runInContext("globalThis.momentum = analyzeOneMinuteMomentumContinuation;", context);
+const momentum = context.momentum;
 
 const coreScalpCall = 'if (now - this.lastCoreScalpCandleAt >= 55e3) background.push(this.writeCoreScalpCandles(now));';
 const sampleMethodAt = source.indexOf("async samplePrices(now)");
@@ -63,7 +67,29 @@ const five = candles(300,0.012,300_000,100);
 const one = candles(30,0.025,60_000,103);
 assert.equal(analyze("BTC",one,five,now),null,"monotonic trend without a pullback/reclaim must not trigger");
 assert.equal(analyze("BTC",one,five,now+10*60_000),null,"stale candles must never trigger");
-assert.equal(analyze("BTC",one.slice(-10),five,now),null,"insufficient 1m history must never trigger");
+const insufficientPullbackDiagnostics=[];
+assert.equal(analyze("BTC",one.slice(-10),five,now,null,insufficientPullbackDiagnostics),null,"insufficient 1m history must never trigger");
+assert.equal(insufficientPullbackDiagnostics[0]?.reason,"PULLBACK_INSUFFICIENT_CLOSED_CANDLE_HISTORY");
+
+
+const impulseOne=Array.from({length:40},(_,i)=>{
+  const center=103.58+(i%2?0.003:-0.003);
+  return {open_ts_ms:now-(40-i)*60e3,close_ts_ms:now-(39-i)*60e3-1,
+    open_price:center-0.002,high_price:center+0.035,low_price:center-0.035,close_price:center,volume:100};
+});
+Object.assign(impulseOne[39],{open_price:103.58,high_price:103.67,low_price:103.57,close_price:103.66,volume:180});
+const momentumDiagnostics=[];
+const impulse=momentum("BTC",impulseOne,five,now,momentumDiagnostics);
+assert.ok(impulse,"high-volume 1m range expansion in a confirmed 5m trend should trigger without pullback");
+assert.equal(impulse.side,"LONG");
+assert.equal(impulse.strategy,"1M_TREND_MOMENTUM_CONTINUATION");
+assert.ok(impulse.stopPct>0&&impulse.stopPct<=0.45);
+assert.ok(impulse.scoreComponents.includes("1M_RANGE_EXPANSION"));
+const weakImpulse=impulseOne.map(c=>({...c}));
+weakImpulse[39].volume=100;
+const weakImpulseDiagnostics=[];
+assert.equal(momentum("BTC",weakImpulse,five,now,weakImpulseDiagnostics),null);
+assert.equal(weakImpulseDiagnostics[0]?.reason,"MOMENTUM_1M_VOLUME_CONFIRMATION_FAILED");
 
 const flatFive = candles(36,0,300_000,100);
 assert.equal(analyze("ETH",one,flatFive,now),null,"flat 5m regime must not trigger");
