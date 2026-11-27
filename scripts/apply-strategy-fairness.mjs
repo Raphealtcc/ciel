@@ -4,9 +4,14 @@ const workerPath = "reconstructed/patched-worker.js";
 let source = await readFile(workerPath, "utf8");
 const strategyFair = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
 const strategyPrioritized = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
-const legacyLimitReachFirst = /const strategyReviewOrder\\s*=\\s*\\(presentPrimaryStrategies\\.includes\\("LIMIT_REACH_RANGE_REVERSAL"\\)\\s*\\?\\s*\\["LIMIT_REACH_RANGE_REVERSAL",\\s*\\.\\.\\.presentPrimaryStrategies\\.filter\\(\\(strategy\\)\\s*=>\\s*strategy\\s*!==\\s*"LIMIT_REACH_RANGE_REVERSAL"\\)\\]\\s*:\\s*presentPrimaryStrategies\\)\\.concat\\(rotatedSecondaryStrategies\\);/;
+const legacyStrategyOrderStart = 'const strategyReviewOrder = (presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")';
 if (source.includes(strategyPrioritized)) source = source.replace(strategyPrioritized, strategyFair);
-if (legacyLimitReachFirst.test(source)) source = source.replace(legacyLimitReachFirst, strategyFair);
+const legacyStart = source.indexOf(legacyStrategyOrderStart);
+if (legacyStart >= 0) {
+  const legacyEnd = source.indexOf(";", legacyStart);
+  if (legacyEnd < 0) throw new Error("Legacy Limit Reach strategy-order terminator missing.");
+  source = source.slice(0, legacyStart) + strategyFair + source.slice(legacyEnd + 1);
+}
 if (!source.includes(strategyFair)) throw new Error("Strategy-review order is missing.");
 if (source.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")')) throw new Error("Limit Reach first-in-queue override remains.");
 await writeFile(workerPath, source);
