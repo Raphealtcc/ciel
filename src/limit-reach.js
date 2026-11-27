@@ -204,12 +204,17 @@ function uniqueZones(primary, secondary) {
  * repeated zone so tiny interior pivots cannot collapse the trade target.
  */
 function selectRangeEdges(resistanceZones, supportZones, currentPrice, options = {}) {
-  const minimumGapPct = Number(options.minimumGapPct ?? 0.0035);
-  const maximumGapPct = Number(options.maximumGapPct ?? 0.04);
+  const minimumGapPct = Number(options.minimumGapPct ?? 0.005);
+  const maximumGapPct = Number(options.maximumGapPct ?? 0.015);
+  const maximumEdgeDistancePct = Number(options.maximumEdgeDistancePct ?? 0.015);
+  const nearbyResistance = resistanceZones.filter((zone) =>
+    zone.level > currentPrice && zone.level / currentPrice - 1 <= maximumEdgeDistancePct);
+  const nearbySupport = supportZones.filter((zone) =>
+    zone.level < currentPrice && currentPrice / zone.level - 1 <= maximumEdgeDistancePct);
   const pairs = [];
 
-  for (const resistance of resistanceZones) {
-    const targets = supportZones
+  for (const resistance of nearbyResistance) {
+    const targets = nearbySupport
       .map((support) => ({ support, gapPct: resistance.level / support.level - 1 }))
       .filter((item) => item.gapPct >= minimumGapPct && item.gapPct <= maximumGapPct)
       .sort((a, b) => a.support.level - b.support.level);
@@ -227,8 +232,8 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
     });
   }
 
-  for (const support of supportZones) {
-    const targets = resistanceZones
+  for (const support of nearbySupport) {
+    const targets = nearbyResistance
       .map((resistance) => ({ resistance, gapPct: resistance.level / support.level - 1 }))
       .filter((item) => item.gapPct >= minimumGapPct && item.gapPct <= maximumGapPct)
       .sort((a, b) => b.resistance.level - a.resistance.level);
@@ -255,9 +260,9 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
   if (pairs.length) return pairs[0];
 
   // When the market has no defensible two-sided range, retain only the
-  // closest repeated edge and let the existing bounded ATR target decide.
-  const nearestResistance = resistanceZones[0] || null;
-  const nearestSupport = supportZones[0] || null;
+  // closest nearby repeated edge and use the existing bounded ATR target.
+  const nearestResistance = nearbyResistance[0] || null;
+  const nearestSupport = nearbySupport[0] || null;
   if (!nearestResistance) return { resistance: null, support: nearestSupport, anchorSide: "SUPPORT", rangeGapPct: null };
   if (!nearestSupport) return { resistance: nearestResistance, support: null, anchorSide: "RESISTANCE", rangeGapPct: null };
   const resistanceDistance = Math.abs(nearestResistance.level / currentPrice - 1);
@@ -407,7 +412,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
 
   const side = shortRejection ? "SHORT" : "LONG";
   const signalZone = side === "SHORT" ? resistance : support;
-  const opposingZones = side === "SHORT" ? supportZones : resistanceZones;
+  const opposingZone = side === "SHORT" ? support : resistance;
   const entry = last.close;
   const stopAnchorPrice = side === "SHORT"
     ? Math.max(signalZone.upper, last.high)
@@ -418,19 +423,17 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     : stopAnchorPrice - stopBuffer;
   const stopDistance = Math.abs(stopPrice - entry);
 
-  const validTargets = opposingZones
-    .map((zone) => ({
-      zone,
-      price: side === "SHORT" ? zone.upper : zone.lower,
-    }))
-    .map((item) => ({
-      ...item,
-      targetPct: side === "SHORT"
-        ? (1 - item.price / entry) * 100
-        : (item.price / entry - 1) * 100,
-    }))
-    .filter((item) => item.targetPct >= 0.20 && item.targetPct <= 4.0)
-    .sort((a, b) => b.targetPct - a.targetPct);
+  const validTargets = opposingZone
+    ? [{
+        zone: opposingZone,
+        price: side === "SHORT" ? opposingZone.upper : opposingZone.lower,
+      }].map((item) => ({
+        ...item,
+        targetPct: side === "SHORT"
+          ? (1 - item.price / entry) * 100
+          : (item.price / entry - 1) * 100,
+      })).filter((item) => item.targetPct >= 0.20 && item.targetPct <= 4.0)
+    : [];
 
   let targetPrice;
   let targetSource;
