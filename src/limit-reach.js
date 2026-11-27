@@ -471,12 +471,15 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     });
   }
 
-  const confidence = clamp(
-    0.76 + Math.min(0.08, (signalZone.reactions - 2) * 0.02) +
-    Math.min(0.04, signalZone.strength * 0.01),
-    0.76,
-    0.88,
-  );
+  // This is a ranking evidence score, not a calibrated probability of winning.
+  // It uses both range edges and the actual rejection wick instead of awarding
+  // a fixed high score from the signal edge alone.
+  const rejectionWickStrength = (side === "SHORT" ? upperWick : lowerWick) / entryAtr;
+  const reactionEvidence = Math.min(0.08, Math.max(0, signalZone.reactions + opposingZone.reactions - 6) * 0.01);
+  const wickEvidence = clamp(rejectionWickStrength * 0.02, 0, 0.06);
+  const rangeEvidence = selectedRange.rangeGapPct >= 0.007 && selectedRange.rangeGapPct <= 0.012 ? 0.03 : 0.01;
+  const timeframeEvidence = useOneMinute ? 0.02 : 0;
+  const confidence = clamp(0.72 + reactionEvidence + wickEvidence + rangeEvidence + timeframeEvidence, 0.72, 0.90);
   const edgeComponent = side === "SHORT"
     ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS"
     : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS";

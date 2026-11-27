@@ -187,3 +187,8 @@ assert.ok(!strategySource.includes("(useOneMinute && candle.close < candle.open)
 assert.ok(!strategySource.includes("(useOneMinute && candle.close > candle.open)"));
 assert.ok(strategySource.includes("LIMIT_REACH_OPPOSING_RANGE_EDGE_UNAVAILABLE"));
 console.log("PASS: Limit Reach v6 requires a persistent paired range, three reactions per edge, genuine wick rejection and the actual opposing edge as target.");
+
+assert.ok(strategySource.includes("const reactionEvidence = Math.min(0.08"));
+assert.ok(strategySource.includes("const wickEvidence = clamp(rejectionWickStrength"));
+assert.ok(strategySource.includes("const timeframeEvidence = useOneMinute ? 0.02 : 0"));
+assert.ok(!strategySource.includes("0.76 + Math.min(0.08, (signalZone.reactions - 2)"));
