@@ -40,6 +40,16 @@ assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL"
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:false}),false,"the live trail-profile name must also preserve Limit Reach behaviour");
 assert.equal(shouldQueueLiveReversalWatch({strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"ADAPTIVE_PROFIT_REVERSAL",reverseConfirmed:true}),true,"existing explicitly confirmed Limit Reach live reversal behaviour must remain unchanged");
 
+const retracedThroughEntry = evaluateAdaptiveMarketPosition({
+  side: "LONG", entryPrice: 100, currentPrice: 99, stopPrice: 97, targetPrice: 108,
+  state: { history: samples([110,109.8,109.5,109,108,107,106,105,104,103.5]), highWaterPrice: 110 },
+  now: 541_000,
+});
+assert.notEqual(retracedThroughEntry.reason, "ADAPTIVE_PROFIT_REVERSAL",
+  "a trade that has crossed below entry must not be closed or labelled as profit protection");
+assert.ok(retracedThroughEntry.action !== "CLOSE" || retracedThroughEntry.reason === "ADAPTIVE_ADVERSE_CUT",
+  "a losing trade may only close through the separate adverse-loss path or hard stop");
+
 const unconfirmedMarketReversal = evaluateAdaptiveMarketPosition({
   side: "LONG", entryPrice: 100, currentPrice: 103.5, stopPrice: 97, targetPrice: 108,
   state: { history: samples([110,109.8,109.5,109,108,107,106,105,104,103.5]), highWaterPrice: 110 },

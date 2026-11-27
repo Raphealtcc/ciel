@@ -195,6 +195,12 @@ const profitLockedStop = evaluateLeverUpPositionAction({
 assert.equal(profitLockedStop.action, "MARKET_CLOSE");
 assert.equal(profitLockedStop.reason, "PROFIT_LOCKED_TRAILING_STOP",
   "a ratcheted stop beyond entry must be reported as a profitable trailing exit");
+const feeNegativeTrailingStop = evaluateLeverUpPositionAction({
+  position: { ...position, stopLossRaw: "100500000000000000000" },
+  currentPriceRaw: "100020000000000000000", now: Date.now(),
+});
+assert.equal(feeNegativeTrailingStop.reason, "STOP_LOSS_TRIGGERED",
+  "a stop above entry is not profit protection when the actual trigger price fails the estimated round-trip fee hurdle");
 const stopDuringMinimumHold = evaluateLeverUpPositionAction({
   position: { ...position, earliestCloseTime: String(Math.floor(Date.now()/1000)+300) },
   currentPriceRaw: "98000000000000000000", now: Date.now(),

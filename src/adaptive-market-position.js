@@ -113,7 +113,8 @@ export function evaluateAdaptiveMarketPosition({
   if (scalpProfile) {
     const scalpProfitArmPct = Math.max(atrProxyPct * 1.6, 0.06);
     const scalpGivebackTriggerPct = Math.max(atrProxyPct * 1.0, peakFavourablePct * 0.20, 0.04);
-    const scalpProfitFading = history.length >= 5 && peakFavourablePct >= scalpProfitArmPct &&
+    const netProfitableNow = favourablePct > 0.06; // 3 bps estimated fee per side; do not call a losing/breakeven exit profit protection.
+    const scalpProfitFading = netProfitableNow && history.length >= 5 && peakFavourablePct >= scalpProfitArmPct &&
       givebackPct >= scalpGivebackTriggerPct && closeScore >= 2 &&
       (signedMomentumPct <= 0 || adverseStreak >= 2) &&
       (adverseTrend || adverseMomentum || structureAgainst);
@@ -132,7 +133,7 @@ export function evaluateAdaptiveMarketPosition({
   const profitArmPct = targetDistancePct > 0
     ? Math.max(targetDistancePct * 0.45, atrProxyPct * 3.5, 0.20)
     : Math.max(0.30, atrProxyPct * 4.0);
-  const profitReversal = history.length >= 10 && peakFavourablePct >= profitArmPct &&
+  const profitReversal = netProfitableNow && history.length >= 10 && peakFavourablePct >= profitArmPct &&
     givebackPct >= Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5) &&
     adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
     closeScore >= 4 && adverseStreak >= 3 &&

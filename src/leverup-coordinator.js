@@ -752,7 +752,9 @@ export function evaluateLeverUpPositionAction({ position, currentPriceRaw, now =
   const isLong = Boolean(position.isLong);
   const stopHit = stop > 0n && (isLong ? price <= stop : price >= stop);
   const entry = BigInt(position.entryPriceRaw || 0);
-  const profitLockedStop = entry > 0n && (isLong ? stop >= entry : stop <= entry);
+  // Classify by the actual trigger price after estimated round-trip fees, not merely by stop placement.
+  const feeAdjustedProfit = entry > 0n && (isLong ? price > entry * 10006n / 10000n : price < entry * 9994n / 10000n);
+  const profitLockedStop = feeAdjustedProfit;
   const positionTimestamp = Number(position.timestamp || 0);
   const openedAtMs = positionTimestamp > 1e12 ? positionTimestamp : positionTimestamp * 1000;
   const expired = Number.isFinite(Number(maxHoldMinutes)) && Number(maxHoldMinutes) > 0 &&
