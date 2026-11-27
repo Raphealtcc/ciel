@@ -296,15 +296,23 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   const touchedSupport = Boolean(support &&
     last.low <= support.upper + touchBuffer &&
     last.low >= support.lower - entryAtr * 0.75);
-  const wickFloor = Math.max(body * 0.25, entryAtr * 0.08);
+  const wickFloor = Math.max(body * (useOneMinute ? 0.15 : 0.25), entryAtr * (useOneMinute ? 0.06 : 0.08));
+  const recentBars = useOneMinute ? entryCandles.slice(-3) : [last];
+  const recentUpperRejection = recentBars.some((candle) =>
+    candle.high - Math.max(candle.open, candle.close) >= wickFloor);
+  const recentLowerRejection = recentBars.some((candle) =>
+    Math.min(candle.open, candle.close) - candle.low >= wickFloor);
+  const previous = entryCandles.length > 1 ? entryCandles[entryCandles.length - 2] : null;
+  const shortMomentumAway = Boolean(previous && last.close < previous.close && last.close < last.open);
+  const longMomentumAway = Boolean(previous && last.close > previous.close && last.close > last.open);
   const shortRejection = touchedResistance &&
     last.close < resistance.level - departure &&
     last.close < last.open &&
-    upperWick >= wickFloor;
+    (recentUpperRejection || (useOneMinute && shortMomentumAway));
   const longRejection = touchedSupport &&
     last.close > support.level + departure &&
     last.close > last.open &&
-    lowerWick >= wickFloor;
+    (recentLowerRejection || (useOneMinute && longMomentumAway));
 
   if (shortRejection === longRejection) {
     return reject("LIMIT_REACH_NO_CONFIRMED_EDGE_REJECTION", {
@@ -318,6 +326,9 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       upperWickToAtr: upperWick / entryAtr,
       lowerWickToAtr: lowerWick / entryAtr,
       oneMinuteHistory: oneCandles.length,
+      touchLookbackBars: useOneMinute ? 3 : 1,
+      shortMomentumAway,
+      longMomentumAway,
     });
   }
 
