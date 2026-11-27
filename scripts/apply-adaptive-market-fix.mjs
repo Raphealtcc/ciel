@@ -50,14 +50,9 @@ function adaptiveCandidateMultiplier(profile, candidate) {
   return Math.max(0.70, Math.min(1.30, factors.reduce((product, factor) => product * factor, 1)));
 }
 __name(adaptiveCandidateMultiplier, "adaptiveCandidateMultiplier");
-function adaptiveStrategyPriority(candidate) {
-  const strategy = String(candidate?.strategy || "").toUpperCase();
-  // Only the user-selected strategies receive a modest strategy-level score bonus.
-  if (strategy === "MULTI_MARKET_LEVEL_SWEEP_RECLAIM") return 0.12;
-  if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.10;
-  if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0;
-  if (strategy === "5M_TREND_MOMENTUM_BREAKOUT" || strategy === "1M_TREND_MOMENTUM_CONTINUATION") return 0.06;
-  if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.04;
+function adaptiveStrategyPriority(_candidate) {
+  // Strategy identity never changes candidate score. Fairness is handled by
+  // the rotating round-robin scheduler, not per-strategy bonuses.
   return 0;
 }
 __name(adaptiveStrategyPriority, "adaptiveStrategyPriority");

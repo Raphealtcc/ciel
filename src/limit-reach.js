@@ -174,12 +174,17 @@ function discoverZones(candles, atr, currentPrice, options) {
   };
   const latestIndex = candles.length - 1;
   const maxDistancePct = Number(options.maxDistancePct ?? 0.04);
+  const distanceToZone = (zone) => currentPrice < zone.lower
+    ? (zone.lower - currentPrice) / currentPrice
+    : currentPrice > zone.upper ? (currentPrice - zone.upper) / currentPrice : 0;
+  // Keep edge identity through a small overshoot. Invalidate only after
+  // confirmed closes beyond the band, not when the midpoint changes sides.
   const highs = buildZones(pivots.highs, atr, currentPrice, latestIndex, options)
-    .filter((zone) => zone.level > currentPrice && zone.level / currentPrice - 1 <= maxDistancePct)
+    .filter((zone) => distanceToZone(zone) <= maxDistancePct)
     .filter((zone) => !isBroken(zone, candles, "RESISTANCE", atr))
     .sort((a, b) => a.level - b.level);
   const lows = buildZones(pivots.lows, atr, currentPrice, latestIndex, options)
-    .filter((zone) => zone.level < currentPrice && currentPrice / zone.level - 1 <= maxDistancePct)
+    .filter((zone) => distanceToZone(zone) <= maxDistancePct)
     .filter((zone) => !isBroken(zone, candles, "SUPPORT", atr))
     .sort((a, b) => b.level - a.level);
   return { highs, lows, pivotHighs: pivots.highs.length, pivotLows: pivots.lows.length };
@@ -250,16 +255,8 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
   );
   if (pairs.length) return pairs[0];
 
-  const nearestResistance = nearbyResistance[0] || null;
-  const nearestSupport = nearbySupport[0] || null;
-  if (!nearestResistance) return { resistance: null, support: nearestSupport, anchorSide: "SUPPORT", rangeGapPct: null };
-  if (!nearestSupport) return { resistance: nearestResistance, support: null, anchorSide: "RESISTANCE", rangeGapPct: null };
-  const resistanceDistance = distanceToZone(nearestResistance, currentPrice);
-  const supportDistance = distanceToZone(nearestSupport, currentPrice);
-  if (resistanceDistance <= supportDistance) {
-    return { resistance: nearestResistance, support: null, anchorSide: "RESISTANCE", rangeGapPct: null };
-  }
-  return { resistance: null, support: nearestSupport, anchorSide: "SUPPORT", rangeGapPct: null };
+  // A one-sided level is not a range. Never manufacture the missing edge.
+  return { resistance: null, support: null, anchorSide: null, rangeGapPct: null };
 }
 
 /**
@@ -268,7 +265,7 @@ function selectRangeEdges(resistanceZones, supportZones, currentPrice, options =
  * Structure:
  * - Four-hour native 1m candles identify repeated micro-range edges.
  * - 5m candles remain the structural fallback when 1m history is unavailable.
- * - Two or more independent reactions are required at a level.
+ * - At least three independent reactions are required at each range edge.
  * - The latest closed 1m candle times the edge rejection; the detector no longer
  *   waits for the 5m candle to finish after a range touch.
  * - Targets use the opposite repeated edge, not an arbitrary fixed percentage.
@@ -317,6 +314,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     minSeparationBars: 6,
     maxRecencyBars: 288,
     maxDistancePct: 0.04,
+    minimumReactions: 3,
     timeframe: "5m",
   });
   const oneZones = useOneMinute
@@ -327,6 +325,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
         minSeparationBars: 8,
         maxRecencyBars: 240,
         maxDistancePct: 0.025,
+        minimumReactions: 3,
         timeframe: "1m",
         closePivotFallback: true,
       })
@@ -337,11 +336,12 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   const selectedRange = selectRangeEdges(resistanceZones, supportZones, currentPrice);
   const resistance = selectedRange.resistance || null;
   const support = selectedRange.support || null;
-  if (!resistance && !support) {
-    return reject("LIMIT_REACH_NO_REPEATED_EDGE_ZONE", {
+  if (!resistance || !support || !(selectedRange.rangeGapPct >= 0.005 && selectedRange.rangeGapPct <= 0.015)) {
+    return reject("LIMIT_REACH_NO_VALID_PAIRED_RANGE", {
       entryTimeframe: useOneMinute ? "1m" : "5m",
       resistanceZones: resistanceZones.length,
       supportZones: supportZones.length,
+      selectedRangeGapPct: selectedRange.rangeGapPct ?? null,
       oneMinuteHistory: oneCandles.length,
       fiveMinutePivotHighs: fiveZones.pivotHighs,
       fiveMinutePivotLows: fiveZones.pivotLows,
@@ -380,8 +380,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       candle.high <= resistance.upper + entryAtr * 0.75 &&
       candle.close < resistance.level - departure &&
       candle.close < candle.open &&
-      (candle.high - Math.max(candle.open, candle.close) >= wickFloor ||
-        (useOneMinute && candle.close < candle.open)));
+      candle.high - Math.max(candle.open, candle.close) >= wickFloor);
   const longRejection = selectedRange.anchorSide === "SUPPORT" &&
     touchedSupport && support &&
     currentPrice >= support.level + departure &&
@@ -391,8 +390,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       candle.low >= support.lower - entryAtr * 0.75 &&
       candle.close > support.level + departure &&
       candle.close > candle.open &&
-      (Math.min(candle.open, candle.close) - candle.low >= wickFloor ||
-        (useOneMinute && candle.close > candle.open)));
+      Math.min(candle.open, candle.close) - candle.low >= wickFloor);
 
   if (shortRejection === longRejection) {
     return reject("LIMIT_REACH_NO_CONFIRMED_EDGE_REJECTION", {
@@ -449,9 +447,11 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     targetPrice = validTargets[0].price;
     targetSource = "OPPOSING_REPEATED_RANGE_EDGE";
   } else {
-    const projectedDistance = Math.max(stopDistance * 1.75, entryAtr * 1.8);
-    targetPrice = side === "SHORT" ? entry - projectedDistance : entry + projectedDistance;
-    targetSource = "ATR_RISK_PROJECTION";
+    return reject("LIMIT_REACH_OPPOSING_RANGE_EDGE_UNAVAILABLE", {
+      side, entry, signalZone: signalZone?.level ?? null,
+      opposingZone: opposingZone?.level ?? null,
+      rangeGapPct: selectedRange.rangeGapPct ?? null,
+    });
   }
 
   const stopPct = side === "SHORT"
@@ -484,9 +484,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     edgeComponent,
     "LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE",
     "LIMIT_REACH_CURRENT_EDGE_REJECTION",
-    targetSource === "OPPOSING_REPEATED_RANGE_EDGE"
-      ? "LIMIT_REACH_OPPOSITE_ZONE_TARGET"
-      : "LIMIT_REACH_ATR_PROJECTION_TARGET",
+    "LIMIT_REACH_OPPOSITE_ZONE_TARGET",
     "LIMIT_REACH_BREAKOUT_INVALIDATION",
   ];
 
@@ -500,7 +498,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     targetPct,
     confidence,
     scoreComponents,
-    scoreModel: "limit-reach-four-hour-micro-range-v5",
+    scoreModel: "limit-reach-paired-range-rejection-v6",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
     regime: "COUNTER_TREND_REVERSAL",
     mode: "TREND_HOLD",
@@ -528,12 +526,13 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       target: zoneId(targetZone),
       invalidation: zoneId(signalZone),
     },
-    reason: "Limit Reach v4 confirmed a " + side.toLowerCase() +
+    evidenceScore: Math.round(confidence * 100),
+    reason: "Limit Reach v6 confirmed a " + side.toLowerCase() +
       " rejection at a repeated " + (side === "SHORT" ? "resistance" : "support") +
       " edge near " + signalZone.level.toPrecision(8) +
       " after " + signalZone.reactions + " independent reactions. Entry timing: " +
       (useOneMinute ? "closed 1m candle" : "closed 5m candle") +
       "; target source: " + targetSource + " at " + targetPrice.toPrecision(8) +
-      ". Stop is beyond the range edge and triggering wick; breakout invalidation and minimum 1.45R remain active.",
+      ". Both range edges have at least three independent reactions; entry requires a real rejection wick; stop is beyond the triggering edge and minimum 1.45R remains active.",
   };
 }

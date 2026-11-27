@@ -176,3 +176,14 @@ assert.equal(analyzeLimitReach("ETH",stale5m,now,stale5mDiagnostics),null);
 const strategySource = await readFile("src/limit-reach.js", "utf8");
 assert.ok(!strategySource.includes("env.DB") && !strategySource.includes("fetch("));
 console.log("PASS: Limit Reach v4 selects distinct local range edges, times 1m rejection across three closed bars, preserves 5m fallback and retains all quality/risk gates.");
+
+
+// v6 regressions: preserve overshot edges, require a paired range and a true wick.
+assert.ok(strategySource.includes("distanceToZone(zone) <= maxDistancePct"));
+assert.ok(strategySource.includes("minimumReactions: 3"));
+assert.ok(strategySource.includes("LIMIT_REACH_NO_VALID_PAIRED_RANGE"));
+assert.ok(!strategySource.includes("ATR_RISK_PROJECTION"));
+assert.ok(!strategySource.includes("(useOneMinute && candle.close < candle.open)"));
+assert.ok(!strategySource.includes("(useOneMinute && candle.close > candle.open)"));
+assert.ok(strategySource.includes("LIMIT_REACH_OPPOSING_RANGE_EDGE_UNAVAILABLE"));
+console.log("PASS: Limit Reach v6 requires a persistent paired range, three reactions per edge, genuine wick rejection and the actual opposing edge as target.");

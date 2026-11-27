@@ -15,6 +15,8 @@ assert.ok(comparePaperRiskCandidates(strongerShortTerm, limitReach, () => 0.1) <
   "short-term candidates retain score-based ranking");
 assert.ok(comparePaperRiskCandidates(limitReach, trend, () => 0) > 0,
   "a lower-scored Limit Reach setup must rank behind a stronger general setup");
+assert.equal(comparePaperRiskCandidates(trend, strongerShortTerm, () => 0), 0,
+  "equal-confidence strategies receive equal ranking regardless of strategy identity");
 
 const primary = [
   "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
@@ -33,6 +35,8 @@ assert.ok(linkOpenRisk + solRisk + trxRisk > 10,
   "aggregate stop-risk limit remains enforced");
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
+assert.ok(worker.includes("function adaptiveStrategyPriority(_candidate)"),
+  "all strategy-specific ranking bonuses must be removed");
 assert.ok(!worker.includes("comparePaperRiskCandidates(a, b, adaptiveStrategyPriority)"),
   "bundle must not call the Limit Reach-first comparator");
 assert.ok(!worker.includes("prioritizePaperRiskStrategies(presentPrimaryStrategies)"),
