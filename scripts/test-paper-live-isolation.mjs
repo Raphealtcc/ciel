@@ -51,8 +51,9 @@ const liveManager = coordinator.slice(coordinator.indexOf("export async function
 assert.ok(liveManager.includes("sampleLimit: 16, sampleIntervalMs: 45_000"), "live exits use the general manager sampling cadence");
 assert.ok(!liveManager.includes("isScalpPosition") && !liveManager.includes("isLimitReachPosition"), "live manager has no short-term or Limit Reach-specific exit path");
 assert.ok(liveManager.includes("liquidityImbalance"), "live adaptive exit must use paper-equivalent fresh-book imbalance");
-assert.ok(liveManager.includes('maxHoldAdverseClose = !isScalpPosition && fixedAction.maxHoldReached === true'), "structural and range strategies retain their longer-horizon adverse expiry policy");
-assert.ok(liveManager.includes('scalpTimeExit = isScalpPosition && fixedAction.maxHoldReached === true'), "short-term scalp positions must not receive an automatic hour-long extension without continuation evidence");
+assert.ok(liveManager.includes('const maxHoldAdverseClose = fixedAction.maxHoldReached === true'), "all strategies share the general adverse max-hold rule");
+assert.ok(!liveManager.includes("scalpTimeExit"), "short-term positions do not use the specialized early time-exit path");
+assert.ok(liveManager.includes('maxHoldReviewAtMs: now + 60 * 60_000'), "all strategies use the general one-hour review extension");
 assert.ok(!liveManager.includes('liveTrailProfile !== "LIMIT_REACH" && fixedAction.maxHoldReached === true'), "Limit Reach must not have a separate live max-hold exclusion");
 
 assert.ok(!entryExecution.includes("evaluateLeverUpPortfolioRisk("));
