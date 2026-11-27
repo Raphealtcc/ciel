@@ -35,7 +35,10 @@ function calculateAtr(candles, period = 14) {
   return average(ranges);
 }
 
-/* A pivot is admitted only after its two right-hand candles have closed. */
+/*
+ * A pivot is admitted only after two right-hand candles close. The same
+ * detector is used on native 1m and 5m OHLC candles; no future bars are read.
+ */
 function findConfirmedPivots(candles, atr) {
   const highs = [], lows = [];
   for (let i = 2; i < candles.length - 2; i++) {
@@ -57,12 +60,22 @@ function findConfirmedPivots(candles, atr) {
 }
 
 /*
- * Group independent rejection episodes with a volatility-adaptive price band.
- * A cluster cannot count two pivots from the same short-lived swing: reactions
- * must be at least six 5m candles apart.
+ * Repeated edge clustering is volatility-scaled. The one-minute profile has a
+ * wider absolute floor than the former 5m-only detector and requires reactions
+ * to be separate in time, not merely adjacent bars in one move.
  */
-function buildZones(pivots, atr, currentPrice, latestIndex) {
-  const tolerance = clamp(Math.max(atr * 0.45, currentPrice * 0.0008), currentPrice * 0.0008, currentPrice * 0.006);
+function buildZones(pivots, atr, currentPrice, latestIndex, options = {}) {
+  const atrMultiplier = Number(options.atrMultiplier ?? 0.45);
+  const minTolerancePct = Number(options.minTolerancePct ?? 0.0008);
+  const maxTolerancePct = Number(options.maxTolerancePct ?? 0.006);
+  const minSeparationBars = Number(options.minSeparationBars ?? 6);
+  const maxRecencyBars = Number(options.maxRecencyBars ?? 288);
+  const minimumReactions = Number(options.minimumReactions ?? 2);
+  const tolerance = clamp(
+    Math.max(atr * atrMultiplier, currentPrice * minTolerancePct),
+    currentPrice * minTolerancePct,
+    currentPrice * maxTolerancePct,
+  );
   const sorted = [...pivots].sort((a, b) => a.price - b.price);
   const clusters = [];
   for (const pivot of sorted) {
@@ -71,7 +84,7 @@ function buildZones(pivots, atr, currentPrice, latestIndex) {
     for (const cluster of clusters) {
       const distance = Math.abs(pivot.price - cluster.level);
       if (distance > tolerance || distance >= matchDistance) continue;
-      if (cluster.points.some((point) => Math.abs(point.index - pivot.index) < 6)) continue;
+      if (cluster.points.some((point) => Math.abs(point.index - pivot.index) < minSeparationBars)) continue;
       match = cluster;
       matchDistance = distance;
     }
@@ -99,7 +112,7 @@ function buildZones(pivots, atr, currentPrice, latestIndex) {
       lastIndex,
       recencyBars,
       tolerance,
-      active: points.length >= 2 && recencyBars <= 288,
+      active: points.length >= minimumReactions && recencyBars <= maxRecencyBars,
     };
   }).filter((zone) => zone.active);
 }
@@ -117,22 +130,49 @@ function zoneId(zone) {
   return zone ? Number(zone.level.toPrecision(10)) : null;
 }
 
+function discoverZones(candles, atr, currentPrice, options) {
+  const pivots = findConfirmedPivots(candles, atr);
+  const latestIndex = candles.length - 1;
+  const maxDistancePct = Number(options.maxDistancePct ?? 0.04);
+  const highs = buildZones(pivots.highs, atr, currentPrice, latestIndex, options)
+    .filter((zone) => zone.level > currentPrice && zone.level / currentPrice - 1 <= maxDistancePct)
+    .filter((zone) => !isBroken(zone, candles, "RESISTANCE", atr))
+    .sort((a, b) => a.level - b.level);
+  const lows = buildZones(pivots.lows, atr, currentPrice, latestIndex, options)
+    .filter((zone) => zone.level < currentPrice && currentPrice / zone.level - 1 <= maxDistancePct)
+    .filter((zone) => !isBroken(zone, candles, "SUPPORT", atr))
+    .sort((a, b) => b.level - a.level);
+  return { highs, lows, pivotHighs: pivots.highs.length, pivotLows: pivots.lows.length };
+}
+
+function uniqueZones(primary, secondary) {
+  const output = [];
+  for (const zone of [...primary, ...secondary]) {
+    const duplicate = output.find((item) =>
+      Math.abs(item.level - zone.level) <= Math.max(item.tolerance || 0, zone.tolerance || 0) * 0.5);
+    if (!duplicate) output.push(zone);
+    else if (zone.reactions > duplicate.reactions || (zone.reactions === duplicate.reactions && zone.recencyBars < duplicate.recencyBars)) {
+      output[output.indexOf(duplicate)] = zone;
+    }
+  }
+  return output;
+}
+
 /**
- * Limit Reach v3: independent repeated-edge rejection discovery.
+ * Limit Reach v4: repeated intraday range edges with 1m entry timing.
  *
- * - Closed 5m candles only; max 24h rolling history.
- * - Support and resistance are evaluated independently. A missing opposite
- *   zone no longer blocks a valid setup on the available side.
- * - Zone clustering adapts to both ATR and price, with an upper bound to avoid
- *   merging unrelated levels in very volatile markets.
- * - At least two independent rejection episodes are still required.
- * - Two confirmed closes beyond an edge invalidate a counter-trend fade.
- * - Uses the opposing repeated zone as target where available; otherwise uses
- *   a bounded ATR/risk projection and records that target source explicitly.
- * - Keeps the existing stop, reward/risk and freshness constraints.
- * - No network calls, D1 access, KV writes or mutable global state.
+ * Structure:
+ * - Four-hour native 1m candles identify repeated micro-range edges.
+ * - 5m candles remain the structural fallback when 1m history is unavailable.
+ * - Two or more independent reactions are required at a level.
+ * - The latest closed 1m candle times the edge rejection; the detector no longer
+ *   waits for the 5m candle to finish after a range touch.
+ * - Targets use the opposite repeated edge, not an arbitrary fixed percentage.
+ * - Breakout invalidation, stop placement, target bounds, minimum reward/risk,
+ *   and downstream signal-quality checks remain mandatory.
+ * - No network, D1 or KV calls are made by this pure strategy module.
  */
-export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null) {
+export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null) {
   const reject = (reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({
       symbol: String(symbol || "").toUpperCase(),
@@ -147,82 +187,135 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   if (candles.length < 72) {
     return reject("LIMIT_REACH_INSUFFICIENT_CLOSED_5M_HISTORY", { closedBars: candles.length, minimumBars: 72 });
   }
-  const last = candles[candles.length - 1];
-  const candleAgeMs = Number(now) - last.closeAt;
-  if (candleAgeMs < 0 || candleAgeMs > 7 * 60_000) {
-    return reject("LIMIT_REACH_STALE_OR_FUTURE_CANDLE", { candleAgeMs });
+  const lastFive = candles[candles.length - 1];
+  const fiveAgeMs = Number(now) - lastFive.closeAt;
+  if (fiveAgeMs < 0 || fiveAgeMs > 7 * 60_000) {
+    return reject("LIMIT_REACH_STALE_OR_FUTURE_5M_CANDLE", { candleAgeMs: fiveAgeMs });
   }
+  const atrFive = calculateAtr(candles);
+  if (!(atrFive > 0 && lastFive.close > 0)) return reject("LIMIT_REACH_5M_ATR_UNAVAILABLE", { atr: atrFive, lastClose: lastFive.close });
 
-  const atr = calculateAtr(candles);
-  if (!(atr > 0 && last.close > 0)) return reject("LIMIT_REACH_ATR_UNAVAILABLE", { atr, lastClose: last.close });
+  const oneCandles = normalizeCandles(entryRows, Number(now)).slice(-240);
+  const lastOne = oneCandles[oneCandles.length - 1] || null;
+  const oneAgeMs = lastOne ? Number(now) - lastOne.closeAt : Infinity;
+  const oneMinuteReady = oneCandles.length >= 48 && oneAgeMs >= 0 && oneAgeMs <= 2 * 60_000;
+  const atrOne = oneMinuteReady ? calculateAtr(oneCandles) : 0;
+  const useOneMinute = oneMinuteReady && atrOne > 0;
+  const entryCandles = useOneMinute ? oneCandles : candles;
+  const entryAtr = useOneMinute ? atrOne : atrFive;
+  const last = entryCandles[entryCandles.length - 1];
+  const currentPrice = last.close;
 
-  const pivots = findConfirmedPivots(candles, atr);
-  const latestIndex = candles.length - 1;
-  const highs = buildZones(pivots.highs, atr, last.close, latestIndex)
-    .filter((zone) => zone.level > last.close && zone.level / last.close - 1 <= 0.04)
-    .filter((zone) => !isBroken(zone, candles, "RESISTANCE", atr))
-    .sort((a, b) => a.level - b.level);
-  const lows = buildZones(pivots.lows, atr, last.close, latestIndex)
-    .filter((zone) => zone.level < last.close && last.close / zone.level - 1 <= 0.04)
-    .filter((zone) => !isBroken(zone, candles, "SUPPORT", atr))
-    .sort((a, b) => b.level - a.level);
+  const fiveZones = discoverZones(candles, atrFive, currentPrice, {
+    atrMultiplier: 0.65,
+    minTolerancePct: 0.0010,
+    maxTolerancePct: 0.005,
+    minSeparationBars: 6,
+    maxRecencyBars: 288,
+    maxDistancePct: 0.04,
+  });
+  const oneZones = useOneMinute
+    ? discoverZones(oneCandles, atrOne, currentPrice, {
+        atrMultiplier: 1.25,
+        minTolerancePct: 0.0012,
+        maxTolerancePct: 0.005,
+        minSeparationBars: 8,
+        maxRecencyBars: 240,
+        maxDistancePct: 0.025,
+      })
+    : { highs: [], lows: [], pivotHighs: 0, pivotLows: 0 };
 
-  const resistance = highs[0] || null;
-  const support = lows[0] || null;
+  const resistanceZones = uniqueZones(oneZones.highs, fiveZones.highs).sort((a, b) => a.level - b.level);
+  const supportZones = uniqueZones(oneZones.lows, fiveZones.lows).sort((a, b) => b.level - a.level);
+  const resistance = resistanceZones[0] || null;
+  const support = supportZones[0] || null;
   if (!resistance && !support) {
     return reject("LIMIT_REACH_NO_REPEATED_EDGE_ZONE", {
-      resistanceZones: highs.length,
-      supportZones: lows.length,
-      pivotHighs: pivots.highs.length,
-      pivotLows: pivots.lows.length,
-      adaptiveTolerancePct: atr / last.close * 0.45 * 100,
+      entryTimeframe: useOneMinute ? "1m" : "5m",
+      resistanceZones: resistanceZones.length,
+      supportZones: supportZones.length,
+      oneMinuteHistory: oneCandles.length,
+      fiveMinutePivotHighs: fiveZones.pivotHighs,
+      fiveMinutePivotLows: fiveZones.pivotLows,
+      oneMinutePivotHighs: oneZones.pivotHighs,
+      oneMinutePivotLows: oneZones.pivotLows,
     });
   }
 
   const body = Math.abs(last.close - last.open);
   const upperWick = last.high - Math.max(last.open, last.close);
   const lowerWick = Math.min(last.open, last.close) - last.low;
-  const touchBuffer = atr * 0.22;
-  const departure = atr * 0.12;
-  const touchedResistance = Boolean(resistance && last.high >= resistance.lower - touchBuffer && last.high <= resistance.upper + atr * 0.75);
-  const touchedSupport = Boolean(support && last.low <= support.upper + touchBuffer && last.low >= support.lower - atr * 0.75);
-  const shortRejection = touchedResistance && last.close < resistance.level - departure &&
-    last.close < last.open && upperWick >= Math.max(body * 0.35, atr * 0.10);
-  const longRejection = touchedSupport && last.close > support.level + departure &&
-    last.close > last.open && lowerWick >= Math.max(body * 0.35, atr * 0.10);
+  const touchBuffer = Math.max(entryAtr * 0.22, currentPrice * 0.00025);
+  const departure = Math.max(entryAtr * 0.12, currentPrice * 0.00012);
+  const touchedResistance = Boolean(resistance &&
+    last.high >= resistance.lower - touchBuffer &&
+    last.high <= resistance.upper + entryAtr * 0.75);
+  const touchedSupport = Boolean(support &&
+    last.low <= support.upper + touchBuffer &&
+    last.low >= support.lower - entryAtr * 0.75);
+  const wickFloor = Math.max(body * 0.25, entryAtr * 0.08);
+  const shortRejection = touchedResistance &&
+    last.close < resistance.level - departure &&
+    last.close < last.open &&
+    upperWick >= wickFloor;
+  const longRejection = touchedSupport &&
+    last.close > support.level + departure &&
+    last.close > last.open &&
+    lowerWick >= wickFloor;
 
   if (shortRejection === longRejection) {
     return reject("LIMIT_REACH_NO_CONFIRMED_EDGE_REJECTION", {
+      entryTimeframe: useOneMinute ? "1m" : "5m",
       touchedResistance,
       touchedSupport,
       resistance: resistance?.level ?? null,
       support: support?.level ?? null,
       resistanceReactions: resistance?.reactions ?? 0,
       supportReactions: support?.reactions ?? 0,
-      upperWickToAtr: upperWick / atr,
-      lowerWickToAtr: lowerWick / atr,
+      upperWickToAtr: upperWick / entryAtr,
+      lowerWickToAtr: lowerWick / entryAtr,
+      oneMinuteHistory: oneCandles.length,
     });
   }
 
   const side = shortRejection ? "SHORT" : "LONG";
   const signalZone = side === "SHORT" ? resistance : support;
-  const opposingZone = side === "SHORT" ? support : resistance;
+  const opposingZones = side === "SHORT" ? supportZones : resistanceZones;
   const entry = last.close;
   const stopAnchorPrice = side === "SHORT"
     ? Math.max(signalZone.upper, last.high)
     : Math.min(signalZone.lower, last.low);
+  const stopBuffer = Math.max(entryAtr * 0.45, entry * 0.00025);
   const stopPrice = side === "SHORT"
-    ? stopAnchorPrice + atr * 0.45
-    : stopAnchorPrice - atr * 0.45;
+    ? stopAnchorPrice + stopBuffer
+    : stopAnchorPrice - stopBuffer;
   const stopDistance = Math.abs(stopPrice - entry);
+
+  const validTargets = opposingZones
+    .map((zone) => ({
+      zone,
+      price: side === "SHORT" ? zone.upper : zone.lower,
+    }))
+    .map((item) => ({
+      ...item,
+      targetPct: side === "SHORT"
+        ? (1 - item.price / entry) * 100
+        : (item.price / entry - 1) * 100,
+    }))
+    .filter((item) => item.targetPct >= 0.20 && item.targetPct <= 4.0)
+    .sort((a, b) => b.targetPct - a.targetPct);
 
   let targetPrice;
   let targetSource;
-  if (opposingZone && (side === "SHORT" ? opposingZone.upper < entry : opposingZone.lower > entry)) {
-    targetPrice = side === "SHORT" ? opposingZone.upper : opposingZone.lower;
-    targetSource = "OPPOSING_REPEATED_ZONE";
+  let targetZone = null;
+  if (validTargets.length) {
+    // The outer confirmed range edge is the actual range target. A nearer
+    // micro-pivot must not prematurely cap an otherwise valid range rotation.
+    targetZone = validTargets[0].zone;
+    targetPrice = validTargets[0].price;
+    targetSource = "OPPOSING_REPEATED_RANGE_EDGE";
   } else {
-    const projectedDistance = Math.max(stopDistance * 1.75, atr * 1.8);
+    const projectedDistance = Math.max(stopDistance * 1.75, entryAtr * 1.8);
     targetPrice = side === "SHORT" ? entry - projectedDistance : entry + projectedDistance;
     targetSource = "ATR_RISK_PROJECTION";
   }
@@ -237,19 +330,29 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   if (!(stopPct >= 0.08 && stopPct <= 1.25 && targetPct >= 0.20 && targetPct <= 4.0 && rewardRisk >= 1.45)) {
     return reject("LIMIT_REACH_RANGE_TRADE_NOT_WORTH_TAKING", {
       side, stopPct, targetPct, rewardRisk, stopAnchorPrice, targetSource,
+      entryTimeframe: useOneMinute ? "1m" : "5m",
       minimumRewardRisk: 1.45, maximumStopPct: 1.25, maximumTargetPct: 4.0,
       signalZoneReactions: signalZone.reactions,
-      opposingZoneReactions: opposingZone?.reactions ?? 0,
+      opposingZoneReactions: targetZone?.reactions ?? 0,
     });
   }
 
-  const confidence = clamp(0.76 + Math.min(0.08, (signalZone.reactions - 2) * 0.02) +
-    Math.min(0.04, signalZone.strength * 0.01), 0.76, 0.88);
+  const confidence = clamp(
+    0.76 + Math.min(0.08, (signalZone.reactions - 2) * 0.02) +
+    Math.min(0.04, signalZone.strength * 0.01),
+    0.76,
+    0.88,
+  );
+  const edgeComponent = side === "SHORT"
+    ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS"
+    : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS";
   const scoreComponents = [
-    side === "SHORT" ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS" : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS",
+    edgeComponent,
     "LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE",
     "LIMIT_REACH_CURRENT_EDGE_REJECTION",
-    targetSource === "OPPOSING_REPEATED_ZONE" ? "LIMIT_REACH_OPPOSITE_ZONE_TARGET" : "LIMIT_REACH_ATR_PROJECTION_TARGET",
+    targetSource === "OPPOSING_REPEATED_RANGE_EDGE"
+      ? "LIMIT_REACH_OPPOSITE_ZONE_TARGET"
+      : "LIMIT_REACH_ATR_PROJECTION_TARGET",
     "LIMIT_REACH_BREAKOUT_INVALIDATION",
   ];
 
@@ -263,29 +366,38 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     targetPct,
     confidence,
     scoreComponents,
-    scoreModel: "limit-reach-independent-edge-v3",
+    scoreModel: "limit-reach-four-hour-micro-range-v4",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
     regime: "COUNTER_TREND_REVERSAL",
     mode: "TREND_HOLD",
     holdMinutes: 180,
-    rsi: null,
-    bounce: null,
-    cci: null,
-    stochRsi: null,
-    rangePositionPct: null,
+    entryTimeframe: useOneMinute ? "1m" : "5m",
+    zoneTimeframe: useOneMinute && (signalZone.recencyBars <= 240) ? "1m" : "5m",
     targetZonePrice: targetPrice,
     targetSource,
     stopAnchorPrice,
-    repeatedTouches: { high: resistance?.reactions ?? 0, low: support?.reactions ?? 0 },
+    repeatedTouches: {
+      high: resistance?.reactions ?? 0,
+      low: support?.reactions ?? 0,
+    },
     zones: {
-      resistance: resistance ? { level: resistance.level, lower: resistance.lower, upper: resistance.upper, reactions: resistance.reactions, recencyBars: resistance.recencyBars, tolerance: resistance.tolerance } : null,
-      support: support ? { level: support.level, lower: support.lower, upper: support.upper, reactions: support.reactions, recencyBars: support.recencyBars, tolerance: support.tolerance } : null,
-      target: targetSource === "OPPOSING_REPEATED_ZONE" ? zoneId(opposingZone) : null,
+      resistance: resistance ? {
+        level: resistance.level, lower: resistance.lower, upper: resistance.upper,
+        reactions: resistance.reactions, recencyBars: resistance.recencyBars,
+      } : null,
+      support: support ? {
+        level: support.level, lower: support.lower, upper: support.upper,
+        reactions: support.reactions, recencyBars: support.recencyBars,
+      } : null,
+      target: zoneId(targetZone),
       invalidation: zoneId(signalZone),
     },
-    reason: "Limit Reach v3 confirmed a " + side.toLowerCase() + " rejection at " +
-      (side === "SHORT" ? "repeated resistance " : "repeated support ") + signalZone.level.toPrecision(8) +
-      " after " + signalZone.reactions + " independent reactions; target source is " + targetSource +
-      " at " + targetPrice.toPrecision(8) + ". Stop is beyond the repeated edge and the triggering wick; two confirmed closes beyond the zone invalidate the fade.",
+    reason: "Limit Reach v4 confirmed a " + side.toLowerCase() +
+      " rejection at a repeated " + (side === "SHORT" ? "resistance" : "support") +
+      " edge near " + signalZone.level.toPrecision(8) +
+      " after " + signalZone.reactions + " independent reactions. Entry timing: " +
+      (useOneMinute ? "closed 1m candle" : "closed 5m candle") +
+      "; target source: " + targetSource + " at " + targetPrice.toPrecision(8) +
+      ". Stop is beyond the range edge and triggering wick; breakout invalidation and minimum 1.45R remain active.",
   };
 }
