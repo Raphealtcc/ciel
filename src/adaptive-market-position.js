@@ -110,10 +110,10 @@ export function evaluateAdaptiveMarketPosition({
     return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
   }
 
+  const netProfitableNow = favourablePct > 0.06; // 3 bps estimated fee per side; do not call a losing/breakeven exit profit protection.
   if (scalpProfile) {
     const scalpProfitArmPct = Math.max(atrProxyPct * 1.6, 0.06);
     const scalpGivebackTriggerPct = Math.max(atrProxyPct * 1.0, peakFavourablePct * 0.20, 0.04);
-    const netProfitableNow = favourablePct > 0.06; // 3 bps estimated fee per side; do not call a losing/breakeven exit profit protection.
     const scalpProfitFading = netProfitableNow && history.length >= 5 && peakFavourablePct >= scalpProfitArmPct &&
       givebackPct >= scalpGivebackTriggerPct && closeScore >= 2 &&
       (signedMomentumPct <= 0 || adverseStreak >= 2) &&
