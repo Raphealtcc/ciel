@@ -59,6 +59,7 @@ const minuteShort = analyzeLimitReach("ETH", fixture5m("SHORT"), now, minuteShor
 assert.ok(minuteShort, "a repeated 1m resistance rejection should produce a SHORT without waiting for the next 5m close");
 assert.equal(minuteShort.side, "SHORT");
 assert.equal(minuteShort.entryTimeframe, "1m");
+assert.equal(minuteShort.edgeRejectionConfirmed, true, "the analyzer must explicitly expose confirmed edge rejection evidence");
 assert.equal(minuteShort.zoneTimeframe, "5m", "fresh 5m structure must define the paired range while 1m candles time the entry");
 assert.equal(minuteShort.scoreModel, "limit-reach-paired-range-rejection-v9");
 assert.ok(minuteShort.stopPrice > fixture1m("SHORT").at(-1).high_price, "SHORT stop must sit beyond the 1m rejection wick");
@@ -188,7 +189,8 @@ const longQuality = quality.evaluateSignalQuality({
     symbol: "ETH", side: "LONG", entry: 100, stopPct: 0.25, targetPct: 0.5,
     strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "TREND_HOLD",
     regime: "COUNTER_TREND_REVERSAL", holdMinutes: 180,
-    scoreComponents: ["LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS","LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE","LIMIT_REACH_CURRENT_EDGE_REJECTION","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+    scoreComponents: ["LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS","LIMIT_REACH_VOLATILITY_ADAPTIVE_ZONE","LIMIT_REACH_OPPOSITE_ZONE_TARGET"],
+    edgeRejectionConfirmed: true,
   },
   forecast: { available: true, medianReturnPct: 0.01, components: { return5mPct: -0.15, return15mPct: -0.15, return60mPct: -0.50, trendProjection5mPct: -0.40 } },
   market: { spreadBps: 3, topDepthUsd: 8000, volume: 5000000, funding: 0.00001, premiumBps: 2, oiChangePct: 4 },

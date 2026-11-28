@@ -583,6 +583,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     mode: "TREND_HOLD",
     holdMinutes: calibratedHoldMinutes,
     entryTimeframe: useOneMinute ? "1m" : "5m",
+    edgeRejectionConfirmed: Boolean(rejectionCandle),
     rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt,
     directionEvidence: {
       side,

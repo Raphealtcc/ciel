@@ -13,8 +13,10 @@ const REQUIRED_COMPONENTS = Object.freeze({
 });
 
 function componentSet(candidate) {
-  return new Set((Array.isArray(candidate?.scoreComponents) ? candidate.scoreComponents : [])
+  const components = new Set((Array.isArray(candidate?.scoreComponents) ? candidate.scoreComponents : [])
     .map((item) => String(item).trim().split(/\s+/)[0].toUpperCase()));
+  if (candidate?.edgeRejectionConfirmed === true) components.add("LIMIT_REACH_CURRENT_EDGE_REJECTION");
+  return components;
 }
 
 function structureEvidence(candidate) {
