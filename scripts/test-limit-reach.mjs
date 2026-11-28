@@ -141,6 +141,30 @@ const chasedResult = analyzeLimitReach("ETH", fixture5m("LONG"), now, chasedDiag
 assert.ok(!chasedResult || chasedResult.side !== "LONG",
   "a support touch followed by a chased entry must not produce a LONG");
 
+const latestSupportAfterResistance = fixture1m("SHORT");
+Object.assign(latestSupportAfterResistance.at(-3), {
+  open_price: 100.48, high_price: 100.56, low_price: 100.30, close_price: 100.36,
+});
+Object.assign(latestSupportAfterResistance.at(-2), {
+  open_price: 99.68, high_price: 99.76, low_price: 99.45, close_price: 99.61,
+});
+Object.assign(latestSupportAfterResistance.at(-1), {
+  open_price: 99.52, high_price: 99.65, low_price: 99.45, close_price: 99.60,
+});
+const latestSupportDiagnostics = [];
+const latestSupportResult = analyzeLimitReach("SOL", fixture5m("LONG"), now, latestSupportDiagnostics, latestSupportAfterResistance);
+assert.ok(!latestSupportResult || latestSupportResult.side === "LONG",
+  "the latest support test must win over an older resistance touch");
+
+const bothEdgesSameCandle = fixture1m("SHORT");
+Object.assign(bothEdgesSameCandle.at(-1), {
+  open_price: 100.0, high_price: 100.56, low_price: 99.45, close_price: 100.0,
+});
+const bothEdgesDiagnostics = [];
+const bothEdgesResult = analyzeLimitReach("BTC", fixture5m("SHORT"), now, bothEdgesDiagnostics, bothEdgesSameCandle);
+assert.ok(!bothEdgesResult,
+  "a candle touching both paired range edges is ambiguous and cannot trigger an entry");
+
 const quality = await import("../src/signal-quality.js");
 const longQuality = quality.evaluateSignalQuality({
   candidate: {

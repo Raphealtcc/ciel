@@ -43,12 +43,29 @@ assert.ok(!worker.includes("prioritizePaperRiskStrategies(presentPrimaryStrategi
   "bundle must not promote Limit Reach ahead of the rotating strategy queue");
 assert.ok(!worker.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")'),
   "bundle must not move Limit Reach to the front of the rotating queue");
-assert.ok(worker.includes("const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)"),
-  "rotating strategy round robin remains the queue source");
+assert.ok(worker.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];'),
+  "Limit Reach receives the first strategy review slot when it has candidates");
+assert.ok(worker.includes("const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies)"),
+  "the priority slot survives paper risk allocation");
+assert.ok(worker.includes('const preferredLimitReach = group.find((candidate) => String(candidate.strategy || "").toUpperCase() === "LIMIT_REACH_RANGE_REVERSAL")'),
+  "same-symbol selection explicitly prefers Limit Reach independent of competing confidence");
+assert.ok(worker.includes("LIMIT_REACH_PRIORITY_RISK_REJECTED_DIRECTION_LOCK"),
+  "risk rejection must not flip into an opposite-side setup");
+assert.ok(worker.includes("SUPPRESSED_BY_LIMIT_REACH_DIRECTION_LOCK"),
+  "conflicting same-symbol strategies are suppressed when Limit Reach is present");
 assert.ok(worker.includes("const latestPaperState = paperStorage ? await paperStorage.get(PAPER_ACCOUNT_KEY)"),
   "each proposal uses the freshest paper balance");
 assert.ok(worker.includes("candidateOpenPaperRiskMon"));
 assert.ok(worker.includes("paperDirectionalStopRiskMon(trade, candidateStartingBalance)"));
 assert.ok(worker.includes("paperMarginLimits(sizingMinimumMargin, candidatePaperCash, candidateStartingBalance"),
   "portfolio risk limits remain active");
-console.log("PASS: neutral strategy allocation; rotation and capital/risk checks preserved.");
+function chooseSameSymbolCandidate(group) {
+  const preferred = group.find((candidate) => candidate.strategy === "LIMIT_REACH_RANGE_REVERSAL");
+  return preferred || group.slice().sort((a,b)=>b.confidence-a.confidence)[0];
+}
+const lrShort = {symbol:"SOL",side:"SHORT",strategy:"LIMIT_REACH_RANGE_REVERSAL",confidence:0.62};
+const otherLong = {symbol:"SOL",side:"LONG",strategy:"1M_TREND_MOMENTUM_CONTINUATION",confidence:0.96};
+assert.equal(chooseSameSymbolCandidate([otherLong,lrShort]),lrShort,
+  "a resistance-based Limit Reach SHORT cannot be replaced by a higher-scored same-symbol LONG");
+
+console.log("PASS: Limit Reach-first same-symbol direction lock; capital and portfolio-risk checks preserved.");

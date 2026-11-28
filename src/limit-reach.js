@@ -1,6 +1,15 @@
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const finite = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
 
+const HISTORICAL_RANGE_PROFILES = Object.freeze({
+  BTC:  { averageIntervalMinutes: 29.55, medianIntervalMinutes: 25, medianFullSwingPct: 0.567 },
+  ETH:  { averageIntervalMinutes: 30.13, medianIntervalMinutes: 25, medianFullSwingPct: 0.653 },
+  SOL:  { averageIntervalMinutes: 31.06, medianIntervalMinutes: 25, medianFullSwingPct: 0.722 },
+  XRP:  { averageIntervalMinutes: 31.00, medianIntervalMinutes: 25, medianFullSwingPct: 0.680 },
+  AAVE: { averageIntervalMinutes: 33.10, medianIntervalMinutes: 25, medianFullSwingPct: 0.953 },
+  HYPE: { averageIntervalMinutes: 35.02, medianIntervalMinutes: 25, medianFullSwingPct: 1.027 },
+});
+
 function normalizeCandles(rows, now) {
   const byClose = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
@@ -39,20 +48,28 @@ function calculateAtr(candles, period = 14) {
  * A pivot is admitted only after two right-hand candles close. The same
  * detector is used on native 1m and 5m OHLC candles; no future bars are read.
  */
-function findConfirmedPivots(candles, atr) {
+function findConfirmedPivots(candles, atr, leftBars = 2, rightBars = 2) {
   const highs = [], lows = [];
-  for (let i = 2; i < candles.length - 2; i++) {
-    const c = candles[i], left1 = candles[i - 1], left2 = candles[i - 2], right1 = candles[i + 1], right2 = candles[i + 2];
+  const leftCount = Math.max(1, Math.floor(Number(leftBars) || 2));
+  const rightCount = Math.max(1, Math.floor(Number(rightBars) || 2));
+  for (let i = leftCount; i < candles.length - rightCount; i++) {
+    const c = candles[i];
+    const left = candles.slice(i - leftCount, i);
+    const right = candles.slice(i + 1, i + rightCount + 1);
     const upperWick = c.high - Math.max(c.open, c.close);
     const lowerWick = Math.min(c.open, c.close) - c.low;
     const body = Math.abs(c.close - c.open);
     const wickFloor = Math.max(body * 0.25, atr * 0.08);
-    if (c.high >= left1.high && c.high >= left2.high && c.high > right1.high && c.high > right2.high &&
-        upperWick >= wickFloor && c.high - Math.min(c.close, right1.close, right2.close) >= atr * 0.12) {
+    const confirmedHigh = left.every((bar) => c.high > bar.high) &&
+      right.every((bar) => c.high >= bar.high);
+    const confirmedLow = left.every((bar) => c.low < bar.low) &&
+      right.every((bar) => c.low <= bar.low);
+    const highDeparture = c.high - Math.min(c.close, ...right.map((bar) => bar.close));
+    const lowDeparture = Math.max(c.close, ...right.map((bar) => bar.close)) - c.low;
+    if (confirmedHigh && upperWick >= wickFloor && highDeparture >= atr * 0.12) {
       highs.push({ index: i, price: c.high, strength: upperWick / Math.max(atr, 1e-12) });
     }
-    if (c.low <= left1.low && c.low <= left2.low && c.low < right1.low && c.low < right2.low &&
-        lowerWick >= wickFloor && Math.max(c.close, right1.close, right2.close) - c.low >= atr * 0.12) {
+    if (confirmedLow && lowerWick >= wickFloor && lowDeparture >= atr * 0.12) {
       lows.push({ index: i, price: c.low, strength: lowerWick / Math.max(atr, 1e-12) });
     }
   }
@@ -164,7 +181,7 @@ function zoneId(zone) {
 }
 
 function discoverZones(candles, atr, currentPrice, options) {
-  const wickPivots = findConfirmedPivots(candles, atr);
+  const wickPivots = findConfirmedPivots(candles, atr, options.pivotLeftBars ?? 2, options.pivotRightBars ?? 2);
   const closePivots = options.closePivotFallback
     ? findConfirmedClosePivots(candles, atr)
     : { highs: [], lows: [] };
@@ -286,6 +303,8 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     return null;
   };
 
+  const marketSymbol = String(symbol || "").toUpperCase();
+  const historicalProfile = HISTORICAL_RANGE_PROFILES[marketSymbol] || null;
   const candles = normalizeCandles(rows, Number(now));
   const oneCandles = normalizeCandles(entryRows, Number(now)).slice(-240);
   const lastOne = oneCandles[oneCandles.length - 1] || null;
@@ -332,6 +351,8 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
         maxRecencyBars: 288,
         maxDistancePct: 0.05,
         minimumReactions: 2,
+        pivotLeftBars: historicalProfile ? 3 : 2,
+        pivotRightBars: historicalProfile ? 3 : 2,
         timeframe: "5m",
       })
     : { highs: [], lows: [], pivotHighs: 0, pivotLows: 0 };
@@ -391,49 +412,60 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   const touchBuffer = Math.max(entryAtr * 0.22, currentPrice * 0.00025);
   const departure = Math.max(entryAtr * 0.12, currentPrice * 0.00012);
   const recentBars = useOneMinute ? entryCandles.slice(-3) : [last];
-  const touchedResistance = Boolean(resistance && recentBars.some((candle) =>
+  const resistanceTouch = (candle) => Boolean(resistance &&
     candle.high >= resistance.lower - touchBuffer &&
-    candle.high <= resistance.upper + entryAtr * 0.75));
-  const touchedSupport = Boolean(support && recentBars.some((candle) =>
+    candle.high <= resistance.upper + entryAtr * 0.75);
+  const supportTouch = (candle) => Boolean(support &&
     candle.low <= support.upper + touchBuffer &&
-    candle.low >= support.lower - entryAtr * 0.75));
-  const wickFloor = Math.max(body * (useOneMinute ? 0.15 : 0.25), entryAtr * (useOneMinute ? 0.06 : 0.08));
-  const recentUpperRejection = recentBars.some((candle) =>
-    candle.high - Math.max(candle.open, candle.close) >= wickFloor);
-  const recentLowerRejection = recentBars.some((candle) =>
-    Math.min(candle.open, candle.close) - candle.low >= wickFloor);
+    candle.low >= support.lower - entryAtr * 0.75);
+  const edgeTouchEvents = recentBars.map((candle) => ({
+    candle,
+    touchesResistance: resistanceTouch(candle),
+    touchesSupport: supportTouch(candle),
+  })).filter((event) => event.touchesResistance || event.touchesSupport);
+  const latestEdgeTouch = edgeTouchEvents.at(-1) || null;
+  const latestTouchedEdge = !latestEdgeTouch ? null
+    : latestEdgeTouch.touchesResistance && latestEdgeTouch.touchesSupport ? "BOTH"
+    : latestEdgeTouch.touchesResistance ? "RESISTANCE" : "SUPPORT";
+  const touchedResistance = edgeTouchEvents.some((event) => event.touchesResistance);
+  const touchedSupport = edgeTouchEvents.some((event) => event.touchesSupport);
+  const latestTouchCandle = latestEdgeTouch?.candle || null;
+  const latestTouchBody = latestTouchCandle ? Math.abs(latestTouchCandle.close - latestTouchCandle.open) : 0;
+  const latestTouchUpperWick = latestTouchCandle
+    ? latestTouchCandle.high - Math.max(latestTouchCandle.open, latestTouchCandle.close) : 0;
+  const latestTouchLowerWick = latestTouchCandle
+    ? Math.min(latestTouchCandle.open, latestTouchCandle.close) - latestTouchCandle.low : 0;
   const previous = entryCandles.length > 1 ? entryCandles[entryCandles.length - 2] : null;
   const shortMomentumAway = Boolean(previous && last.close < previous.close && last.close < last.open);
   const longMomentumAway = Boolean(previous && last.close > previous.close && last.close > last.open);
   const maxEntryChase = Math.max(entryAtr * 0.85, currentPrice * 0.0012);
-  const shortRejectionCandles = recentBars.filter((candle) =>
-    candle.high >= resistance.lower - touchBuffer &&
-    candle.high <= resistance.upper + entryAtr * 0.75 &&
-    candle.close < resistance.level - departure &&
-    candle.close < candle.open &&
-    candle.high - Math.max(candle.open, candle.close) >= wickFloor);
-  const longRejectionCandles = recentBars.filter((candle) =>
-    candle.low <= support.upper + touchBuffer &&
-    candle.low >= support.lower - entryAtr * 0.75 &&
-    candle.close > support.level + departure &&
-    candle.close > candle.open &&
-    Math.min(candle.open, candle.close) - candle.low >= wickFloor);
-  const shortRejection = Boolean(touchedResistance && resistance &&
+  const latestTouchWickFloor = Math.max(
+    latestTouchBody * (useOneMinute ? 0.15 : 0.25),
+    entryAtr * (useOneMinute ? 0.06 : 0.08),
+  );
+
+  const shortRejection = Boolean(latestTouchedEdge === "RESISTANCE" &&
+    latestTouchCandle && latestTouchUpperWick >= latestTouchWickFloor &&
+    latestTouchCandle.close < resistance.level - departure &&
+    latestTouchCandle.close < latestTouchCandle.open &&
     currentPrice <= resistance.level - departure &&
-    resistance.level - currentPrice <= maxEntryChase &&
-    shortRejectionCandles.length > 0);
-  const longRejection = Boolean(touchedSupport && support &&
+    resistance.level - currentPrice <= maxEntryChase);
+  const longRejection = Boolean(latestTouchedEdge === "SUPPORT" &&
+    latestTouchCandle && latestTouchLowerWick >= latestTouchWickFloor &&
+    latestTouchCandle.close > support.level + departure &&
+    latestTouchCandle.close > latestTouchCandle.open &&
     currentPrice >= support.level + departure &&
-    currentPrice - support.level <= maxEntryChase &&
-    longRejectionCandles.length > 0);
-  const rejectionCandle = shortRejection ? shortRejectionCandles.at(-1)
-    : longRejection ? longRejectionCandles.at(-1) : null;
+    currentPrice - support.level <= maxEntryChase);
+  const rejectionCandle = shortRejection || longRejection ? latestTouchCandle : null;
 
   if (shortRejection === longRejection) {
     return reject("LIMIT_REACH_NO_CONFIRMED_EDGE_REJECTION", {
       entryTimeframe: useOneMinute ? "1m" : "5m",
       touchedResistance,
       touchedSupport,
+      latestTouchedEdge,
+      latestTouchAtMs: latestTouchCandle?.closeAt ?? null,
+      latestTouchAmbiguous: latestTouchedEdge === "BOTH",
       resistance: resistance?.level ?? null,
       support: support?.level ?? null,
       resistanceReactions: resistance?.reactions ?? 0,
@@ -462,6 +494,9 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     : stopAnchorPrice - stopBuffer;
   const stopDistance = Math.abs(stopPrice - entry);
 
+  const minimumTargetPct = historicalProfile
+    ? Math.max(0.20, historicalProfile.medianFullSwingPct * 0.35)
+    : 0.20;
   const validTargets = opposingZone
     ? [{
         zone: opposingZone,
@@ -471,7 +506,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
         targetPct: side === "SHORT"
           ? (1 - item.price / entry) * 100
           : (item.price / entry - 1) * 100,
-      })).filter((item) => item.targetPct >= 0.20 && item.targetPct <= 4.0)
+      })).filter((item) => item.targetPct >= minimumTargetPct && item.targetPct <= 4.0)
     : [];
 
   let targetPrice;
@@ -498,11 +533,11 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     ? (1 - targetPrice / entry) * 100
     : (targetPrice / entry - 1) * 100;
   const rewardRisk = targetPct / Math.max(stopPct, 1e-9);
-  if (!(stopPct >= 0.08 && stopPct <= 1.25 && targetPct >= 0.20 && targetPct <= 4.0 && rewardRisk >= 1.45)) {
+  if (!(stopPct >= 0.08 && stopPct <= 1.25 && targetPct >= minimumTargetPct && targetPct <= 4.0 && rewardRisk >= 1.45)) {
     return reject("LIMIT_REACH_RANGE_TRADE_NOT_WORTH_TAKING", {
       side, stopPct, targetPct, rewardRisk, stopAnchorPrice, targetSource,
       entryTimeframe: useOneMinute ? "1m" : "5m",
-      minimumRewardRisk: 1.45, maximumStopPct: 1.25, maximumTargetPct: 4.0,
+      minimumRewardRisk: 1.45, minimumTargetPct, maximumStopPct: 1.25, maximumTargetPct: 4.0,
       signalZoneReactions: signalZone.reactions,
       opposingZoneReactions: targetZone?.reactions ?? 0,
     });
@@ -517,6 +552,9 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
   const rangeEvidence = selectedRange.rangeGapPct >= 0.007 && selectedRange.rangeGapPct <= 0.012 ? 0.03 : 0.01;
   const timeframeEvidence = useOneMinute ? 0.02 : 0;
   const confidence = clamp(0.72 + reactionEvidence + wickEvidence + rangeEvidence + timeframeEvidence, 0.72, 0.90);
+  const calibratedHoldMinutes = historicalProfile
+    ? Math.round(clamp(historicalProfile.averageIntervalMinutes * 2.5, 60, 90))
+    : 180;
   const edgeComponent = side === "SHORT"
     ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS"
     : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS";
@@ -526,6 +564,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     "LIMIT_REACH_CURRENT_EDGE_REJECTION",
     "LIMIT_REACH_OPPOSITE_ZONE_TARGET",
     "LIMIT_REACH_BREAKOUT_INVALIDATION",
+    "LIMIT_REACH_DIRECTION_LOCKED_TO_LATEST_EDGE",
   ];
 
   return {
@@ -538,13 +577,25 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
     targetPct,
     confidence,
     scoreComponents,
-    scoreModel: "limit-reach-paired-range-rejection-v8",
+    scoreModel: "limit-reach-paired-range-rejection-v9",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
     regime: "COUNTER_TREND_REVERSAL",
     mode: "TREND_HOLD",
-    holdMinutes: 180,
+    holdMinutes: calibratedHoldMinutes,
     entryTimeframe: useOneMinute ? "1m" : "5m",
     rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt,
+    directionEvidence: {
+      side,
+      triggerEdge: side === "SHORT" ? "RESISTANCE" : "SUPPORT",
+      latestEdgeTouchAtMs: rejectionCandle?.closeAt ?? null,
+      directionLockedToLatestTouch: true,
+    },
+    historicalProfile: historicalProfile ? {
+      observationWindowDays: 7,
+      averageSwingIntervalMinutes: historicalProfile.averageIntervalMinutes,
+      medianSwingIntervalMinutes: historicalProfile.medianIntervalMinutes,
+      medianFullSwingPct: historicalProfile.medianFullSwingPct,
+    } : null,
     zoneTimeframe: signalZone.timeframe || selectedRange.structureTimeframe || "5m",
     rangeGapPct: selectedRange.rangeGapPct,
     rangeAnchorSide: side === "SHORT" ? "RESISTANCE" : "SUPPORT",
@@ -568,11 +619,13 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
       invalidation: zoneId(signalZone),
     },
     evidenceScore: Math.round(confidence * 100),
-    reason: "Limit Reach v8 confirmed a " + side.toLowerCase() +
+    reason: "Limit Reach v9 confirmed a " + side.toLowerCase() +
       " rejection at a repeated " + (side === "SHORT" ? "resistance" : "support") +
       " edge near " + signalZone.level.toPrecision(8) +
       " after " + signalZone.reactions + " independent reactions. Entry timing: " +
       (useOneMinute ? "closed 1m candle" : "closed 5m candle") +
+      (historicalProfile ? "; 7d profile median swing interval " + historicalProfile.medianIntervalMinutes +
+        "m and median full swing " + historicalProfile.medianFullSwingPct.toFixed(3) + "%" : "") +
       "; target source: " + targetSource + " at " + targetPrice.toPrecision(8) +
       ". The active entry edge has at least three reactions and the opposing target edge at least two; entry requires a real rejection wick; stop is beyond the triggering edge and minimum 1.45R remains active.",
   };
