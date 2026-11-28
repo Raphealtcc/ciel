@@ -2,17 +2,19 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const workerPath = "reconstructed/patched-worker.js";
 let source = await readFile(workerPath, "utf8");
-const strategyFair = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
+const strategyFair = 'const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];\\n  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);';
+const strategyNeutral = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
 const strategyPrioritized = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
 const legacyStrategyOrderStart = 'const strategyReviewOrder = (presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")';
 if (source.includes(strategyPrioritized)) source = source.replace(strategyPrioritized, strategyFair);
+else if (source.includes(strategyNeutral)) source = source.replace(strategyNeutral, strategyFair);
 const legacyStart = source.indexOf(legacyStrategyOrderStart);
 if (legacyStart >= 0) {
   const legacyEnd = source.indexOf(";", legacyStart);
   if (legacyEnd < 0) throw new Error("Legacy Limit Reach strategy-order terminator missing.");
   source = source.slice(0, legacyStart) + strategyFair + source.slice(legacyEnd + 1);
 }
-if (!source.includes(strategyFair)) throw new Error("Strategy-review order is missing.");
+if (!source.includes(strategyFair)) throw new Error("Limit Reach first-slot strategy-review order is missing.");
 if (source.includes('presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")')) throw new Error("Limit Reach first-in-queue override remains.");
 await writeFile(workerPath, source);
 
