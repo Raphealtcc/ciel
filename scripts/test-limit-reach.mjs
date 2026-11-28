@@ -60,7 +60,7 @@ assert.ok(minuteShort, "a repeated 1m resistance rejection should produce a SHOR
 assert.equal(minuteShort.side, "SHORT");
 assert.equal(minuteShort.entryTimeframe, "1m");
 assert.equal(minuteShort.zoneTimeframe, "5m", "fresh 5m structure must define the paired range while 1m candles time the entry");
-assert.equal(minuteShort.scoreModel, "limit-reach-paired-range-rejection-v8");
+assert.equal(minuteShort.scoreModel, "limit-reach-paired-range-rejection-v9");
 assert.ok(minuteShort.stopPrice > fixture1m("SHORT").at(-1).high_price, "SHORT stop must sit beyond the 1m rejection wick");
 assert.ok(minuteShort.targetPct / minuteShort.stopPct >= 1.45);
 assert.ok(minuteShort.rangeGapPct >= 0.005, "selected range edges must be materially separated");
@@ -219,7 +219,7 @@ assert.equal(analyzeLimitReach("ETH",stale5m,now,stale5mDiagnostics),null,
   "stale 5m data without fresh 1m structure must still be rejected");
 
 const staleFiveFreshMinuteDiagnostics = [];
-const staleFiveFreshMinute = analyzeLimitReach("ETH", stale5m, now, staleFiveFreshMinuteDiagnostics, fixture1m("SHORT"));
+const staleFiveFreshMinute = analyzeLimitReach("DOGE", stale5m, now, staleFiveFreshMinuteDiagnostics, fixture1m("SHORT"));
 assert.ok(staleFiveFreshMinute, "fresh 1m range history should remain actionable when the 5m context has gone stale");
 assert.equal(staleFiveFreshMinute.entryTimeframe, "1m");
 assert.equal(staleFiveFreshMinute.zoneTimeframe, "1m", "1m structure is used only when 5m context is stale");
@@ -227,7 +227,7 @@ assert.equal(staleFiveFreshMinuteDiagnostics.length, 0);
 
 const staleFiveShortMinute = fixture1m("SHORT").slice(-120);
 const staleFiveShortMinuteDiagnostics = [];
-assert.equal(analyzeLimitReach("ETH", stale5m, now, staleFiveShortMinuteDiagnostics, staleFiveShortMinute), null,
+assert.equal(analyzeLimitReach("DOGE", stale5m, now, staleFiveShortMinuteDiagnostics, staleFiveShortMinute), null,
   "less than three hours of 1m history must not replace stale 5m structure");
 
 const strategySource = await readFile("src/limit-reach.js", "utf8");
@@ -241,7 +241,7 @@ assert.ok(strategySource.includes("minimumReactions: 2"));
 assert.ok(strategySource.includes("minimumAnchorReactions = Number(options.minimumAnchorReactions ?? 3)"));
 assert.ok(strategySource.includes("minimumTargetReactions = Number(options.minimumTargetReactions ?? 2)"));
 assert.ok(strategySource.includes("rejectionAtMs: rejectionCandle?.closeAt ?? last.closeAt"));
-assert.ok(strategySource.includes('reason: "Limit Reach v8 confirmed a "'));
+assert.ok(strategySource.includes('reason: "Limit Reach v9 confirmed a "'));
 assert.ok(strategySource.includes("the opposing target edge at least two"));
 assert.ok(strategySource.includes("oneMinuteStructureReady = useOneMinute && oneCandles.length >= 180"));
 assert.ok(strategySource.includes("const fiveZones = fiveMinuteReady"));
@@ -250,7 +250,7 @@ assert.ok(!strategySource.includes("ATR_RISK_PROJECTION"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close < candle.open)"));
 assert.ok(!strategySource.includes("(useOneMinute && candle.close > candle.open)"));
 assert.ok(strategySource.includes("LIMIT_REACH_OPPOSING_RANGE_EDGE_UNAVAILABLE"));
-console.log("PASS: Limit Reach v8 preserves three entry-edge reactions, accepts two target-edge reactions, and keeps stop/target/R:R gates.");
+console.log("PASS: Limit Reach v9 preserves three entry-edge reactions, accepts two target-edge reactions, and keeps stop/target/R:R gates.");
 
 assert.ok(strategySource.includes("const reactionEvidence = Math.min(0.08"));
 assert.ok(strategySource.includes("const wickEvidence = clamp(rejectionWickStrength"));
@@ -267,4 +267,4 @@ assert.ok(!strategySource.includes('longRejection = selectedRange.anchorSide ===
   "a long must be determined by an actual rejection at support, not a distance heuristic");
 assert.ok(strategySource.includes("Do not silently resolve a midpoint/tie as resistance."),
   "equal-distance boundaries must not default to SHORT");
-console.log("PASS: Limit Reach v8 requires coherent non-overlapping range boundaries and derives direction from the actual rejected edge.");
+console.log("PASS: Limit Reach v9 requires coherent non-overlapping range boundaries and derives direction from the latest rejected edge.");

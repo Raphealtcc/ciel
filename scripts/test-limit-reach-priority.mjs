@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const worker = await readFile("reconstructed/patched-worker.js", "utf8");
-assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") || worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
+assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics,candles.one)") ||
+  worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics, candles.one)") ||
+  worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") ||
+  worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
 assert.ok(worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0;'), "Limit Reach remains eligible but receives no ranking bonus");
 assert.ok(worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)"));
 assert.ok(worker.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];'), "Limit Reach must be first in each fair review round when present");

@@ -22,8 +22,10 @@ else if (!source.includes(rankedFair)) throw new Error("Candidate-ranking anchor
 const strategyPriority = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
 const strategyFair = 'const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];\n  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);';
 const strategyLegacy = /const strategyReviewOrder\s*=\s*\(presentPrimaryStrategies\.includes\("LIMIT_REACH_RANGE_REVERSAL"\)\s*\?\s*\["LIMIT_REACH_RANGE_REVERSAL",\s*\.\.\.presentPrimaryStrategies\.filter\(\(strategy\)\s*=>\s*strategy\s*!==\s*"LIMIT_REACH_RANGE_REVERSAL"\)\]\s*:\s*presentPrimaryStrategies\)\.concat\(rotatedSecondaryStrategies\);/;
+const strategyFairBase = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
 if (source.includes(strategyPriority)) source = source.replace(strategyPriority, strategyFair);
 else if (strategyLegacy.test(source)) source = source.replace(strategyLegacy, strategyFair);
+else if (source.includes(strategyFairBase)) source = source.replace(strategyFairBase, strategyFair);
 else if (!source.includes(strategyFair)) throw new Error("Strategy-review-order anchor missing; refusing to change allocation behavior.");
 
 // A Limit Reach candidate owns its symbol's direction for this scan. If it fails sizing, skip it;
