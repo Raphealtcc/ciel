@@ -35,7 +35,10 @@ const allStrategies = [
 function fairReviewOrder(strategies, cycle) {
   const unique = [...new Set(strategies)];
   const start = cycle % cyclePrimary.length;
-  const primary = cyclePrimary.slice(start).concat(cyclePrimary.slice(0,start)).filter((s)=>unique.includes(s));
+  const rotatedPrimary = cyclePrimary.slice(start).concat(cyclePrimary.slice(0,start)).filter((s)=>unique.includes(s));
+  const primary = unique.includes("LIMIT_REACH_RANGE_REVERSAL")
+    ? ["LIMIT_REACH_RANGE_REVERSAL", ...rotatedPrimary.filter((s)=>s!=="LIMIT_REACH_RANGE_REVERSAL")]
+    : rotatedPrimary;
   const secondary = unique.filter((s)=>!cyclePrimary.includes(s)).sort();
   const secondaryStart = secondary.length ? cycle % secondary.length : 0;
   const rotatedSecondary = secondary.slice(secondaryStart).concat(secondary.slice(0,secondaryStart));
