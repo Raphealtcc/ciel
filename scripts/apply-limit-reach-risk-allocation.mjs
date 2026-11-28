@@ -12,15 +12,15 @@ function once(before, after, label) {
 }
 
 const importLine = 'import { comparePaperRiskCandidates, prioritizePaperRiskStrategies } from "../src/paper-risk-allocation.js";';
-source = source.replace(importLine + "\\n", "").replace(importLine, "");
+source = source.replace(importLine + "\n", "").replace(importLine, "");
 
 // Preserve confidence/adaptive ranking and the advisor's rotating strategy queue.
 const rankedPriority = 'const ranked = group.slice().sort((a, b) => comparePaperRiskCandidates(a, b, adaptiveStrategyPriority));';
-const rankedFair = 'const preferredLimitReach = group.find((candidate) => String(candidate.strategy || "").toUpperCase() === "LIMIT_REACH_RANGE_REVERSAL");\\n    const ranked = preferredLimitReach ? [preferredLimitReach] : group.slice().sort((a, b) => (Number(b.confidence) || 0) + adaptiveStrategyPriority(b) - ((Number(a.confidence) || 0) + adaptiveStrategyPriority(a)));';
+const rankedFair = 'const preferredLimitReach = group.find((candidate) => String(candidate.strategy || "").toUpperCase() === "LIMIT_REACH_RANGE_REVERSAL");\n    const ranked = preferredLimitReach ? [preferredLimitReach] : group.slice().sort((a, b) => (Number(b.confidence) || 0) + adaptiveStrategyPriority(b) - ((Number(a.confidence) || 0) + adaptiveStrategyPriority(a)));';
 if (source.includes(rankedPriority)) source = source.replace(rankedPriority, rankedFair);
 else if (!source.includes(rankedFair)) throw new Error("Candidate-ranking anchor missing; refusing to change allocation behavior.");
 const strategyPriority = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
-const strategyFair = 'const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];\\n  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);';
+const strategyFair = 'const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];\n  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);';
 const strategyLegacy = /const strategyReviewOrder\s*=\s*\(presentPrimaryStrategies\.includes\("LIMIT_REACH_RANGE_REVERSAL"\)\s*\?\s*\["LIMIT_REACH_RANGE_REVERSAL",\s*\.\.\.presentPrimaryStrategies\.filter\(\(strategy\)\s*=>\s*strategy\s*!==\s*"LIMIT_REACH_RANGE_REVERSAL"\)\]\s*:\s*presentPrimaryStrategies\)\.concat\(rotatedSecondaryStrategies\);/;
 if (source.includes(strategyPriority)) source = source.replace(strategyPriority, strategyFair);
 else if (strategyLegacy.test(source)) source = source.replace(strategyLegacy, strategyFair);
