@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const workerPath = "reconstructed/patched-worker.js";
 let source = await readFile(workerPath, "utf8");
-const strategyFair = 'const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];\\n  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);';
+const strategyFair = 'const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];\n  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);';
 const strategyNeutral = 'const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies);';
 const strategyPrioritized = 'const strategyReviewOrder = prioritizePaperRiskStrategies(presentPrimaryStrategies).concat(rotatedSecondaryStrategies);';
 const legacyStrategyOrderStart = 'const strategyReviewOrder = (presentPrimaryStrategies.includes("LIMIT_REACH_RANGE_REVERSAL")';
