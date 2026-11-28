@@ -68,6 +68,23 @@ assert.ok(minuteShort.zones.support.level <= 99.7, "outer repeated support must 
 assert.equal(minuteShort.targetSource, "OPPOSING_REPEATED_RANGE_EDGE");
 assert.equal(minuteShortDiagnostics.length, 0);
 
+const expectedHistoricalProfiles = [
+  ["BTC", 74, 0.20000], ["ETH", 75, 0.22855], ["SOL", 78, 0.25270],
+  ["XRP", 78, 0.23800], ["AAVE", 83, 0.33355], ["HYPE", 88, 0.35945],
+];
+for (const [symbol, holdMinutes, minimumTargetPct] of expectedHistoricalProfiles) {
+  const diagnostics = [];
+  const setup = analyzeLimitReach(symbol, fixture5m("SHORT"), now, diagnostics, fixture1m("SHORT"));
+  assert.ok(setup, symbol + " should retain a valid profiled five-minute range setup");
+  assert.equal(setup.side, "SHORT");
+  assert.equal(setup.holdMinutes, holdMinutes);
+  assert.ok(setup.targetPct >= minimumTargetPct);
+  assert.equal(setup.zoneTimeframe, "5m");
+  assert.equal(setup.historicalProfile.observationWindowDays, 7);
+  assert.equal(diagnostics.length, 0);
+}
+
+
 // Entry edge can have stronger evidence than its opposing target edge.
 const sparseTargetDiagnostics = [];
 const sparseTarget = analyzeLimitReach("ETH", fixture5m("SHORT", 2), now, sparseTargetDiagnostics, fixture1m("SHORT", false, 2));
@@ -220,10 +237,11 @@ assert.equal(analyzeLimitReach("ETH",stale5m,now,stale5mDiagnostics),null,
 
 const staleFiveFreshMinuteDiagnostics = [];
 const staleFiveFreshMinute = analyzeLimitReach("DOGE", stale5m, now, staleFiveFreshMinuteDiagnostics, fixture1m("SHORT"));
-assert.ok(staleFiveFreshMinute, "fresh 1m range history should remain actionable when the 5m context has gone stale");
-assert.equal(staleFiveFreshMinute.entryTimeframe, "1m");
-assert.equal(staleFiveFreshMinute.zoneTimeframe, "1m", "1m structure is used only when 5m context is stale");
-assert.equal(staleFiveFreshMinuteDiagnostics.length, 0);
+assert.equal(staleFiveFreshMinute, null,
+  "a fresh 1m-only range still cannot bypass the minimum 1.45R requirement");
+assert.equal(staleFiveFreshMinuteDiagnostics.at(-1)?.reason, "LIMIT_REACH_RANGE_TRADE_NOT_WORTH_TAKING");
+assert.equal(staleFiveFreshMinuteDiagnostics.at(-1)?.entryTimeframe, "1m",
+  "the 1m-only structure reached entry validation but was rejected for insufficient reward-to-risk");
 
 const staleFiveShortMinute = fixture1m("SHORT").slice(-120);
 const staleFiveShortMinuteDiagnostics = [];
