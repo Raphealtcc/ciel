@@ -20,7 +20,8 @@ const required = [
   'const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];',
   "const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset)",
   "const strategyCandidateQueues = new Map()",
-  "const strategyReviewOrder = presentPrimaryStrategies.concat(rotatedSecondaryStrategies)",
+  `const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];`,
+  `const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies.filter((strategy) => strategy !== "LIMIT_REACH_RANGE_REVERSAL"), rotatedSecondaryStrategies);`,
   "while (strategyQueuesRemain)",
   "strategyFairProcessingOrder.push(queue.shift())",
   "candidates.splice(0, candidates.length, ...strategyFairProcessingOrder)"
@@ -33,6 +34,7 @@ for (const item of required) {
 if (!source.includes("async function runAdvisorCycle(")) {
   throw new Error("Shared advisor candidate-generation pipeline is missing.");
 }
+if (!source.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];')) throw new Error("Limit Reach first-slot priority is missing.");
 if (source.includes("coreMarketSet") || source.includes("preferredGroup") ||
     source.includes("priorityStrategyRank") || source.includes("profile?.bySymbol?.[symbol]") ||
     source.includes("profile?.bySymbolStrategy?.[symbol")) {
