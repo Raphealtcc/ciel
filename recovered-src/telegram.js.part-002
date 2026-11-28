@@ -101,9 +101,10 @@ async function handleTelegramWebhook(request, env) {
   try {
     await handleCommand(env, text);
   } catch (error) {
-    console.error("Telegram command failed: " + String(error).slice(0, 500));
+    const errorDetail = String(error?.message || error).slice(0, 240);
+    console.error("Telegram command failed: " + errorDetail);
     try {
-      await sendTelegram(env, "\u26A0\uFE0F Ciel could not complete that command. Check Worker logs and the D1 migration.");
+      await sendTelegram(env, "⚠️ Ciel command failed: " + errorDetail);
     } catch {
     }
   }

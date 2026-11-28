@@ -9,7 +9,6 @@ function assertReadDatabase(env) {
 }
 function assertWriteDatabase(env) {
   assertReadDatabase(env);
-  if (typeof env.DB.batch !== "function") throw new Error("TRADING_CONTROL_D1_BATCH_UNAVAILABLE");
 }
 async function readControlCache(env, key) {
   if (typeof env?.CIEL_STATE?.get !== "function") return null;
@@ -70,10 +69,18 @@ export async function writeTradingControls(env, entries, now = Date.now()) {
       "ON CONFLICT(control_key) DO UPDATE SET control_value = excluded.control_value, updated_at_ms = excluded.updated_at_ms"
     ).bind(key, String(enabled), now);
   });
-  const results = await env.DB.batch(statements);
-  if (!Array.isArray(results) || results.length !== statements.length ||
-      results.some((result) => result?.success === false || result?.error)) {
-    throw new Error("TRADING_CONTROL_D1_WRITE_FAILED");
+  let results;
+  if (statements.length === 1 && typeof statements[0]?.run === "function") {
+    const result = await statements[0].run();
+    if (result?.success === false || result?.error) throw new Error("TRADING_CONTROL_D1_WRITE_FAILED");
+    results = [result];
+  } else {
+    if (typeof env.DB.batch !== "function") throw new Error("TRADING_CONTROL_D1_BATCH_UNAVAILABLE");
+    results = await env.DB.batch(statements);
+    if (!Array.isArray(results) || results.length !== statements.length ||
+        results.some((result) => result?.success === false || result?.error)) {
+      throw new Error("TRADING_CONTROL_D1_WRITE_FAILED");
+    }
   }
   await Promise.all(entries.map(([key, enabled]) => writeControlCache(env, key, String(enabled), now)));
   return results;

@@ -10,7 +10,8 @@ const env = {
   DB: {
     prepare(sql) {
       return { sql, values: [], bind(...values) { this.values = values; return this; },
-        async first() { calls.push({ kind: "first", sql: this.sql, values: this.values }); return this.values[0] === "missing" ? null : { control_value: "true" }; } };
+        async first() { calls.push({ kind: "first", sql: this.sql, values: this.values }); return this.values[0] === "missing" ? null : { control_value: "true" }; },
+        async run() { calls.push({ kind: "run", sql: this.sql, values: this.values }); return { success: true }; } };
     },
     async batch(statements) { calls.push({ kind: "batch", count: statements.length, statements }); return statements.map(() => ({ success: true })); },
   },
@@ -21,12 +22,14 @@ assert.equal(calls[0].values[0], "ciel:control:live-enabled");
 assert.equal(await readTradingControl(env, "ciel:control:live-enabled", null), "true", "fresh KV control cache should avoid another D1 read");
 assert.equal(calls.filter((call) => call.kind === "first").length, 1);
 assert.equal(await readTradingControl(env, "missing", "false"), "false", "missing D1 row must honor the safe fallback");
+assert.deepEqual(await writeTradingControls(env, [["ciel:control:paper-enabled", true]]), [{ success: true }]);
+assert.equal(calls.at(-1).kind, "run", "single control updates must use D1 run(), not batch()");
 assert.deepEqual(await writeTradingControls(env, [["ciel:control:live-enabled", true], ["ciel:control:live-entry-enabled", false]]), [{ success: true }, { success: true }]);
 assert.equal(calls.at(-1).kind, "batch");
 assert.equal(calls.at(-1).count, 2);
 assert.equal(await readTradingControl(env, "ciel:control:live-entry-enabled", "true"), "false", "successful D1 writes must update the KV control cache");
 await assert.rejects(() => writeTradingControls(env, [["ciel:control:unknown", true]]), /TRADING_CONTROL_UPDATE_INVALID/);
-await assert.rejects(() => writeTradingControls({ DB: { prepare() {} } }, [["ciel:control:paper-enabled", true]]), /TRADING_CONTROL_D1_BATCH_UNAVAILABLE/);
+await assert.rejects(() => writeTradingControls({ DB: { prepare() { return { bind() { return this; } }; } } }, [["ciel:control:paper-enabled", true]]), /TRADING_CONTROL_D1_BATCH_UNAVAILABLE/);
 assert.equal(await readTradingControl({}, "ciel:control:live-enabled", "false"), "false", "missing D1 binding must return the safe fallback instead of aborting the advisor");
 const staleCache = new Map([["ciel:control-cache:v1:ciel:control:paper-enabled", JSON.stringify({ value: "true", cachedAt: Date.now() - 60 * 60 * 1e3 })]]);
 const unavailableEnv = {
