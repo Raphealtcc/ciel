@@ -20,6 +20,12 @@ assert.ok(source.includes('"LIMIT_REACH_CURRENT_EDGE_REJECTION"'),
   "the quality scorer's current-edge evidence must match the candidate's actual confirmation");
 assert.ok(source.includes("const shortRejection = Boolean(") && source.includes("const longRejection = Boolean("),
   "both short resistance rejection and long support rejection must be explicitly validated");
+
+assert.ok(source.includes("edgeRejectionConfirmed: Boolean(rejectionCandle)"),
+  "the candidate must carry explicit proof that the edge rejection passed");
+assert.ok(source.includes("candidate?.edgeRejectionConfirmed === true"),
+  "signal-quality scoring must consume the analyzer's verified edge-rejection flag");
+
 assert.ok(!source.includes("LIMIT_REACH_LIVE_PRICE_RANGE_POSITION_20_80"),
   "the old range-position-only score must not bypass the current-edge confirmation");
 assert.ok(!source.includes("const touchedResistance = false"),
