@@ -21,7 +21,7 @@ const required = [
   "const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset)",
   "const strategyCandidateQueues = new Map()",
   `const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];`,
-  `const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies.filter((strategy) => strategy !== "LIMIT_REACH_RANGE_REVERSAL"), rotatedSecondaryStrategies);`,
+  `const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);`,
   "while (strategyQueuesRemain)",
   "strategyFairProcessingOrder.push(queue.shift())",
   "candidates.splice(0, candidates.length, ...strategyFairProcessingOrder)"
