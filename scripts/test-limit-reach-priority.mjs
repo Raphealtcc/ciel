@@ -7,7 +7,7 @@ assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostic
   worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") ||
   worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
 assert.ok(worker.includes("function adaptiveStrategyPriority(_candidate)") && worker.includes("return 0;"),
-  "Limit Reach has no hidden strategy-score bonus; its first review slot is explicit");
+  "the general strategy score remains neutral; Limit Reach priority is controlled by the explicit first-slot queue");
 assert.ok(worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)"));
 assert.ok(worker.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];'), "Limit Reach must be first in each fair review round when present");
 assert.ok(worker.includes("const strategyCandidateQueues = /* @__PURE__ */ new Map();") ||
