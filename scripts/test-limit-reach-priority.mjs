@@ -6,10 +6,12 @@ assert.ok(worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostic
   worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics, candles.one)") ||
   worker.includes("analyzeLimitReach(sym,candles.five,now,scanDiagnostics)") ||
   worker.includes("analyzeLimitReach(sym, candles.five, now, scanDiagnostics)"));
-assert.ok(worker.includes('if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0;'), "Limit Reach remains eligible but receives no ranking bonus");
+assert.ok(worker.includes("function adaptiveStrategyPriority(_candidate)") && worker.includes("return 0;"),
+  "Limit Reach has no hidden strategy-score bonus; its first review slot is explicit");
 assert.ok(worker.includes("const rotatedSymbols = symbols.slice(symbolRotationOffset)"));
 assert.ok(worker.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];'), "Limit Reach must be first in each fair review round when present");
-assert.ok(worker.includes("const strategyCandidateQueues = new Map()"));
+assert.ok(worker.includes("const strategyCandidateQueues = /* @__PURE__ */ new Map();") ||
+  worker.includes("const strategyCandidateQueues = new Map()"));
 assert.ok(worker.includes("while (strategyQueuesRemain)"));
 assert.ok(worker.includes("strategyFairProcessingOrder.push(queue.shift())"));
 assert.ok(!worker.includes("limitReachPriority"));
@@ -31,7 +33,7 @@ const analyzerStart = worker.indexOf("function analyzeTrendPullbackEntry");
 const analyzerEnd = worker.indexOf('__name(analyzeTrendPullbackEntry', analyzerStart);
 assert.ok(analyzerStart>=0 && analyzerEnd>analyzerStart);
 const pull = worker.slice(analyzerStart,analyzerEnd).replace(/\s+/g,"");
-assert.ok(pull.includes("Math.max(averageVolume*0.35,touchAverageVolume*1.10)"));
+assert.ok(pull.includes("Math.max(averageVolume*0.35,touchAverageVolume*1.1)"));
 assert.ok(pull.includes("latest.c>previous.h") && pull.includes("latest.c<previous.l"));
 assert.ok(pull.includes("latest.c-fast1<=atr*2.0") && pull.includes("fast1-latest.c<=atr*2.0"));
 console.log("PASS: Limit Reach remains eligible on all enabled markets; market rotations contain no token preferences.");

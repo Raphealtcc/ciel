@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const source = await readFile("reconstructed/patched-worker.js", "utf8");
-assert.ok(source.includes('const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"]'));
+assert.ok(source.includes('const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWEEP_RECLAIM", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL", "5M_TREND+1M_PULLBACK+RECLAIM"];'));
 assert.ok(source.includes("rotatedPrimaryStrategies"));
-assert.ok(source.includes("const strategyCandidateQueues = new Map()"));
+assert.ok(source.includes("const strategyCandidateQueues = /* @__PURE__ */ new Map();") ||
+  source.includes("const strategyCandidateQueues = new Map()"));
 assert.ok(source.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];'));
 assert.ok(source.includes("const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies)"));
 assert.ok(source.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL")'), "Limit Reach must receive first review when it has candidates");
@@ -63,8 +64,9 @@ assert.deepEqual(fairReviewOrder(["5M_TREND+1M_PULLBACK+RECLAIM"],0),[
   "5M_TREND+1M_PULLBACK+RECLAIM:first","5M_TREND+1M_PULLBACK+RECLAIM:second"
 ]);
 
-assert.match(source, /var CYCLE = 1\s*\*\s*60e3;/, "advisor scan cadence remains one minute");
-assert.ok(source.includes("Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30 ) * 6e4);"), "trend review cooldown remains capped at 30 minutes");
+assert.match(source, /var CYCLE = 1\s*\*\s*6e4;/, "advisor scan cadence remains one minute");
+assert.ok(source.includes("Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30) * 6e4);"),
+  "trend review cooldown remains capped at 30 minutes");
 assert.ok(source.includes("async function runAdvisorCycle("),
   "the shared advisor candidate-generation pipeline must remain available");
 
