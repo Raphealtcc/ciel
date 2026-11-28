@@ -47,8 +47,11 @@ assert.ok(worker.includes('const limitReachFirst = strategyCandidateQueues.has("
   "Limit Reach receives the first strategy review slot when it has candidates");
 assert.ok(worker.includes("const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies)"),
   "the priority slot survives paper risk allocation");
-assert.ok(/const\\s*preferredLimitReach\\s*=\\s*group\\.find\\(candidate\\s*=>\\s*String\\(candidate\\.strategy\\s*\\|\\|\\s*""\\)\\.toUpperCase\\(\\)\\s*===\\s*"LIMIT_REACH_RANGE_REVERSAL"\\)/.test(worker),
-  "same-symbol selection explicitly prefers Limit Reach independent of competing confidence");
+assert.ok(
+  worker.includes('const preferredLimitReach=group.find(candidate=>String(candidate.strategy||"").toUpperCase()==="LIMIT_REACH_RANGE_REVERSAL")') ||
+  worker.includes('const preferredLimitReach = group.find((candidate) => String(candidate.strategy || "").toUpperCase() === "LIMIT_REACH_RANGE_REVERSAL")'),
+  "same-symbol selection explicitly prefers Limit Reach independent of competing confidence"
+);
 assert.ok(worker.includes("LIMIT_REACH_PRIORITY_RISK_REJECTED_DIRECTION_LOCK"),
   "risk rejection must not flip into an opposite-side setup");
 assert.ok(worker.includes("SUPPRESSED_BY_LIMIT_REACH_DIRECTION_LOCK"),
