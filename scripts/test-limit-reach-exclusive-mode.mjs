@@ -13,6 +13,18 @@ assert.ok(source.includes("const strategyReviewOrder = limitReachFirst.concat(pr
   "other primary and secondary strategies must stay in the rotating review order");
 assert.ok(source.includes("candidates.splice(0, candidates.length, ...strategyFairProcessingOrder)"),
   "the complete fair queue must be handed to candidate review");
+
+assert.ok(source.includes("LIMIT_REACH_NO_CONFIRMED_EDGE_REJECTION"),
+  "Limit Reach must require an actual wick/close rejection at a recent range edge");
+assert.ok(source.includes('"LIMIT_REACH_CURRENT_EDGE_REJECTION"'),
+  "the quality scorer's current-edge evidence must match the candidate's actual confirmation");
+assert.ok(source.includes("const shortRejection = Boolean(") && source.includes("const longRejection = Boolean("),
+  "both short resistance rejection and long support rejection must be explicitly validated");
+assert.ok(!source.includes("LIMIT_REACH_LIVE_PRICE_RANGE_POSITION_20_80"),
+  "the old range-position-only score must not bypass the current-edge confirmation");
+assert.ok(!source.includes("const touchedResistance = false"),
+  "edge-touch evidence must not be hard-coded false");
+
 assert.ok(!source.includes("strategyFairProcessingOrder.filter((candidate) => String(candidate?.strategy || \"\").toUpperCase() === \"LIMIT_REACH_RANGE_REVERSAL\")"),
   "the final review queue must not be restricted to Limit Reach");
 
