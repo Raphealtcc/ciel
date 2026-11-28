@@ -10,7 +10,7 @@ const HISTORICAL_RANGE_PROFILES = Object.freeze({
   HYPE: { averageIntervalMinutes: 35.02, medianIntervalMinutes: 25, medianFullSwingPct: 1.027 },
 });
 
-function normalizeCandles(rows, now) {
+function normalizeCandles(rows, now, maxBars = 288) {
   const byClose = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
     const candle = {
@@ -27,7 +27,7 @@ function normalizeCandles(rows, now) {
     if (candle.high < Math.max(candle.open, candle.close) || candle.low > Math.min(candle.open, candle.close) || candle.high < candle.low) continue;
     byClose.set(candle.closeAt, candle);
   }
-  return [...byClose.values()].sort((a, b) => a.closeAt - b.closeAt).slice(-288);
+  return [...byClose.values()].sort((a, b) => a.closeAt - b.closeAt).slice(-Math.max(1, Math.floor(Number(maxBars) || 288)));
 }
 
 function average(values) {
@@ -305,7 +305,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
 
   const marketSymbol = String(symbol || "").toUpperCase();
   const historicalProfile = HISTORICAL_RANGE_PROFILES[marketSymbol] || null;
-  const candles = normalizeCandles(rows, Number(now));
+  const candles = normalizeCandles(rows, Number(now), historicalProfile ? 2016 : 288);
   const oneCandles = normalizeCandles(entryRows, Number(now)).slice(-240);
   const lastOne = oneCandles[oneCandles.length - 1] || null;
   const oneAgeMs = lastOne ? Number(now) - lastOne.closeAt : Infinity;
@@ -348,7 +348,7 @@ export function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = 
         minTolerancePct: 0.0010,
         maxTolerancePct: 0.005,
         minSeparationBars: 6,
-        maxRecencyBars: 288,
+        maxRecencyBars: historicalProfile ? 2016 : 288,
         maxDistancePct: 0.05,
         minimumReactions: 2,
         pivotLeftBars: historicalProfile ? 3 : 2,
