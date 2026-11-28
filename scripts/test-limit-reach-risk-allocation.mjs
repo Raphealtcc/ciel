@@ -7,7 +7,7 @@ import {
 
 const trend = { symbol: "TRX", strategy: "1H_TREND+5M_PULLBACK+RECLAIM", confidence: 0.99 };
 const limitReach = { symbol: "SOL", strategy: "LIMIT_REACH_RANGE_REVERSAL", confidence: 0.79 };
-const strongerShortTerm = { symbol: "BTC", strategy: "5M_TREND+1M_PULLBACK+RECLAIM", confidence: 0.95 };
+const strongerShortTerm = { symbol: "TRX", strategy: "5M_TREND+1M_PULLBACK+RECLAIM", confidence: 0.95 };
 
 assert.ok(comparePaperRiskCandidates(trend, limitReach, () => 0.1) < 0,
   "a higher-scored non-Limit-Reach candidate must not be demoted by strategy identity");
@@ -47,7 +47,7 @@ assert.ok(worker.includes('const limitReachFirst = strategyCandidateQueues.has("
   "Limit Reach receives the first strategy review slot when it has candidates");
 assert.ok(worker.includes("const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies)"),
   "the priority slot survives paper risk allocation");
-assert.ok(worker.includes('const preferredLimitReach = group.find((candidate) => String(candidate.strategy || "").toUpperCase() === "LIMIT_REACH_RANGE_REVERSAL")'),
+assert.ok(/const\\s*preferredLimitReach\\s*=\\s*group\\.find\\(candidate\\s*=>\\s*String\\(candidate\\.strategy\\s*\\|\\|\\s*""\\)\\.toUpperCase\\(\\)\\s*===\\s*"LIMIT_REACH_RANGE_REVERSAL"\\)/.test(worker),
   "same-symbol selection explicitly prefers Limit Reach independent of competing confidence");
 assert.ok(worker.includes("LIMIT_REACH_PRIORITY_RISK_REJECTED_DIRECTION_LOCK"),
   "risk rejection must not flip into an opposite-side setup");
