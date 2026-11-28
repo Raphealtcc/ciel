@@ -7,7 +7,7 @@ import {
 
 const trend = { symbol: "TRX", strategy: "1H_TREND+5M_PULLBACK+RECLAIM", confidence: 0.99 };
 const limitReach = { symbol: "SOL", strategy: "LIMIT_REACH_RANGE_REVERSAL", confidence: 0.79 };
-const strongerShortTerm = { symbol: "TRX", strategy: "5M_TREND+1M_PULLBACK+RECLAIM", confidence: 0.95 };
+const strongerShortTerm = { symbol: "TRX", strategy: "5M_TREND+1M_PULLBACK+RECLAIM", confidence: 0.99 };
 
 assert.ok(comparePaperRiskCandidates(trend, limitReach, () => 0.1) < 0,
   "a higher-scored non-Limit-Reach candidate must not be demoted by strategy identity");
