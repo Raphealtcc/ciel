@@ -6,7 +6,7 @@ assert.ok(source.includes('const primaryStrategyOrder = ["MULTI_MARKET_LEVEL_SWE
 assert.ok(source.includes("rotatedPrimaryStrategies"));
 assert.ok(source.includes("const strategyCandidateQueues = new Map()"));
 assert.ok(source.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];'));
-assert.ok(source.includes("const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies.filter((strategy) => strategy !== \"LIMIT_REACH_RANGE_REVERSAL\"), rotatedSecondaryStrategies)"));
+assert.ok(source.includes("const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies)"));
 assert.ok(source.includes('const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL")'), "Limit Reach must receive first review when it has candidates");
 assert.ok(source.includes("while (strategyQueuesRemain)"));
 assert.ok(source.includes("strategyFairProcessingOrder.push(queue.shift())"));
