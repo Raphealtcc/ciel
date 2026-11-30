@@ -50,12 +50,23 @@ export function shouldSuppressRecentPaperReentry({
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= cooldownMs) {
     return { suppress: false, reason: "REENTRY_COOLDOWN_EXPIRED", ageMs };
   }
+
   if (strategy.includes("LIMIT_REACH")) {
     const rejectionAtMs = Number(candidate?.rejectionAtMs);
     const closedAtMs = Number(recentLoss.closedAtMs);
-    if (Number.isFinite(rejectionAtMs) && rejectionAtMs > closedAtMs && rejectionAtMs <= timestamp) {
-      return { suppress:false, reason:"PAPER_LIMIT_REACH_NEW_REJECTION_AFTER_LOSS",
-        ageMs, rejectionAtMs, priorCloseAtMs:closedAtMs };
+    const recentConfirmedRejection =
+      candidate?.edgeRejectionConfirmed === true &&
+      Number.isFinite(rejectionAtMs) &&
+      rejectionAtMs > timestamp - 5 * 60_000 &&
+      rejectionAtMs <= timestamp;
+    if (recentConfirmedRejection) {
+      return {
+        suppress: false,
+        reason: "PAPER_LIMIT_REACH_RECENT_CONFIRMED_REJECTION",
+        ageMs,
+        rejectionAtMs,
+        priorCloseAtMs: closedAtMs,
+      };
     }
   }
 
