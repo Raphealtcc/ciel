@@ -5,7 +5,7 @@
   // Durable Object classes are declared with `exports` (SQLite); do not add a parallel migrations array.
   // Qwen/Groq usage budgeting reuses the existing AI binding and CIEL_STATE KV; no extra namespace or cron is needed.
   "name": "ciel2",
-  "main": "reconstructed/patched-worker.js",
+  "main": "production/ciel2.worker.js",
   "compatibility_date": "2026-09-08",
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,

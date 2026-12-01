@@ -1,5 +1,20 @@
 # CIEL
 
+## Current production sync (2026-12-01)
+
+The authoritative deployed CIEL2 Worker bundle is stored at `production/ciel2.worker.js`. Wrangler's `main` entrypoint points to this exact snapshot. It was read from the active Cloudflare Worker after deployment and is byte-for-byte the deployed JavaScript module.
+
+- Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
+- Production build marker: `ciel2-limitreach-intraday-repeated-level-v2`
+- Cloudflare deployment: `b6247883-1adf-424b-9b8b-0d444b1e3066`
+- Version: `08192340-f708-40d9-8eb8-88484f835664`
+- Bundle bytes: `1700593`
+- SHA-256: `5626d77a7cf9ad6081d532d2367d2e7fd5298df76591f039e52feb07a2c638ed`
+- Trading mode: paper enabled; live trading and live entries disabled by D1 control flags.
+- Existing D1 and KV bindings remain pointed at the isolated paper/staging resources. Runtime secrets are not stored in this repository.
+
+The older recovery and staging notes below describe historical repository work and must not be treated as the current deployed Worker state. The `reconstructed/` and patch-script workflow remains historical test/recovery material; do not use it to overwrite the production snapshot without first updating it to match the active Worker.
+
 Hyperliquid market monitoring, technical setup detection, local statistical forecasting, Gemini market-context review, Telegram trade cards, manual position tracking, and automatic paper trading on Cloudflare Workers.
 
 - Live Worker: https://ciel.leno3z4rrrri.workers.dev
