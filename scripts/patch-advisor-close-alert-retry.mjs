@@ -73,6 +73,24 @@ if (!source.includes(leverupMarker)) {
 }
 
 
+const paperCloseStopFormatMarker = "CIEL_PAPER_CLOSE_STOP_FORMAT_SAFE_V1";
+if (!source.includes(paperCloseStopFormatMarker)) {
+  const before = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + fmt(t.exitDiagnostics.stopPrice) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%");';
+  const after = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + (t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%"); /* ' + paperCloseStopFormatMarker + ' */';
+  const count = source.split(before).length - 1;
+  if (count !== 1) throw new Error("Expected one paper close notification stop-price formatter; found " + count);
+  source = source.replace(before, after);
+  console.log("Fixed paper close notification to read stopPriceAtClose and safely render missing stops as n/a.");
+} else {
+  const start = source.indexOf("async function managePaperTrades(");
+  const end = source.indexOf("__name(managePaperTrades", start);
+  const body = start >= 0 && end > start ? source.slice(start, end) : "";
+  if (!body.includes(paperCloseStopFormatMarker) || body.includes("fmt(t.exitDiagnostics.stopPrice)")) {
+    throw new Error("Paper close notification formatter marker exists but stale stop-price access remains.");
+  }
+  console.log("Paper close notification stop-price formatter patch already present.");
+}
+
 const telegramCallbackScopeMarker = "CIEL_TELEGRAM_CALLBACK_MONUSD_SCOPE_V1";
 if (!source.includes(telegramCallbackScopeMarker)) {
   const callbackStart = source.indexOf("async function handleAdvisorCallback(");
@@ -104,6 +122,7 @@ if (!source.includes(telegramCallbackScopeMarker)) {
   console.log("Telegram callback MON/USD function-scope repair already present.");
 }
 
+  paperCloseStopFormat: (() => { const start=source.indexOf("async function managePaperTrades("); const end=source.indexOf("__name(managePaperTrades",start); if(start<0||end<0)return false; const body=source.slice(start,end); return body.includes(paperCloseStopFormatMarker) && body.includes('t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)') && !body.includes("fmt(t.exitDiagnostics.stopPrice)"); })(),
 const post = {
   telegramCallbackScopeMarker: source.includes(telegramCallbackScopeMarker),
   callbackQuoteCount: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return 0; const cb=source.slice(start,end); return (cb.match(/const\s+monUsdPrice\s*=\s*Number\(prices\.MON\)/g) || []).length; })(),
@@ -117,7 +136,7 @@ const post = {
   managerCallCount: (source.match(/await manageOpenPositions\(env, prices, now, lastTickAt, env\.CIEL_STATE\);/g) || []).length
 };
 console.log("POSTCONDITION " + JSON.stringify(post));
-if (!post.retryMarker || !post.managerMarker || !post.guardMarker || !post.leverupMarker || !post.telegramCallbackScopeMarker || post.callbackQuoteCount !== 1 || !post.callbackFunctionScope || post.retryErrorCount !== 1 || post.managerCallCount !== 1) {
+if (!post.retryMarker || !post.managerMarker || !post.guardMarker || !post.leverupMarker || !post.paperCloseStopFormat || !post.telegramCallbackScopeMarker || post.callbackQuoteCount !== 1 || !post.callbackFunctionScope || post.retryErrorCount !== 1 || post.managerCallCount !== 1) {
   throw new Error("Advisor close-alert retry/manager patch postcondition failed.");
 }
 
