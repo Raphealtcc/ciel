@@ -2,20 +2,17 @@ import { readFile, writeFile } from "node:fs/promises";
 
 const file = "production/ciel2.worker.js";
 let source = await readFile(file, "utf8");
-const marker = "ciel:advisor:exit-alert-sent:v1:";
+const retryMarker = "ciel:advisor:exit-alert-sent:v1:";
+const managerMarker = "CIEL_ADVISOR_POSITION_MANAGER_CALL_V1";
 
-if (source.includes(marker)) {
-  const hasRetry = /if\s*\(\s*p\.status\s*===\s*["']EXIT_ALERTED["']\s*\)\s*\{/.test(source);
-  if (!hasRetry) throw new Error("Close-alert retry marker exists but retry branch is missing.");
-  console.log("Advisor close-alert retry patch already present.");
-} else {
+if (!source.includes(retryMarker)) {
   const skipPattern = /if\s*\(\s*p\.status\s*===\s*["']EXIT_ALERTED["']\s*\)\s*continue\s*;/g;
   const skips = [...source.matchAll(skipPattern)];
   if (skips.length !== 1) {
     throw new Error("Expected exactly one EXIT_ALERTED skip branch in production bundle; found " + skips.length);
   }
 
-  const retryBranch = `if(p.status==="EXIT_ALERTED"){const sentKey="ciel:advisor:exit-alert-sent:v1:"+String(p.id);const sent=storage?await storage.get(sentKey):null;const alertAt=Number(p.closed_at_ms||p.updated_at_ms||0);if(!sent&&alertAt>0&&now-alertAt<=86400000){const retryExitPrice=Number(p.exit_price)>0?Number(p.exit_price):current;const retryMonPrice=Number(p.exit_mon_usd)>0?Number(p.exit_mon_usd):Number(prices.MON);const retryValue=pnlFor(p,retryExitPrice,retryMonPrice);const retryReason=String(p.exit_reason||"Exit alert threshold reached.");try{await notify(env,closeMessage(p,retryValue,retryReason,retryExitPrice),[[{text:"✅ I'VE CLOSED IT — STOP TRACKING",callback_data:"close:"+p.id}]]);if(storage)await storage.put(sentKey,String(now),{expirationTtl:2592000}).catch(()=>void 0);}catch(error){console.error("Close alert retry failed: "+String(error).slice(0,250));}}continue;}`;
+  const retryBranch = `if(p.status==="EXIT_ALERTED"){const sentKey="ciel:advisor:exit-alert-sent:v1:"+String(p.id);const sent=env.CIEL_STATE?await env.CIEL_STATE.get(sentKey).catch(()=>null):null;const alertAt=Number(p.closed_at_ms||p.updated_at_ms||0);if(!sent&&alertAt>0&&now-alertAt<=86400000){const retryExitPrice=Number(p.exit_price)>0?Number(p.exit_price):current;const retryMonPrice=Number(p.exit_mon_usd)>0?Number(p.exit_mon_usd):Number(prices.MON);const retryValue=pnlFor(p,retryExitPrice,retryMonPrice);const retryReason=String(p.exit_reason||"Exit alert threshold reached.");try{await notify(env,closeMessage(p,retryValue,retryReason,retryExitPrice),[[{text:"✅ I'VE CLOSED IT — STOP TRACKING",callback_data:"close:"+p.id}]]);if(env.CIEL_STATE)await env.CIEL_STATE.put(sentKey,String(now),{expirationTtl:2592000}).catch(()=>void 0);}catch(error){console.error("Close alert retry failed: "+String(error).slice(0,250));}}continue;}`;
   source = source.replace(skipPattern, retryBranch);
 
   const sendPattern = /await\s+notify\(env,\s*closeMessage\(p,\s*value,\s*reason,\s*current\)/;
@@ -26,19 +23,41 @@ if (source.includes(marker)) {
     throw new Error("Could not find the close-alert delivery catch handler.");
   }
   source = source.slice(0, catchAt) +
-    '.then(async()=>{if(storage)await storage.put("ciel:advisor:exit-alert-sent:v1:"+String(p.id),String(now),{expirationTtl:2592000}).catch(()=>void 0);}).catch(' +
+    '.then(async()=>{if(env.CIEL_STATE)await env.CIEL_STATE.put("ciel:advisor:exit-alert-sent:v1:"+String(p.id),String(now),{expirationTtl:2592000}).catch(()=>void 0);}).catch(' +
     source.slice(catchAt + ".catch(".length);
-
-  if (!source.includes(marker) || !/Close alert retry failed/.test(source)) {
-    throw new Error("Close-alert retry patch verification failed.");
+  console.log("Patched advisor close-alert retry and success marker.");
+} else {
+  if (!/Close alert retry failed/.test(source)) {
+    throw new Error("Close-alert retry marker exists but retry code is missing.");
   }
-  await writeFile(file, source);
-  console.log("Patched advisor close notifications: failed sends retry for up to 24 hours; successful delivery is marked in CIEL_STATE.");
+  console.log("Advisor close-alert retry patch already present.");
 }
 
-const retryCount = (source.match(/Close alert retry failed/g) || []).length;
-const sentBranchCount = (source.match(/ciel:advisor:exit-alert-sent:v1:/g) || []).length;
-if (retryCount !== 1 || sentBranchCount < 2) {
-  throw new Error("Close-alert retry patch postcondition failed.");
+if (!source.includes(managerMarker)) {
+  const existingManagerCall = /await\s+manageOpenPositions\(\s*env,\s*prices,\s*now,\s*lastTickAt,\s*paperStorage\s*\)\s*;/;
+  const existing = [...source.matchAll(existingManagerCall)];
+  if (existing.length > 1) throw new Error("Multiple advisor position-manager calls found; refusing to add another.");
+  if (existing.length === 1) {
+    const index = existing[0].index;
+    source = source.slice(0, index) + "/* " + managerMarker + " */" + source.slice(index);
+  } else {
+    const freshGate = /(if\s*\(\s*now\s*-\s*lastTickAt\s*>\s*MAX_AGE\s*\|\|\s*!\(\s*prices\.MON\s*>\s*0\s*\)\s*\)\s*return\s*;)(?=\s*const\s+slot\s*=\s*Math\.floor\(now\s*\/\s*CYCLE\))/g;
+    const gates = [...source.matchAll(freshGate)];
+    if (gates.length !== 1) {
+      throw new Error("Expected one fresh-market gate at the start of runAdvisorCycle; found " + gates.length);
+    }
+    source = source.replace(freshGate, '$1\n/* ' + managerMarker + ' */\nawait manageOpenPositions(env, prices, now, lastTickAt, paperStorage);');
+  }
+  console.log("Connected manageOpenPositions to each fresh advisor cycle.");
+} else {
+  console.log("Advisor position-manager invocation already present.");
 }
-console.log("Verified advisor close-alert retry patch.");
+
+if (!source.includes(retryMarker) || !source.includes(managerMarker) ||
+    (source.match(/Close alert retry failed/g) || []).length !== 1 ||
+    (source.match(/await manageOpenPositions\(env, prices, now, lastTickAt, paperStorage\);/g) || []).length !== 1) {
+  throw new Error("Advisor close-alert retry/manager patch postcondition failed.");
+}
+
+await writeFile(file, source);
+console.log("Verified advisor close alerts retry failed deliveries for 24 hours and the position manager runs on fresh advisor cycles.");
