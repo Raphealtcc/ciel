@@ -7,6 +7,11 @@ assert.match(source,/features\.stopPct\?\?event\.stop_pct/);
 assert.match(source,/trade\.initialStopPct,initialTargetPct:trade\.initialTargetPct/);
 assert.match(source,/validationNow - rejectionAtMs <= rejectionMaxAgeMs/);
 assert.match(source,/entryTimeframe: candidate\.entryTimeframe \|\| "1m"/);
+assert.ok(source.includes("CIEL_LIMIT_REACH_OPTIONAL_FRESH_REJECTION_V1"));
+assert.ok(source.includes("const edgeRejection = rejectionFreshAndNotChased ? detectedEdgeRejection : null;"));
+assert.ok(source.includes("rejectionValidationStatus,"));
+assert.ok(!source.includes("if (!edgeRejectionConfirmed ||"));
+
 const net=-0.06561617740188948, initialStop=0.21220909685195632, trailingStop=0.000447;
 assert.ok(Math.abs(net/initialStop-(-0.3091))<0.01);
 assert.ok(Math.abs(net/trailingStop)>100);
