@@ -56,14 +56,14 @@ if (!source.includes(managerMarker)) {
 
 const leverupMarker = "CIEL_LEVERUP_CLOSE_NOTIFICATION_RETRY_V1";
 if (!source.includes(leverupMarker)) {
-  const noUnsettledReturn = /if\\s*\\(\\s*!\\s*Number\\(unsettled\\?\\.count\\s*\\|\\|\\s*0\\)\\s*\\)\\s*return\\s*\\{\\s*checked:\\s*0,\\s*reconciled:\\s*0,\\s*noUnsettledEntries:\\s*(?:true|!0)\\s*\\}\\s*;/g;
-  const earlyReturns = [...source.matchAll(noUnsettledReturn)];
-  if (earlyReturns.length !== 1) {
+  const earlyReturn = 'if (!Number(unsettled?.count || 0)) return { checked: 0, reconciled: 0, noUnsettledEntries: true };';
+  const earlyReturnCount = source.split(earlyReturn).length - 1;
+  if (earlyReturnCount !== 1) {
     const at = source.indexOf("noUnsettledEntries");
     console.log("DIAG unsettled-return context: " + (at >= 0 ? source.slice(Math.max(0, at - 260), at + 180) : "not found"));
-    throw new Error("Expected one no-unsettled early return in LeverUp settlement reconciliation; found " + earlyReturns.length);
+    throw new Error("Expected one no-unsettled early return in LeverUp settlement reconciliation; found " + earlyReturnCount);
   }
-  source = source.replace(noUnsettledReturn, "/* " + leverupMarker + ": always scan bounded closed history so missing Telegram delivery markers can retry */");
+  source = source.replace(earlyReturn, "/* " + leverupMarker + ": always scan bounded closed history so missing Telegram delivery markers can retry */");
   const notificationGate = /if\\s*\\(\\s*!alreadyNotified\\s*\\)\\s*\\{/g;
   const gates = [...source.matchAll(notificationGate)];
   if (gates.length !== 1) throw new Error("Expected one LeverUp close notification gate; found " + gates.length);
