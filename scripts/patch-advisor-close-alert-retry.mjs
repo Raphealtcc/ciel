@@ -53,7 +53,27 @@ if (!source.includes(managerMarker)) {
   console.log("Advisor position-manager invocation already present.");
 }
 
-if (!source.includes(retryMarker) || !source.includes(managerMarker) ||
+
+const leverupMarker = "CIEL_LEVERUP_CLOSE_NOTIFICATION_RETRY_V1";
+if (!source.includes(leverupMarker)) {
+  const noUnsettledReturn = /if\\s*\\(\\s*!\\s*Number\\(unsettled\\?\\.count\\s*\\|\\|\\s*0\\)\\s*\\)\\s*return\\s*\\{\\s*checked:\\s*0,\\s*reconciled:\\s*0,\\s*noUnsettledEntries:\\s*(?:true|!0)\\s*\\}\\s*;/g;
+  const earlyReturns = [...source.matchAll(noUnsettledReturn)];
+  if (earlyReturns.length !== 1) {
+    const at = source.indexOf("noUnsettledEntries");
+    console.log("DIAG unsettled-return context: " + (at >= 0 ? source.slice(Math.max(0, at - 260), at + 180) : "not found"));
+    throw new Error("Expected one no-unsettled early return in LeverUp settlement reconciliation; found " + earlyReturns.length);
+  }
+  source = source.replace(noUnsettledReturn, "/* " + leverupMarker + ": always scan bounded closed history so missing Telegram delivery markers can retry */");
+  const notificationGate = /if\\s*\\(\\s*!alreadyNotified\\s*\\)\\s*\\{/g;
+  const gates = [...source.matchAll(notificationGate)];
+  if (gates.length !== 1) throw new Error("Expected one LeverUp close notification gate; found " + gates.length);
+  source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if(!alreadyNotified && !notificationTooOld){");
+  console.log("Enabled retry of persisted LeverUp settlements with missing Telegram delivery markers; stale alerts older than 7 days are skipped.");
+} else {
+  console.log("LeverUp close-notification retry patch already present.");
+}
+
+if (!source.includes(retryMarker) || !source.includes(managerMarker) || !source.includes(leverupMarker) ||
     (source.match(/Close alert retry failed/g) || []).length !== 1 ||
     (source.match(/await manageOpenPositions\(env, prices, now, lastTickAt, env.CIEL_STATE\);/g) || []).length !== 1) {
   throw new Error("Advisor close-alert retry/manager patch postcondition failed.");
