@@ -11917,33 +11917,27 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
 
   const rejectionBuffer = Math.max(entryAtr * 0.08, currentPrice * 0.0001); /* CIEL_LIMIT_REACH_FRESH_REJECTION_V1 */
   const recentEntryCandles = entryCandles.slice(-3);
-  const edgeRejection = side === "LONG"
+  const detectedEdgeRejection = side === "LONG"
     ? [...recentEntryCandles].reverse().find((c) => c.low <= support.upper + rejectionBuffer && c.close > support.upper + rejectionBuffer && c.close > c.open)
     : [...recentEntryCandles].reverse().find((c) => c.high >= resistance.lower - rejectionBuffer && c.close < resistance.lower - rejectionBuffer && c.close < c.open);
-  const edgeRejectionConfirmed = Boolean(edgeRejection);
-  const rejectionAgeMs = edgeRejection ? Number(now) - Number(edgeRejection.closeAt) : Infinity;
+  const detectedRejectionAgeMs = detectedEdgeRejection ? Number(now) - Number(detectedEdgeRejection.closeAt) : Infinity;
   const maximumRejectionAgeMs = useOneMinute ? 2 * 60000 : 10 * 60000;
-  if (!edgeRejectionConfirmed || !Number.isFinite(rejectionAgeMs) || rejectionAgeMs < 0 || rejectionAgeMs > maximumRejectionAgeMs) {
-    return reject("LIMIT_REACH_EDGE_REJECTION_STALE", {
-      side, rejectionAgeMs: Number.isFinite(rejectionAgeMs) ? rejectionAgeMs : null,
-      maximumRejectionAgeMs, entryTimeframe: useOneMinute ? "1m" : "5m",
-      edgeRejectionAtMs: edgeRejection?.closeAt || null, currentPrice,
-      rangeBottom, rangePeak, rangePosition,
-    });
-  }
-  const rejectionClose = Number(edgeRejection.close);
-  const rejectionMovePct = rejectionClose > 0 ? (side === "LONG"
-    ? (currentPrice / rejectionClose - 1) * 100
-    : (rejectionClose / currentPrice - 1) * 100) : Infinity;
+  const detectedRejectionClose = Number(detectedEdgeRejection?.close);
+  const detectedRejectionMovePct = detectedRejectionClose > 0 ? (side === "LONG"
+    ? (currentPrice / detectedRejectionClose - 1) * 100
+    : (detectedRejectionClose / currentPrice - 1) * 100) : Infinity;
   const maximumRejectionChasePct = currentPrice > 0 ? Math.max(0.08, entryAtr / currentPrice * 100 * 1.25) : 0;
-  if (!Number.isFinite(rejectionMovePct) || Math.abs(rejectionMovePct) > maximumRejectionChasePct) {
-    return reject("LIMIT_REACH_EDGE_REJECTION_CHASE_EXCEEDED", {
-      side, rejectionAgeMs,
-      rejectionMovePct: Number.isFinite(rejectionMovePct) ? rejectionMovePct : null,
-      maximumRejectionChasePct, entryTimeframe: useOneMinute ? "1m" : "5m",
-      currentPrice, rejectionClose,
-    });
-  }
+  const rejectionValidationStatus = !detectedEdgeRejection
+    ? "NOT_PRESENT"
+    : !Number.isFinite(detectedRejectionAgeMs) || detectedRejectionAgeMs < 0 || detectedRejectionAgeMs > maximumRejectionAgeMs
+      ? "LIMIT_REACH_EDGE_REJECTION_STALE"
+      : !Number.isFinite(detectedRejectionMovePct) || Math.abs(detectedRejectionMovePct) > maximumRejectionChasePct
+        ? "LIMIT_REACH_EDGE_REJECTION_CHASE_EXCEEDED"
+        : "CONFIRMED";
+  const rejectionFreshAndNotChased = rejectionValidationStatus === "CONFIRMED";
+  const edgeRejection = rejectionFreshAndNotChased ? detectedEdgeRejection : null;
+  const edgeRejectionConfirmed = Boolean(edgeRejection);
+  /* CIEL_LIMIT_REACH_OPTIONAL_FRESH_REJECTION_V1 */
   const signalZone = side === "SHORT" ? resistance : support;
   const opposingZone = side === "SHORT" ? support : resistance;
   const entry = currentPrice;
@@ -12001,6 +11995,7 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
     symbol: String(symbol || "").toUpperCase(), side, entry, stopPrice, targetPrice,
     stopPct, targetPct, confidence, scoreComponents,
     edgeRejectionConfirmed,
+    rejectionValidationStatus,
     rangePositionEntryConfirmed: true,
     scoreModel: "limit-reach-range-position-v12",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
