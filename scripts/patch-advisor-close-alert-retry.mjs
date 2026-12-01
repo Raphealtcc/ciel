@@ -75,21 +75,19 @@ if (!source.includes(leverupMarker)) {
 
 const telegramCallbackScopeMarker = "CIEL_TELEGRAM_CALLBACK_MONUSD_SCOPE_V1";
 if (!source.includes(telegramCallbackScopeMarker)) {
-  const callbackStartMarker = "async function handleAdvisorCallback(";
-  const callbackEndMarker = "__name(handleAdvisorCallback";
-  const callbackStart = source.indexOf(callbackStartMarker);
-  const callbackEnd = source.indexOf(callbackEndMarker, callbackStart);
+  const callbackStart = source.indexOf("async function handleAdvisorCallback(");
+  const callbackEnd = source.indexOf("__name(handleAdvisorCallback", callbackStart);
   if (callbackStart < 0 || callbackEnd < 0) throw new Error("Could not locate Telegram advisor callback for MON/USD scope repair.");
   let callback = source.slice(callbackStart, callbackEnd);
-  const localQuotePattern = /const\\s+monUsdPrice2?\\s*=\\s*Number\\(prices\\.MON\\)\\s*>\\s*0\\s*\\?\\s*Number\\(prices\\.MON\\)\\s*:\\s*await\\s+getCachedLeverUpMonUsd\\(env,\\s*now\\)\\s*;\\s*/g;
+  const localQuotePattern = /const\s+monUsdPrice2?\s*=\s*Number\(prices\.MON\)\s*>\s*0\s*\?\s*Number\(prices\.MON\)\s*:\s*await\s+getCachedLeverUpMonUsd\(env,\s*now\)\s*;\s*/g;
   const localQuotes = [...callback.matchAll(localQuotePattern)];
   if (localQuotes.length !== 1) throw new Error("Expected exactly one locally-scoped Telegram MON/USD quote declaration; found " + localQuotes.length);
   callback = callback.replace(localQuotePattern, "").replaceAll("monUsdPrice2", "monUsdPrice");
   const functionOpen = callback.indexOf("{");
   if (functionOpen < 0) throw new Error("Telegram callback function opening brace was not found.");
-  const callbackQuote = "\\n  const monUsdPrice = Number(prices.MON) > 0 ? Number(prices.MON) : await getCachedLeverUpMonUsd(env, now); /* " + telegramCallbackScopeMarker + " */";
+  const callbackQuote = "\n  const monUsdPrice = Number(prices.MON) > 0 ? Number(prices.MON) : await getCachedLeverUpMonUsd(env, now); /* " + telegramCallbackScopeMarker + " */";
   callback = callback.slice(0, functionOpen + 1) + callbackQuote + callback.slice(functionOpen + 1);
-  const quoteCount = (callback.match(/const\\s+monUsdPrice\\s*=/g) || []).length;
+  const quoteCount = (callback.match(/const\s+monUsdPrice\s*=/g) || []).length;
   const startBranchAt = callback.indexOf('if (action === "start")');
   if (quoteCount !== 1 || startBranchAt < 0 || callback.indexOf("const monUsdPrice", startBranchAt) >= 0) {
     throw new Error("Telegram callback MON/USD quote did not move to function scope cleanly.");
@@ -97,16 +95,18 @@ if (!source.includes(telegramCallbackScopeMarker)) {
   source = source.slice(0, callbackStart) + callback + source.slice(callbackEnd);
   console.log("Moved Telegram callback MON/USD quote into function scope so both Start and Close actions can use it.");
 } else {
-  if (!source.includes("monUsdPrice2") && source.includes(telegramCallbackScopeMarker)) {
-    console.log("Telegram callback MON/USD function-scope repair already present.");
-  } else {
-    throw new Error("Telegram callback scope marker exists but stale monUsdPrice2 references remain.");
+  const callbackStart = source.indexOf("async function handleAdvisorCallback(");
+  const callbackEnd = source.indexOf("__name(handleAdvisorCallback", callbackStart);
+  const callback = callbackStart >= 0 && callbackEnd > callbackStart ? source.slice(callbackStart, callbackEnd) : "";
+  if (!callback.includes(telegramCallbackScopeMarker) || callback.includes("monUsdPrice2")) {
+    throw new Error("Telegram callback scope marker exists but callback still contains the stale variable.");
   }
+  console.log("Telegram callback MON/USD function-scope repair already present.");
 }
 
 const post = {
   telegramCallbackScopeMarker: source.includes(telegramCallbackScopeMarker),
-  callbackQuoteCount: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return 0; const cb=source.slice(start,end); return (cb.match(/const\\s+monUsdPrice\\s*=\\s*Number\\(prices\\.MON\\)/g) || []).length; })(),
+  callbackQuoteCount: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return 0; const cb=source.slice(start,end); return (cb.match(/const\s+monUsdPrice\s*=\s*Number\(prices\.MON\)/g) || []).length; })(),
   callbackFunctionScope: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return false; const cb=source.slice(start,end); const quote=cb.indexOf(telegramCallbackScopeMarker); const startBranch=cb.indexOf('if (action === "start")'); return quote>0 && startBranch>quote && !cb.includes("monUsdPrice2"); })(),
 
   retryMarker: source.includes(retryMarker),
