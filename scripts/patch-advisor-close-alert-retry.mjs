@@ -64,6 +64,12 @@ if (!source.includes(leverupMarker)) {
     throw new Error("Expected one no-unsettled early return in LeverUp settlement reconciliation; found " + earlyReturnCount);
   }
   source = source.replace(earlyReturn, "/* " + leverupMarker + ": always scan bounded closed history so missing Telegram delivery markers can retry */");
+  const notificationGate = "if (!alreadyNotified) {";
+  const notificationGateCount = source.split(notificationGate).length - 1;
+  if (notificationGateCount !== 1) {
+    throw new Error("Expected one LeverUp notification delivery gate; found " + notificationGateCount);
+  }
+  source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if (!alreadyNotified && !notificationTooOld) {");
   console.log("Enabled retry of persisted LeverUp settlements with missing Telegram delivery markers; stale alerts older than 7 days are skipped.");
 } else {
   console.log("LeverUp close-notification retry patch already present.");
