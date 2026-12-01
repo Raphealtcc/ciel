@@ -34,7 +34,7 @@ if (!source.includes(retryMarker)) {
 }
 
 if (!source.includes(managerMarker)) {
-  const existingManagerCall = /await\s+manageOpenPositions\(\s*env,\s*prices,\s*now,\s*lastTickAt,\s*paperStorage\s*\)\s*;/;
+  const existingManagerCall = /await\s+manageOpenPositions\(\s*env,\s*prices,\s*now,\s*lastTickAt,\s*paperStorage\s*\)\s*;/g;
   const existing = [...source.matchAll(existingManagerCall)];
   if (existing.length > 1) throw new Error("Multiple advisor position-manager calls found; refusing to add another.");
   if (existing.length === 1) {
