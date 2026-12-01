@@ -64,10 +64,23 @@ if (!source.includes(leverupMarker)) {
     throw new Error("Expected one no-unsettled early return in LeverUp settlement reconciliation; found " + earlyReturnCount);
   }
   source = source.replace(earlyReturn, "/* " + leverupMarker + ": always scan bounded closed history so missing Telegram delivery markers can retry */");
-  const notificationGate = /if\\s*\\(\\s*!alreadyNotified\\s*\\)\\s*\\{/g;
-  const gates = [...source.matchAll(notificationGate)];
-  if (gates.length !== 1) throw new Error("Expected one LeverUp close notification gate; found " + gates.length);
-  source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if(!alreadyNotified && !notificationTooOld){");
+  const notificationKeyAt = source.indexOf('"ciel:leverup:close-notified:v2:"');
+  if (notificationKeyAt < 0) throw new Error("LeverUp close-notification key not found in production bundle.");
+  const notificationIfAt = source.indexOf("if", notificationKeyAt);
+  const conditionStart = source.indexOf("(", notificationIfAt);
+  const conditionEnd = source.indexOf(")", conditionStart);
+  if (notificationIfAt < 0 || conditionStart < 0 || conditionEnd < 0) {
+    throw new Error("Could not locate LeverUp notification delivery condition.");
+  }
+  const condition = source.slice(conditionStart + 1, conditionEnd);
+  if (!condition.includes("alreadyNotified")) {
+    console.log("DIAG notification condition: " + source.slice(notificationKeyAt, conditionEnd + 120));
+    throw new Error("Unexpected LeverUp notification condition: " + condition);
+  }
+  source = source.slice(0, notificationIfAt) +
+    "const notificationTooOld=closeTimeMs>0&&now-closeTimeMs>7*86400000;" +
+    source.slice(notificationIfAt, conditionEnd + 1).replace(condition, condition + "&&!notificationTooOld") +
+    source.slice(conditionEnd + 1);
   console.log("Enabled retry of persisted LeverUp settlements with missing Telegram delivery markers; stale alerts older than 7 days are skipped.");
 } else {
   console.log("LeverUp close-notification retry patch already present.");
