@@ -54,6 +54,20 @@ if (!source.includes(managerMarker)) {
 }
 
 
+const guardMarker = "CIEL_ADVISOR_GUARD_STATE_KV_COMPAT_V1";
+if (!source.includes(guardMarker)) {
+  const guardRead = '  let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {};\\n  if (!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
+  const guardReadCount = source.split(guardRead).length - 1;
+  if (guardReadCount !== 1) throw new Error("Expected one advisor guard-state read block; found " + guardReadCount);
+  const guardReadReplacement = '  let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {};\\n  /* ' + guardMarker + ' */\\n  if (typeof guardStates === "string") { try { guardStates = JSON.parse(guardStates); } catch { guardStates = {}; } }\\n  if (!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
+  source = source.replace(guardRead, guardReadReplacement);
+  const guardWrite = 'if (storage && guardsChanged) await storage.put("ciel:position-profit-guard:v1", guardStates);';
+  const guardWriteCount = source.split(guardWrite).length - 1;
+  if (guardWriteCount !== 1) throw new Error("Expected one advisor guard-state write; found " + guardWriteCount);
+  source = source.replace(guardWrite, 'if (storage && guardsChanged) await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates));');
+  console.log("Made advisor profit-guard storage compatible with the KV binding.");
+}
+
 const leverupMarker = "CIEL_LEVERUP_CLOSE_NOTIFICATION_RETRY_V1";
 if (!source.includes(leverupMarker)) {
   const earlyReturn = 'if (!Number(unsettled?.count || 0)) return { checked: 0, reconciled: 0, noUnsettledEntries: true };';
@@ -75,7 +89,7 @@ if (!source.includes(leverupMarker)) {
   console.log("LeverUp close-notification retry patch already present.");
 }
 
-if (!source.includes(retryMarker) || !source.includes(managerMarker) || !source.includes(leverupMarker) ||
+if (!source.includes(retryMarker) || !source.includes(managerMarker) || !source.includes(guardMarker) || !source.includes(leverupMarker) ||
     (source.match(/Close alert retry failed/g) || []).length !== 1 ||
     (source.match(/await manageOpenPositions\(env, prices, now, lastTickAt, env.CIEL_STATE\);/g) || []).length !== 1) {
   throw new Error("Advisor close-alert retry/manager patch postcondition failed.");
