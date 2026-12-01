@@ -106,7 +106,7 @@ if (!source.includes(telegramCallbackScopeMarker)) {
 
 const post = {
   telegramCallbackScopeMarker: source.includes(telegramCallbackScopeMarker),
-  callbackQuoteCount: (source.match(/const\\s+monUsdPrice\\s*=\\s*Number\\(prices\\.MON\\)/g) || []).length,
+  callbackQuoteCount: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return 0; const cb=source.slice(start,end); return (cb.match(/const\\s+monUsdPrice\\s*=\\s*Number\\(prices\\.MON\\)/g) || []).length; })(),
   callbackFunctionScope: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return false; const cb=source.slice(start,end); const quote=cb.indexOf(telegramCallbackScopeMarker); const startBranch=cb.indexOf('if (action === "start")'); return quote>0 && startBranch>quote && !cb.includes("monUsdPrice2"); })(),
 
   retryMarker: source.includes(retryMarker),
