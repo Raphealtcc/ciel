@@ -34,23 +34,19 @@ if (!source.includes(retryMarker)) {
 }
 
 if (!source.includes(managerMarker)) {
-  const existingManagerCall = /await\s+manageOpenPositions\(\s*env,\s*prices,\s*now,\s*lastTickAt,\s*paperStorage\s*\)\s*;/g;
+  const existingManagerCall = /await\s+manageOpenPositions\(\s*env,\s*prices,\s*now,\s*lastTickAt,\s*env.CIEL_STATE\s*\)\s*;/g;
   const existing = [...source.matchAll(existingManagerCall)];
   if (existing.length > 1) throw new Error("Multiple advisor position-manager calls found; refusing to add another.");
   if (existing.length === 1) {
     const index = existing[0].index;
     source = source.slice(0, index) + "/* " + managerMarker + " */" + source.slice(index);
   } else {
-    const freshGate = /(if\s*\(\s*now\s*-\s*lastTickAt\s*>\s*MAX_AGE\s*\|\|\s*!\(\s*prices\.MON\s*>\s*0\s*\)\s*\)\s*return\s*;)(?=\s*const\s+slot\s*=\s*Math\.floor\(now\s*\/\s*CYCLE\))/g;
+    const freshGate = /(if\s*\(\s*now\s*-\s*lastTickAt\s*>\s*MAX_AGE\s*\)\s*return\s*;)(?=\s*const\s+slot\s*=\s*Math\.floor\(now\s*\/\s*CYCLE\))/g;
     const gates = [...source.matchAll(freshGate)];
     if (gates.length !== 1) {
-      const slotIndex = source.indexOf("ciel:advisor:last-slot");
-      const managerIndex = source.indexOf("manageOpenPositions");
-      console.log("DIAG slot context: " + (slotIndex >= 0 ? source.slice(Math.max(0, slotIndex - 900), slotIndex + 220) : "not found"));
-      console.log("DIAG manager context: " + (managerIndex >= 0 ? source.slice(Math.max(0, managerIndex - 300), managerIndex + 700) : "not found"));
       throw new Error("Expected one fresh-market gate at the start of runAdvisorCycle; found " + gates.length);
     }
-    source = source.replace(freshGate, '$1\n/* ' + managerMarker + ' */\nawait manageOpenPositions(env, prices, now, lastTickAt, paperStorage);');
+    source = source.replace(freshGate, '$1\n/* ' + managerMarker + ' */\nawait manageOpenPositions(env, prices, now, lastTickAt, env.CIEL_STATE);');
   }
   console.log("Connected manageOpenPositions to each fresh advisor cycle.");
 } else {
@@ -59,7 +55,7 @@ if (!source.includes(managerMarker)) {
 
 if (!source.includes(retryMarker) || !source.includes(managerMarker) ||
     (source.match(/Close alert retry failed/g) || []).length !== 1 ||
-    (source.match(/await manageOpenPositions\(env, prices, now, lastTickAt, paperStorage\);/g) || []).length !== 1) {
+    (source.match(/await manageOpenPositions\(env, prices, now, lastTickAt, env.CIEL_STATE\);/g) || []).length !== 1) {
   throw new Error("Advisor close-alert retry/manager patch postcondition failed.");
 }
 
