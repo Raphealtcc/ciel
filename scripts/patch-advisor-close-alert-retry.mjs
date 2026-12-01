@@ -122,8 +122,8 @@ if (!source.includes(telegramCallbackScopeMarker)) {
   console.log("Telegram callback MON/USD function-scope repair already present.");
 }
 
-  paperCloseStopFormat: (() => { const start=source.indexOf("async function managePaperTrades("); const end=source.indexOf("__name(managePaperTrades",start); if(start<0||end<0)return false; const body=source.slice(start,end); return body.includes(paperCloseStopFormatMarker) && body.includes('t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)') && !body.includes("fmt(t.exitDiagnostics.stopPrice)"); })(),
 const post = {
+  paperCloseStopFormat: (() => { const start=source.indexOf("async function managePaperTrades("); const end=source.indexOf("__name(managePaperTrades",start); if(start<0||end<0)return false; const body=source.slice(start,end); return body.includes(paperCloseStopFormatMarker) && body.includes('t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)') && !body.includes("fmt(t.exitDiagnostics.stopPrice)"); })(),
   telegramCallbackScopeMarker: source.includes(telegramCallbackScopeMarker),
   callbackQuoteCount: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return 0; const cb=source.slice(start,end); return (cb.match(/const\s+monUsdPrice\s*=\s*Number\(prices\.MON\)/g) || []).length; })(),
   callbackFunctionScope: (() => { const start=source.indexOf("async function handleAdvisorCallback("); const end=source.indexOf("__name(handleAdvisorCallback",start); if(start<0||end<0)return false; const cb=source.slice(start,end); const quote=cb.indexOf(telegramCallbackScopeMarker); const startBranch=cb.indexOf('if (action === "start")'); return quote>0 && startBranch>quote && !cb.includes("monUsdPrice2"); })(),
