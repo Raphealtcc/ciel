@@ -64,7 +64,7 @@ if (!source.includes(guardMarker)) {
     throw new Error("Could not locate advisor profit-guard read block.");
   }
   const guardReadEnd = guardReadEndAt + "guardStates = {};".length;
-  const guardReadReplacement = 'let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {}; if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}} if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
+  const guardReadReplacement = 'let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {}; /* ' + guardMarker + ' */ if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}} if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
   source = source.slice(0, guardReadAt) + guardReadReplacement + source.slice(guardReadEnd);
   const guardWrite = 'await storage.put("ciel:position-profit-guard:v1", guardStates)';
   const guardWriteCount = source.split(guardWrite).length - 1;
