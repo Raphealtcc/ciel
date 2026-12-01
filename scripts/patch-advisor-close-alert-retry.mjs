@@ -56,15 +56,20 @@ if (!source.includes(managerMarker)) {
 
 const guardMarker = "CIEL_ADVISOR_GUARD_STATE_KV_COMPAT_V1";
 if (!source.includes(guardMarker)) {
-  const guardRead = '  let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {};\\n  if (!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
-  const guardReadCount = source.split(guardRead).length - 1;
-  if (guardReadCount !== 1) throw new Error("Expected one advisor guard-state read block; found " + guardReadCount);
-  const guardReadReplacement = '  let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {};\\n  /* ' + guardMarker + ' */\\n  if (typeof guardStates === "string") { try { guardStates = JSON.parse(guardStates); } catch { guardStates = {}; } }\\n  if (!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
-  source = source.replace(guardRead, guardReadReplacement);
-  const guardWrite = 'if (storage && guardsChanged) await storage.put("ciel:position-profit-guard:v1", guardStates);';
+  const guardReadAt = source.indexOf('let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1")');
+  const guardReadEndAt = source.indexOf("guardStates = {};", guardReadAt);
+  if (guardReadAt < 0 || guardReadEndAt < 0) {
+    const at = source.indexOf("ciel:position-profit-guard:v1");
+    console.log("DIAG guard read context: " + (at >= 0 ? source.slice(Math.max(0, at - 220), at + 500) : "not found"));
+    throw new Error("Could not locate advisor profit-guard read block.");
+  }
+  const guardReadEnd = guardReadEndAt + "guardStates = {};".length;
+  const guardReadReplacement = 'let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {}; if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}} if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
+  source = source.slice(0, guardReadAt) + guardReadReplacement + source.slice(guardReadEnd);
+  const guardWrite = 'await storage.put("ciel:position-profit-guard:v1", guardStates)';
   const guardWriteCount = source.split(guardWrite).length - 1;
   if (guardWriteCount !== 1) throw new Error("Expected one advisor guard-state write; found " + guardWriteCount);
-  source = source.replace(guardWrite, 'if (storage && guardsChanged) await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates));');
+  source = source.replace(guardWrite, 'await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates))');
   console.log("Made advisor profit-guard storage compatible with the KV binding.");
 }
 
