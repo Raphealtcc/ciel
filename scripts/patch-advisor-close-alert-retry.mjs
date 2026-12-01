@@ -35,7 +35,7 @@ if (!source.includes(managerMarker)) {
     const freshGate = /(if\s*\(\s*now\s*-\s*lastTickAt\s*>\s*MAX_AGE\s*\)\s*return\s*;)(?=\s*const\s+slot\s*=\s*Math\.floor\(now\s*\/\s*CYCLE\))/g;
     const gates = [...source.matchAll(freshGate)];
     if (gates.length !== 1) throw new Error("Expected one fresh advisor-cycle market gate; found " + gates.length);
-    source = source.replace(freshGate, "$1\\n/* " + managerMarker + " */\\nawait manageOpenPositions(env, prices, now, lastTickAt, env.CIEL_STATE);");
+    source = source.replace(freshGate, "$1\n/* " + managerMarker + " */\nawait manageOpenPositions(env, prices, now, lastTickAt, env.CIEL_STATE);");
   }
   console.log("Connected manageOpenPositions to each fresh advisor cycle.");
 } else {
