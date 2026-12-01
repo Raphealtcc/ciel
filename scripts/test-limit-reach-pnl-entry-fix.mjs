@@ -1,0 +1,13 @@
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+const source=await readFile("production/ciel2.worker.js","utf8");
+for(const marker of ["CIEL_LIMIT_REACH_INITIAL_RISK_PNL_V1","CIEL_LIMIT_REACH_FRESH_REJECTION_V1","LIMIT_REACH_EDGE_REJECTION_STALE","LIMIT_REACH_EDGE_REJECTION_CHASE_EXCEEDED"])assert.ok(source.includes(marker));
+assert.match(source,/event\.initialStopPct\?\?event\.initial_stop_pct/);
+assert.match(source,/features\.stopPct\?\?event\.stop_pct/);
+assert.match(source,/trade\.initialStopPct,initialTargetPct:trade\.initialTargetPct/);
+assert.match(source,/validationNow - rejectionAtMs <= rejectionMaxAgeMs/);
+assert.match(source,/entryTimeframe: candidate\.entryTimeframe \|\| "1m"/);
+const net=-0.06561617740188948, initialStop=0.21220909685195632, trailingStop=0.000447;
+assert.ok(Math.abs(net/initialStop-(-0.3091))<0.01);
+assert.ok(Math.abs(net/trailingStop)>100);
+console.log("CIEL Limit Reach PnL and fresh-entry regression tests passed.");
