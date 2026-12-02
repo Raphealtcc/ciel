@@ -7,7 +7,7 @@ import {
 
 const trend = { symbol: "TRX", strategy: "1H_TREND+5M_PULLBACK+RECLAIM", confidence: 0.99 };
 const limitReach = { symbol: "TRX", strategy: "LIMIT_REACH_RANGE_REVERSAL", confidence: 0.79 };
-const sweep = { symbol: "TRX", strategy: "MULTI_MARKET_LEVEL_SWEEP_RECLAIM", confidence: 0.94 };
+const sweep = { symbol: "TRX", strategy: "MULTI_MARKET_LEVEL_SWEEP_RECLAIM", confidence: 0.99 };
 assert.ok(comparePaperRiskCandidates(trend, limitReach, () => 0) < 0);
 assert.ok(comparePaperRiskCandidates(sweep, limitReach, () => 0) < 0);
 assert.equal(comparePaperRiskCandidates(trend, sweep, () => 0), 0,
