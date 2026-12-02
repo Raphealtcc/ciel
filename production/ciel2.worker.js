@@ -12188,13 +12188,21 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   };
 }
 __name(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
+/* CIEL_LIMIT_REACH_EMPIRICAL_GATES_V1 */
+function selectLimitReachCandidate(baseline, intraday) {
+  // Paper results: outer-range LONGs were positive; repeated-level SHORTs only held up in broad bearish breadth.
+  if (baseline && String(baseline.side || "").toUpperCase() === "LONG") return baseline;
+  if (intraday && String(intraday.side || "").toUpperCase() === "SHORT") return intraday;
+  return baseline || intraday || null;
+}
+__name(selectLimitReachCandidate, "selectLimitReachCandidate");
 function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null, livePrice = null, livePriceAt = null) {
   const baselineDiagnostics=[], intradayDiagnostics=[];
   const baseline=analyzeLimitReachOuterRange(symbol,rows,now,baselineDiagnostics,entryRows,livePrice,livePriceAt);
   const intraday=analyzeLimitReachIntradayLevels(symbol,rows,now,intradayDiagnostics,entryRows,livePrice,livePriceAt);
   if (baseline) { baseline.entryVariant="OUTER_RANGE_BASELINE"; baseline.entryWindow="7D_OUTER_RANGE"; }
-  if (intraday && (!baseline || Number(intraday.intradayLevelScore)>=Number(baseline.confidence||0)*100+3)) return intraday;
-  if (baseline) return baseline;
+  const selected = selectLimitReachCandidate(baseline, intraday);
+  if (selected) return selected;
   if (Array.isArray(diagnostics)) diagnostics.push(intradayDiagnostics[0] || baselineDiagnostics[0] || {
     symbol:String(symbol||"").toUpperCase(),strategy:"LIMIT_REACH_RANGE_REVERSAL",reason:"LIMIT_REACH_NO_QUALIFIED_ENTRY"
   });
@@ -12667,6 +12675,30 @@ function regimeEvidence(candidate, eventIntel) {
   return { score: 5, allowed: true, reason: "TREND_REGIME_ALIGNED" };
 }
 __name(regimeEvidence, "regimeEvidence");
+function limitReachEmpiricalGate(candidate, breadth) {
+  const side = String(candidate?.side || "").toUpperCase();
+  const variant = String(candidate?.entryVariant || "OUTER_RANGE_BASELINE").toUpperCase();
+  const status = String(breadth?.status || "").toUpperCase();
+  const n5 = Number(breadth?.n5), n15 = Number(breadth?.n15);
+  const up5 = Number(breadth?.up5Pct), up15 = Number(breadth?.up15Pct);
+  const breadthReady = status === "READY" && Number.isFinite(n5) && n5 >= 4 &&
+    Number.isFinite(n15) && n15 >= 4 && Number.isFinite(up5) && Number.isFinite(up15);
+  const broadUp = breadthReady && up5 >= 80 && up15 >= 80;
+  const broadDown = breadthReady && up5 <= 20 && up15 <= 20;
+  let reason = null;
+  if (variant === "INTRADAY_REPEATED_LEVEL" && side === "LONG") {
+    reason = "LIMIT_REACH_INTRADAY_LONG_NEGATIVE_PAPER_EXPECTANCY";
+  } else if (variant === "OUTER_RANGE_BASELINE" && side === "SHORT") {
+    reason = "LIMIT_REACH_BASELINE_SHORT_NEGATIVE_PAPER_EXPECTANCY";
+  } else if (variant === "INTRADAY_REPEATED_LEVEL" && side === "SHORT" && !broadDown) {
+    reason = "LIMIT_REACH_INTRADAY_SHORT_REQUIRES_BROAD_DOWN_BREADTH";
+  } else if (variant === "OUTER_RANGE_BASELINE" && side === "LONG" && broadUp) {
+    reason = "LIMIT_REACH_BASELINE_LONG_BLOCKED_BROAD_UP_BREADTH";
+  }
+  return { allowed: !reason, reason, side, variant, breadthReady, broadUp, broadDown,
+    up5Pct: Number.isFinite(up5) ? up5 : null, up15Pct: Number.isFinite(up15) ? up15 : null };
+}
+__name(limitReachEmpiricalGate, "limitReachEmpiricalGate");
 function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null, strategyStats = {} }) {
   const vetoes = [];
   const components = [];
@@ -12695,15 +12727,15 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   if (!(stopPct > 0 && targetPct > 0)) vetoes.push("INVALID_STOP_OR_TARGET");
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") {
     const breadth = market?.marketBreadth || {};
-    const breadthStatus = String(breadth.status || "").toUpperCase();
-    const breadthN5 = finite3(breadth.n5);
-    const breadthN15 = finite3(breadth.n15);
-    const breadthUp5 = finite3(breadth.up5Pct);
-    const breadthUp15 = finite3(breadth.up15Pct);
-    const breadthReady = breadthStatus === "READY" && breadthN5 !== null && breadthN15 !== null && breadthN5 >= 4 && breadthN15 >= 4 && breadthUp5 !== null && breadthUp15 !== null;
-    const breadthOpposes = breadthReady && (side === "SHORT" && breadthUp5 >= 80 && breadthUp15 >= 80 || side === "LONG" && breadthUp5 <= 20 && breadthUp15 <= 20);
+    const empiricalGate = limitReachEmpiricalGate(candidate, breadth);
+    if (!empiricalGate.allowed) vetoes.push(empiricalGate.reason);
+    const breadthReady = empiricalGate.breadthReady;
+    const breadthUp5 = empiricalGate.up5Pct;
+    const breadthUp15 = empiricalGate.up15Pct;
+    const breadthStrongUp = empiricalGate.broadUp;
+    const breadthStrongDown = empiricalGate.broadDown;
+    const breadthOpposes = breadthStrongUp && side === "SHORT";
     if (!breadthReady) limitReachContextPenalty += 2;
-    else if (breadthOpposes) limitReachContextPenalty += 4;
     const flowLiquidity = orderFlow.liquidityMap || {};
     const flowBookEvents = finite3(orderFlow.bookEvents);
     const flowTradeCount = finite3(orderFlow.tradeCount);
@@ -12727,7 +12759,17 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     else if (opposingHorizons === 1) limitReachContextPenalty += 3;
     const confirmedDirectionalContinuation = breadthOpposes && opposingHorizons >= 2;
     if (confirmedDirectionalContinuation) vetoes.push("LIMIT_REACH_DIRECTIONAL_CONTINUATION_REGIME");
-    limitReachDirectionalContext = { breadthReady, breadthOpposes, breadthUp5Pct: breadthUp5, breadthUp15Pct: breadthUp15, availableForecastHorizons: availableLimitReturns.length, opposingForecastHorizons: opposingHorizons, flowStatus, flowSufficient, classification: confirmedDirectionalContinuation ? "DIRECTIONAL_CONTINUATION_AGAINST_RANGE_FADE" : breadthOpposes || opposingHorizons > 0 ? "MIXED_OR_CONFLICTING" : "NO_CLEAR_DIRECTIONAL_CONFLICT" };
+    limitReachDirectionalContext = {
+      entryVariant: empiricalGate.variant, empiricalGateReason: empiricalGate.reason,
+      breadthReady, breadthOpposes, breadthStrongUp, breadthStrongDown,
+      breadthUp5Pct: breadthUp5, breadthUp15Pct: breadthUp15,
+      availableForecastHorizons: availableLimitReturns.length,
+      opposingForecastHorizons: opposingHorizons, flowStatus, flowSufficient,
+      classification: empiricalGate.reason ? "EMPIRICAL_VARIANT_OR_BREADTH_BLOCK" :
+        breadthStrongDown ? "BROAD_BEARISH_HISTORICALLY_FAVOURABLE" :
+        breadthStrongUp ? "BROAD_BULLISH_UNFAVOURABLE" :
+        opposingHorizons > 0 ? "MIXED_OR_CONFLICTING" : "NO_CLEAR_DIRECTIONAL_CONFLICT"
+    };
   }
   const structure = structureEvidence(candidate || {});
   components.push({ key: "PRICE_STRUCTURE", score: structure.score, max: 25, detail: structure.detail });
