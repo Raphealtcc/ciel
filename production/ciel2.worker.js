@@ -32528,8 +32528,17 @@ function measureMarketAtrExpansion(coreScalpData, symbols, now = Date.now()) {
   for (const symbol of [...new Set(Array.isArray(symbols) ? symbols : [])]) {
     const candles = normalizeBreadthCandles(coreScalpData?.get?.(symbol)?.one, ONE_MINUTE, now);
     if (candles.length < 75 || now - candles.at(-1).t > 125_000) continue;
-    const recentAtrPct = calculateBreadthAtrPct(candles.slice(-15));
-    const baselineAtrPct = calculateBreadthAtrPct(candles.slice(-75, -15));
+    const atrPct = (bars) => {
+      if (!Array.isArray(bars) || bars.length < 5) return null;
+      const ranges = bars.map((bar, index) => {
+        const previousClose = bars[Math.max(0, index - 1)]?.c ?? bar.c;
+        return Math.max(bar.h - bar.l, Math.abs(bar.h - previousClose), Math.abs(bar.l - previousClose));
+      });
+      const atr = ranges.reduce((sum, value) => sum + value, 0) / ranges.length;
+      return atr > 0 && Number(bars.at(-1)?.c) > 0 ? atr / Number(bars.at(-1).c) * 100 : null;
+    };
+    const recentAtrPct = atrPct(candles.slice(-15));
+    const baselineAtrPct = atrPct(candles.slice(-75, -15));
     if (Number.isFinite(recentAtrPct) && Number.isFinite(baselineAtrPct) && baselineAtrPct > 0) {
       ratios.push(recentAtrPct / baselineAtrPct);
     }
