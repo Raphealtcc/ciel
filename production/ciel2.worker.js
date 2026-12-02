@@ -32474,6 +32474,56 @@ function calculateBreadthAtrPct(bars) {
  * One-minute, cross-market breadth computed from the closed candles already
  * collected for the 18-market scan. This is context, not an order signal.
  */
+function classifyLimitReachVolatility(atrExpansionRatios) {
+  const ratios = (Array.isArray(atrExpansionRatios) ? atrExpansionRatios : [])
+    .map(Number).filter((value) => Number.isFinite(value) && value > 0).sort((a, b) => a - b);
+  if (ratios.length < 12) return {
+    ready: false, volatile: false, sampleCount: ratios.length,
+    expandedCount: 0, expandedPct: null, medianAtrExpansionRatio: null,
+    reason: "INSUFFICIENT_CROSS_MARKET_ATR_HISTORY"
+  };
+  const middle = Math.floor(ratios.length / 2);
+  const median = ratios.length % 2 ? ratios[middle] : (ratios[middle - 1] + ratios[middle]) / 2;
+  const expandedCount = ratios.filter((value) => value >= 1.5).length;
+  const expandedPct = expandedCount / ratios.length * 100;
+  const volatile = median >= 1.35 && expandedPct >= 60;
+  return {
+    ready: true, volatile, sampleCount: ratios.length, expandedCount,
+    expandedPct: Number(expandedPct.toFixed(1)),
+    medianAtrExpansionRatio: Number(median.toFixed(3)),
+    reason: volatile ? "BROAD_MARKET_ATR_EXPANSION" : "MARKET_VOLATILITY_WITHIN_BASELINE"
+  };
+}
+__name(classifyLimitReachVolatility, "classifyLimitReachVolatility");
+function resolveLimitReachVolatilityMode(snapshot, previous, now = Date.now()) {
+  const priorUntil = Number(previous?.activeUntilMs) || 0;
+  const confirmed = snapshot?.ready === true && snapshot?.volatile === true;
+  const held = !confirmed && snapshot?.ready !== false && priorUntil > now;
+  const active = confirmed || held;
+  return {
+    active,
+    activeUntilMs: confirmed ? now + 30 * 60 * 1000 : active ? priorUntil : 0,
+    reason: confirmed ? snapshot.reason : held ? "VOLATILITY_COOLDOWN_HOLD" : snapshot?.reason || "VOLATILITY_NOT_CONFIRMED",
+    sampleCount: Number(snapshot?.sampleCount) || 0,
+    expandedPct: snapshot?.expandedPct ?? null,
+    medianAtrExpansionRatio: snapshot?.medianAtrExpansionRatio ?? null
+  };
+}
+__name(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
+function measureMarketAtrExpansion(coreScalpData, symbols, now = Date.now()) {
+  const ratios = [];
+  for (const symbol of [...new Set(Array.isArray(symbols) ? symbols : [])]) {
+    const candles = normalizeBreadthCandles(coreScalpData?.get?.(symbol)?.one, ONE_MINUTE, now);
+    if (candles.length < 75 || now - candles.at(-1).t > 125_000) continue;
+    const recentAtrPct = calculateBreadthAtrPct(candles.slice(-15));
+    const baselineAtrPct = calculateBreadthAtrPct(candles.slice(-75, -15));
+    if (Number.isFinite(recentAtrPct) && Number.isFinite(baselineAtrPct) && baselineAtrPct > 0) {
+      ratios.push(recentAtrPct / baselineAtrPct);
+    }
+  }
+  return classifyLimitReachVolatility(ratios);
+}
+__name(measureMarketAtrExpansion, "measureMarketAtrExpansion");
 function buildContinuousMarketBreadth(coreScalpData, symbols, now = Date.now()) {
   const samples = [];
   const bySymbol = {};
@@ -32880,6 +32930,26 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const confirmedExpansionBySymbol = new Map();
   const expansionEntryEligibleSymbols = new Set();
   const marketBreadth = buildContinuousMarketBreadth(coreScalpData, trendEntrySymbols, now);
+  const marketVolatilitySnapshot = measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now);
+  const priorVolatilityMode = await env.CIEL_STATE.get("ciel:market-volatility:limit-reach:v1", "json").catch(() => null);
+  const limitReachVolatilityMode = resolveLimitReachVolatilityMode(marketVolatilitySnapshot, priorVolatilityMode, now);
+  await env.CIEL_STATE.put("ciel:market-volatility:limit-reach:v1", JSON.stringify(limitReachVolatilityMode), { expirationTtl: 3600 }).catch(() => void 0);
+  if (limitReachVolatilityMode.active) {
+    scanDiagnostics.push({
+      symbol: "*", strategy: "LIMIT_REACH_RANGE_REVERSAL",
+      reason: "LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY",
+      volatilityReason: limitReachVolatilityMode.reason,
+      sampleCount: limitReachVolatilityMode.sampleCount,
+      expandedPct: limitReachVolatilityMode.expandedPct,
+      medianAtrExpansionRatio: limitReachVolatilityMode.medianAtrExpansionRatio,
+      activeUntilMs: limitReachVolatilityMode.activeUntilMs
+    });
+  }
+  console.info("CIEL_MARKET_VOLATILITY_REGIME " + JSON.stringify({
+    active: limitReachVolatilityMode.active, reason: limitReachVolatilityMode.reason,
+    sampleCount: limitReachVolatilityMode.sampleCount, expandedPct: limitReachVolatilityMode.expandedPct,
+    medianAtrExpansionRatio: limitReachVolatilityMode.medianAtrExpansionRatio
+  }));
   const marketBreadthSummary = { ...marketBreadth };
   delete marketBreadthSummary.bySymbol;
   const symbolRotationOffset = symbols.length ? Math.floor(now / (5 * 6e4)) % symbols.length : 0;
@@ -32921,7 +32991,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         scanDiagnostics.push({ symbol: sym, strategy: "TREND_BREAKOUT_RETEST", reason: "INSUFFICIENT_CLOSED_5M_HISTORY" });
       } else {
         if (limitReachHistorySymbols.includes(sym)) {
-          const limitReach = analyzeLimitReach(sym, limitReachHistoricalCandles.get(sym) || candles.five, now, scanDiagnostics, candles.one, prices[sym], lastTickAt);
+          const limitReach = limitReachVolatilityMode.active ? null : analyzeLimitReach(sym, limitReachHistoricalCandles.get(sym) || candles.five, now, scanDiagnostics, candles.one, prices[sym], lastTickAt);
+          if (limitReachVolatilityMode.active) scanDiagnostics.push({
+            symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL",
+            reason: "LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY",
+            medianAtrExpansionRatio: limitReachVolatilityMode.medianAtrExpansionRatio
+          });
           if (limitReach) {
             limitReach.limitReachBuildId = limitReachBuildId;
             limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_9" : "EXPANDED_10";
@@ -32981,7 +33056,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         }
       }
     }
-    if (sym === "MON" && limitReachHistorySymbols.includes(sym)) {
+    if (sym === "MON" && limitReachHistorySymbols.includes(sym) && !limitReachVolatilityMode.active) {
       const monData = coreScalpData.get(sym) || {};
       const monHistory = limitReachHistoricalCandles.get(sym) || monData.five || [];
       const monLimitReach = analyzeLimitReach(sym, monHistory, now, scanDiagnostics, monData.one || [], prices[sym], lastTickAt);
@@ -33062,9 +33137,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }, "sizeForCandidate");
   for (const [symbol, group] of riskCandidatesBySymbol) {
     const preferredExpansion=group.find(candidate=>String(candidate.strategy||"").toUpperCase()==="RANGE_EXPANSION_CONTINUATION"&&expansionEntryEligibleSymbols.has(symbol)&&confirmedExpansionBySymbol.get(symbol)?.side===candidate.side);
-    const preferredLimitReach=preferredExpansion?null:group.find(candidate=>String(candidate.strategy||"").toUpperCase()==="LIMIT_REACH_RANGE_REVERSAL");
-    const fallbackRanked=group.filter(candidate=>candidate!==preferredExpansion&&candidate!==preferredLimitReach).sort((a,b)=>{const boost=c=>(marketBreadth.isConfirmed&&c.side===marketBreadth.direction?(marketBreadth.isAccelerating?0.07:0.05):0)+Math.min(0.12,Math.max(0,Number(c.reviewQueueAgeMs)||0)/60000*0.04);return (Number(b.confidence)||0)+adaptiveStrategyPriority(b)+boost(b)-((Number(a.confidence)||0)+adaptiveStrategyPriority(a)+boost(a));});
-    const ranked=preferredExpansion?[preferredExpansion,...fallbackRanked]:preferredLimitReach?[preferredLimitReach,...fallbackRanked]:group.slice().sort((a,b)=>{const boost=c=>(marketBreadth.isConfirmed&&c.side===marketBreadth.direction?(marketBreadth.isAccelerating?0.07:0.05):0)+Math.min(0.12,Math.max(0,Number(c.reviewQueueAgeMs)||0)/60000*0.04);return (Number(b.confidence)||0)+adaptiveStrategyPriority(b)+boost(b)-((Number(a.confidence)||0)+adaptiveStrategyPriority(a)+boost(a));});
+    const fallbackRanked=group.filter(candidate=>candidate!==preferredExpansion).sort((a,b)=>{const boost=c=>(marketBreadth.isConfirmed&&c.side===marketBreadth.direction?(marketBreadth.isAccelerating?0.07:0.05):0)+Math.min(0.12,Math.max(0,Number(c.reviewQueueAgeMs)||0)/60000*0.04);return (Number(b.confidence)||0)+adaptiveStrategyPriority(b)+boost(b)-((Number(a.confidence)||0)+adaptiveStrategyPriority(a)+boost(a));});
+    const ranked=preferredExpansion?[preferredExpansion,...fallbackRanked]:group.slice().sort((a,b)=>{const boost=c=>(marketBreadth.isConfirmed&&c.side===marketBreadth.direction?(marketBreadth.isAccelerating?0.07:0.05):0)+Math.min(0.12,Math.max(0,Number(c.reviewQueueAgeMs)||0)/60000*0.04);return (Number(b.confidence)||0)+adaptiveStrategyPriority(b)+boost(b)-((Number(a.confidence)||0)+adaptiveStrategyPriority(a)+boost(a));});
     const sized = ranked.map((candidate) => ({ candidate, ...sizeForCandidate(candidate) }));
     const feasible = sized.filter((item) => item.limits.feasible);
     if (preferredExpansion && !feasible.some((item) => item.candidate === preferredExpansion)) {
@@ -33155,15 +33229,19 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   for (const queue of strategyCandidateQueues.values()) {
     queue.sort((x, y) => Number(y.adaptiveScore || y.confidence) - Number(x.adaptiveScore || x.confidence) || (symbolReviewRank.get(x.symbol) ?? 0) - (symbolReviewRank.get(y.symbol) ?? 0) || Number(y.confidence) - Number(x.confidence));
   }
-  const presentPrimaryStrategies = rotatedPrimaryStrategies.filter((strategy) => strategy !== "LIMIT_REACH_RANGE_REVERSAL" && strategyCandidateQueues.has(strategy));
+  const presentPrimaryStrategies = rotatedPrimaryStrategies.filter((strategy) => strategyCandidateQueues.has(strategy));
   const secondaryStrategies = [...strategyCandidateQueues.keys()].filter((strategy) => !primaryStrategyOrder.includes(strategy)).sort();
   const secondaryOffset = secondaryStrategies.length ? Math.floor(now / (5 * 6e4)) % secondaryStrategies.length : 0;
   const rotatedSecondaryStrategies = secondaryStrategies.slice(secondaryOffset).concat(secondaryStrategies.slice(0, secondaryOffset));
-  // Limit Reach receives the first review slot in every fair round when it has
-  // candidates. Other primary and secondary strategies still receive one slot
-  // per round, with their existing rotation preserved.
-  const limitReachFirst = strategyCandidateQueues.has("LIMIT_REACH_RANGE_REVERSAL") ? ["LIMIT_REACH_RANGE_REVERSAL"] : [];
-  const strategyReviewOrder = limitReachFirst.concat(presentPrimaryStrategies, rotatedSecondaryStrategies);
+  const volatilePrimaryOrder = [
+    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
+    "1H_TREND+5M_PULLBACK+RECLAIM",
+    "5M_TREND+1M_PULLBACK+RECLAIM",
+    "LIMIT_REACH_RANGE_REVERSAL"
+  ];
+  const strategyReviewOrder = (limitReachVolatilityMode.active
+    ? volatilePrimaryOrder.filter((strategy) => strategyCandidateQueues.has(strategy))
+    : presentPrimaryStrategies).concat(rotatedSecondaryStrategies);
   const strategyFairProcessingOrder = [];
   let strategyQueuesRemain = true;
   while (strategyQueuesRemain) {
