@@ -32498,7 +32498,7 @@ __name(classifyLimitReachVolatility, "classifyLimitReachVolatility");
 function resolveLimitReachVolatilityMode(snapshot, previous, now = Date.now()) {
   const priorUntil = Number(previous?.activeUntilMs) || 0;
   const confirmed = snapshot?.ready === true && snapshot?.volatile === true;
-  const held = !confirmed && snapshot?.ready !== false && priorUntil > now;
+  const held = !confirmed && priorUntil > now;
   const active = confirmed || held;
   return {
     active,
