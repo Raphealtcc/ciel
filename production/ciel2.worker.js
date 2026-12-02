@@ -32510,6 +32510,19 @@ function resolveLimitReachVolatilityMode(snapshot, previous, now = Date.now()) {
   };
 }
 __name(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
+function buildStrategyReviewOrder(rotatedPrimaryStrategies, rotatedSecondaryStrategies, strategyCandidateQueues, volatile = false) {
+  const volatilePrimaryOrder = [
+    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
+    "1H_TREND+5M_PULLBACK+RECLAIM",
+    "5M_TREND+1M_PULLBACK+RECLAIM",
+    "LIMIT_REACH_RANGE_REVERSAL"
+  ];
+  const primary = volatile ? volatilePrimaryOrder : (Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : []);
+  const secondary = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
+  return primary.filter((strategy) => strategyCandidateQueues?.has?.(strategy))
+    .concat(secondary.filter((strategy) => strategyCandidateQueues?.has?.(strategy)));
+}
+__name(buildStrategyReviewOrder, "buildStrategyReviewOrder");
 function measureMarketAtrExpansion(coreScalpData, symbols, now = Date.now()) {
   const ratios = [];
   for (const symbol of [...new Set(Array.isArray(symbols) ? symbols : [])]) {
@@ -33233,15 +33246,10 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const secondaryStrategies = [...strategyCandidateQueues.keys()].filter((strategy) => !primaryStrategyOrder.includes(strategy)).sort();
   const secondaryOffset = secondaryStrategies.length ? Math.floor(now / (5 * 6e4)) % secondaryStrategies.length : 0;
   const rotatedSecondaryStrategies = secondaryStrategies.slice(secondaryOffset).concat(secondaryStrategies.slice(0, secondaryOffset));
-  const volatilePrimaryOrder = [
-    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
-    "1H_TREND+5M_PULLBACK+RECLAIM",
-    "5M_TREND+1M_PULLBACK+RECLAIM",
-    "LIMIT_REACH_RANGE_REVERSAL"
-  ];
-  const strategyReviewOrder = (limitReachVolatilityMode.active
-    ? volatilePrimaryOrder.filter((strategy) => strategyCandidateQueues.has(strategy))
-    : presentPrimaryStrategies).concat(rotatedSecondaryStrategies);
+  const strategyReviewOrder = buildStrategyReviewOrder(
+    presentPrimaryStrategies, rotatedSecondaryStrategies, strategyCandidateQueues,
+    limitReachVolatilityMode.active
+  );
   const strategyFairProcessingOrder = [];
   let strategyQueuesRemain = true;
   while (strategyQueuesRemain) {
