@@ -30196,6 +30196,7 @@ function evaluateAdaptiveMarketPosition2({
   targetPrice = 0,
   state = {},
   now = Date.now(),
+  openedAtMs = 0,
   liquidityImbalance = false,
   sampleIntervalMs = 45e3,
   sampleLimit = 16,
@@ -30339,10 +30340,15 @@ function evaluateAdaptiveMarketPosition2({
   if (limitReachProfitReversal) {
     return { action: "CLOSE", reason: "LIMIT_REACH_CONFIRMED_PROFIT_REVERSAL_EXIT", reverseConfirmed: true, ...nextState.metrics, state: nextState };
   }
+  // Fee-aware early adverse exit: the move must clear round-trip fees plus noise, and a minimum hold applies before a non-stop reversal can close the position.
+  const limitReachMinHoldMs = 3 * 6e4;
+  const limitReachOpenedAtMs = Number(openedAtMs);
+  const limitReachHeldMs = limitReachOpenedAtMs > 0 ? Number(now) - limitReachOpenedAtMs : Infinity;
   const limitReachAdverseExit = limitReachProfile && history.length >= 6 && favourablePct < 0 &&
-    adverseMovePct >= Math.max(stopDistancePct * 0.40, atrProxyPct * 2.0, 0.10) &&
-    closeScore >= 3 && adverseStreak >= 3 && adverseTrend &&
-    (adverseMomentum || structureAgainst) && priceAgainstMean;
+    adverseMovePct >= Math.max(stopDistancePct * 0.60, atrProxyPct * 2.5, roundTripFeePct * 2, 0.15) &&
+    closeScore >= 3 && adverseStreak >= 4 && adverseTrend &&
+    (adverseMomentum || structureAgainst) && priceAgainstMean &&
+    limitReachHeldMs >= limitReachMinHoldMs;
   if (limitReachAdverseExit) {
     const reverseConfirmed = history.length >= 8 && closeScore >= 4 && adverseStreak >= 4 &&
       adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
@@ -30549,6 +30555,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           trailProfile: managementProfile,
           state: t.marketManagerState || {},
           now,
+          openedAtMs: Number(t.openedAtMs) || 0,
           liquidityImbalance: managementProfile === "LIMIT_REACH" ? false : imbalance,
           sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : 16,
           sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : 45e3
