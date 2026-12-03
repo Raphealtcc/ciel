@@ -70,4 +70,57 @@ assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"SHORT"}, incomplete), f
 
 assert.ok(source.includes('if (shouldVetoAgainstBroadRegime(candidate, broadMarketRegime))'),
   "the veto must be wired into the final candidate-review path");
-console.log("Broad-market directional veto tests passed.");
+
+const sourceWithNewGate = await readFile("production/ciel2.worker.js", "utf8");
+const extendedHelpers = new Function(
+  extractFunction("getPullbackBreadthVeto") + "\n" +
+  extractFunction("limitReachEmpiricalGate") +
+  "; return { getPullbackBreadthVeto, limitReachEmpiricalGate };"
+)();
+const pullback = (side) => ({ strategy: "5M_TREND+1M_PULLBACK+RECLAIM", side });
+const freshUp5 = { status: "READY", n5: 18, n15: 18, up5Pct: 62, up15Pct: 35, asOf: 1_000_000 };
+
+// Early recovery: rising 5m breadth is enough; lagging 15m breadth must not veto longs.
+assert.equal(extendedHelpers.getPullbackBreadthVeto(pullback("LONG"), freshUp5, {}, 1_001_000), null);
+const shortAgainstRecovery = extendedHelpers.getPullbackBreadthVeto(pullback("SHORT"), freshUp5, {}, 1_001_000);
+assert.ok(shortAgainstRecovery);
+assert.equal(shortAgainstRecovery.source, "FRESH_5M_BREADTH");
+
+// The same test must work in reverse during a selloff.
+const freshDown5 = { status: "READY", n5: 18, n15: 18, up5Pct: 35, up15Pct: 70, asOf: 1_000_000 };
+assert.ok(extendedHelpers.getPullbackBreadthVeto(pullback("LONG"), freshDown5, {}, 1_001_000));
+assert.equal(extendedHelpers.getPullbackBreadthVeto(pullback("SHORT"), freshDown5, {}, 1_001_000), null);
+
+// Without fresh 5m values, only a confirmed peer-wide direction is used.
+assert.ok(extendedHelpers.getPullbackBreadthVeto(
+  pullback("SHORT"), { status: "STALE" },
+  { isConfirmed: true, marketCount: 18, direction: "LONG" }, 1_001_000
+));
+assert.equal(extendedHelpers.getPullbackBreadthVeto(
+  pullback("SHORT"), { status: "STALE" },
+  { isConfirmed: false, marketCount: 7, direction: "LONG" }, 1_001_000
+), null);
+
+// Directional eligibility is symmetric across both entry variants.
+const strongUp = { status: "READY", n5: 18, n15: 18, up5Pct: 85, up15Pct: 82 };
+const strongDown = { status: "READY", n5: 18, n15: 18, up5Pct: 15, up15Pct: 18 };
+const mixed = { status: "READY", n5: 18, n15: 18, up5Pct: 54, up15Pct: 46 };
+for (const variant of ["INTRADAY_REPEATED_LEVEL", "OUTER_RANGE_BASELINE"]) {
+  assert.equal(extendedHelpers.limitReachEmpiricalGate({ side: "LONG", entryVariant: variant }, strongUp).allowed, true);
+  assert.equal(extendedHelpers.limitReachEmpiricalGate({ side: "SHORT", entryVariant: variant }, strongUp).allowed, false);
+  assert.equal(extendedHelpers.limitReachEmpiricalGate({ side: "LONG", entryVariant: variant }, strongDown).allowed, false);
+  assert.equal(extendedHelpers.limitReachEmpiricalGate({ side: "SHORT", entryVariant: variant }, strongDown).allowed, true);
+  assert.equal(extendedHelpers.limitReachEmpiricalGate({ side: "LONG", entryVariant: variant }, mixed).allowed, true);
+  assert.equal(extendedHelpers.limitReachEmpiricalGate({ side: "SHORT", entryVariant: variant }, mixed).allowed, true);
+}
+
+assert.ok(sourceWithNewGate.includes('breadthStrongDown && side === "LONG"'),
+  "confirmed bearish breadth must veto longs symmetrically");
+assert.ok(sourceWithNewGate.includes('eventIntel?.marketImpact === "BROAD_RISK_ON" && side === "SHORT"'),
+  "risk-on event regime must veto shorts symmetrically");
+assert.ok(!sourceWithNewGate.includes("LIMIT_REACH_INTRADAY_LONG_NEGATIVE_PAPER_EXPECTANCY"),
+  "no unconditional long-only negative-expectancy exclusion may remain");
+assert.ok(!sourceWithNewGate.includes("LIMIT_REACH_BASELINE_SHORT_NEGATIVE_PAPER_EXPECTANCY"),
+  "no unconditional short-only negative-expectancy exclusion may remain");
+
+console.log("Broad-market directional symmetry tests passed.");
