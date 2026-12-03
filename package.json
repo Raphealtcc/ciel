@@ -103,7 +103,8 @@
     "test:limit-reach-history": "node scripts/test-limit-reach-history.mjs",
     "check:production": "node --check production/ciel2.worker.js",
     "test:limit-reach-empirical-gates": "node scripts/test-limit-reach-empirical-gates.mjs",
-    "test:market-directional-veto": "node scripts/test-market-directional-veto.mjs"
+    "test:market-directional-veto": "node scripts/test-market-directional-veto.mjs",
+    "test:paperreset-autodelete": "node scripts/test-paperreset-autodelete.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.135.0"
