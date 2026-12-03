@@ -32704,7 +32704,21 @@ function classifyBroadDirectionalRegime(breadth = {}) {
 __name(classifyBroadDirectionalRegime, "classifyBroadDirectionalRegime");
 function shouldVetoAgainstBroadRegime(candidate, regime) {
   const side = String(candidate?.side || "").toUpperCase();
-  return Boolean(regime?.confirmed && (side === "LONG" || side === "SHORT") && side !== regime.direction);
+  if (side !== "LONG" && side !== "SHORT") return false;
+
+  // A confirmed multi-timeframe regime has priority. During an early turn,
+  // a sufficiently sampled 5m breadth direction can veto the opposing side
+  // before BTC/ETH and 15m data have fully caught up.
+  const confirmedDirection = regime?.confirmed
+    ? String(regime.direction || "").toUpperCase()
+    : "";
+  const fiveMinuteDirection = String(regime?.fiveMinute?.direction || "").toUpperCase();
+  const direction = ["LONG", "SHORT"].includes(confirmedDirection)
+    ? confirmedDirection
+    : ["LONG", "SHORT"].includes(fiveMinuteDirection)
+      ? fiveMinuteDirection
+      : null;
+  return Boolean(direction && side !== direction);
 }
 __name(shouldVetoAgainstBroadRegime, "shouldVetoAgainstBroadRegime");
 
@@ -33605,27 +33619,34 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     candidate.marketBreadth = reviewerMarket.marketBreadth;
     candidate.orderFlow = reviewerMarket.orderFlow;
     if (shouldVetoAgainstBroadRegime(candidate, broadMarketRegime)) {
-      const detail = "Broad market regime is " + broadMarketRegime.direction +
-        " across " + broadMarketRegime.marketCount + "/" + broadMarketRegime.expectedMarketCount +
-        " markets; 3m breadth " + broadMarketRegime.fastBreadthPct + "% and 5m breadth " +
-        broadMarketRegime.fiveMinute.breadthPct.toFixed(1) + "%, with BTC and ETH aligned. Opposing " +
+      const vetoDirection = broadMarketRegime.confirmed
+        ? broadMarketRegime.direction
+        : broadMarketRegime.fiveMinute.direction;
+      const directionSource = broadMarketRegime.confirmed
+        ? "confirmed multi-timeframe breadth"
+        : "qualified 5m breadth; 15m and BTC/ETH may still lag";
+      const fiveMinuteBreadthPct = Number(broadMarketRegime.fiveMinute.breadthPct || 0);
+      const detail = "Market direction is " + vetoDirection + " under " + directionSource +
+        " across " + broadMarketRegime.fiveMinute.marketCount + " usable 5m markets (" +
+        fiveMinuteBreadthPct.toFixed(1) + "% directional breadth). Opposing " +
         String(candidate.side || "").toUpperCase() + " entry rejected.";
       scanDiagnostics.push({
         symbol: candidate.symbol,
         side: candidate.side,
         strategy: candidate.strategy,
         reason: "BROAD_MARKET_DIRECTIONAL_VETO",
-        marketDirection: broadMarketRegime.direction,
+        marketDirection: vetoDirection,
+        directionSource,
         marketCount: broadMarketRegime.marketCount,
         expectedMarketCount: broadMarketRegime.expectedMarketCount,
         fastBreadthPct: broadMarketRegime.fastBreadthPct,
-        fiveMinuteBreadthPct: Number(broadMarketRegime.fiveMinute.breadthPct.toFixed(1)),
+        fiveMinuteBreadthPct: Number(fiveMinuteBreadthPct.toFixed(1)),
         btcDirection: broadMarketRegime.btcDirection,
         ethDirection: broadMarketRegime.ethDirection,
         detail,
       });
-      recordCandidateReview(candidate, "MARKET_REGIME", "BROAD_MARKET_DIRECTIONAL_VETO", { detail, regime: broadMarketRegime });
-      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, reason: "BROAD_MARKET_DIRECTIONAL_VETO", marketDirection: broadMarketRegime.direction }));
+      recordCandidateReview(candidate, "MARKET_REGIME", "BROAD_MARKET_DIRECTIONAL_VETO", { detail, regime: broadMarketRegime, vetoDirection, directionSource });
+      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, reason: "BROAD_MARKET_DIRECTIONAL_VETO", marketDirection: vetoDirection, directionSource }));
       continue;
     }
     const pullbackBreadthVeto = getPullbackBreadthVeto(
