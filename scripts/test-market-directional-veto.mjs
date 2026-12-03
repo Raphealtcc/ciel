@@ -51,15 +51,20 @@ assert.equal(bearishRegime.direction, "SHORT");
 assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"LONG"}, bearishRegime), true);
 assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"SHORT"}, bearishRegime), false);
 
-const mixedBreadth = helpers.classifyBroadDirectionalRegime(fixture("LONG", 11));
-assert.equal(mixedBreadth.confirmed, false, "sub-65% fast breadth must not establish a broad regime");
+const mixedBreadth = helpers.classifyBroadDirectionalRegime(fixture("LONG", 10));
+assert.equal(mixedBreadth.confirmed, false, "sub-60% five-minute breadth must not establish a directional veto");
+assert.equal(mixedBreadth.fiveMinute.direction, "MIXED");
 assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"SHORT"}, mixedBreadth), false);
 
 const majorsDisagree = helpers.classifyBroadDirectionalRegime(fixture("LONG", 14, {
   ETH: { direction: "SHORT", fiveMinuteDirection: "SHORT" },
 }));
-assert.equal(majorsDisagree.confirmed, false, "BTC and ETH must both agree with broad direction");
-assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"SHORT"}, majorsDisagree), false);
+assert.equal(majorsDisagree.confirmed, false, "BTC and ETH must both agree for full multi-timeframe confirmation");
+assert.equal(majorsDisagree.fiveMinute.direction, "LONG", "qualified 5m breadth can detect recovery before BTC/ETH confirm");
+assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"SHORT"}, majorsDisagree), true,
+  "shorts must be vetoed against qualified early 5m recovery");
+assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"LONG"}, majorsDisagree), false,
+  "longs must remain eligible during qualified early 5m recovery");
 
 const incomplete = helpers.classifyBroadDirectionalRegime({
   direction:"LONG", marketCount:8, expectedMarketCount:18, isConfirmed:true,
@@ -68,6 +73,8 @@ const incomplete = helpers.classifyBroadDirectionalRegime({
 assert.equal(incomplete.confirmed, false, "insufficient market coverage must fail open");
 assert.equal(helpers.shouldVetoAgainstBroadRegime({side:"SHORT"}, incomplete), false);
 
+assert.ok(source.includes('qualified 5m breadth; 15m and BTC/ETH may still lag'),
+  "early five-minute regime veto must identify itself in diagnostics");
 assert.ok(source.includes('if (shouldVetoAgainstBroadRegime(candidate, broadMarketRegime))'),
   "the veto must be wired into the final candidate-review path");
 
