@@ -85,13 +85,18 @@ const extendedHelpers = new Function(
   "; return { getPullbackBreadthVeto, limitReachEmpiricalGate };"
 )();
 const pullback = (side) => ({ strategy: "5M_TREND+1M_PULLBACK+RECLAIM", side });
-const freshUp5 = { status: "READY", n5: 18, n15: 18, up5Pct: 62, up15Pct: 35, asOf: 1_000_000 };
+const freshUp5 = { status: "READY", n5: 18, n15: 18, up5Pct: 70, up15Pct: 35, asOf: 1_000_000 };
 
-// Early recovery: rising 5m breadth is enough; lagging 15m breadth must not veto longs.
+// Strong early recovery: reject shorts, but don't require lagging 15m breadth.
 assert.equal(extendedHelpers.getPullbackBreadthVeto(pullback("LONG"), freshUp5, {}, 1_001_000), null);
 const shortAgainstRecovery = extendedHelpers.getPullbackBreadthVeto(pullback("SHORT"), freshUp5, {}, 1_001_000);
 assert.ok(shortAgainstRecovery);
-assert.equal(shortAgainstRecovery.source, "FRESH_5M_BREADTH");
+assert.equal(shortAgainstRecovery.source, "STRONG_5M_BREADTH");
+
+// Mixed/ordinary breadth must preserve two-sided eligibility.
+const mixedUp5 = { status: "READY", n5: 18, n15: 18, up5Pct: 62, up15Pct: 35, asOf: 1_000_000 };
+assert.equal(extendedHelpers.getPullbackBreadthVeto(pullback("LONG"), mixedUp5, {}, 1_001_000), null);
+assert.equal(extendedHelpers.getPullbackBreadthVeto(pullback("SHORT"), mixedUp5, {}, 1_001_000), null);
 
 // The same test must work in reverse during a selloff.
 const freshDown5 = { status: "READY", n5: 18, n15: 18, up5Pct: 35, up15Pct: 70, asOf: 1_000_000 };
