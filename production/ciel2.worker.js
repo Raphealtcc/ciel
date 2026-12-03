@@ -12659,6 +12659,9 @@ function regimeEvidence(candidate, eventIntel) {
   if (eventIntel?.marketImpact === "BROAD_RISK_OFF" && side === "LONG") {
     return { score: 0, allowed: false, reason: "BROAD_RISK_OFF_LONG_VETO" };
   }
+  if (eventIntel?.marketImpact === "BROAD_RISK_ON" && side === "SHORT") {
+    return { score: 0, allowed: false, reason: "BROAD_RISK_ON_SHORT_VETO" };
+  }
   if (strategy.includes("LEVEL_SWEEP") && regime !== "LEVEL_REVERSAL") {
     return { score: 0, allowed: false, reason: "LEVEL_SWEEP_REGIME_MISMATCH" };
   }
@@ -12686,17 +12689,25 @@ function limitReachEmpiricalGate(candidate, breadth) {
   const broadUp = breadthReady && up5 >= 80 && up15 >= 80;
   const broadDown = breadthReady && up5 <= 20 && up15 <= 20;
   let reason = null;
-  if (variant === "INTRADAY_REPEATED_LEVEL" && side === "LONG") {
-    reason = "LIMIT_REACH_INTRADAY_LONG_NEGATIVE_PAPER_EXPECTANCY";
-  } else if (variant === "OUTER_RANGE_BASELINE" && side === "SHORT") {
-    reason = "LIMIT_REACH_BASELINE_SHORT_NEGATIVE_PAPER_EXPECTANCY";
-  } else if (variant === "INTRADAY_REPEATED_LEVEL" && side === "SHORT" && !broadDown) {
-    reason = "LIMIT_REACH_INTRADAY_SHORT_REQUIRES_BROAD_DOWN_BREADTH";
-  } else if (variant === "OUTER_RANGE_BASELINE" && side === "LONG" && broadUp) {
-    reason = "LIMIT_REACH_BASELINE_LONG_BLOCKED_BROAD_UP_BREADTH";
+
+  // Do not hard-code paper expectancy by side/variant. Block only entries
+  // that oppose a confirmed extreme broad-market direction.
+  if (side === "LONG" && broadDown) {
+    reason = "LIMIT_REACH_LONG_OPPOSES_BROAD_DOWN_BREADTH";
+  } else if (side === "SHORT" && broadUp) {
+    reason = "LIMIT_REACH_SHORT_OPPOSES_BROAD_UP_BREADTH";
   }
-  return { allowed: !reason, reason, side, variant, breadthReady, broadUp, broadDown,
-    up5Pct: Number.isFinite(up5) ? up5 : null, up15Pct: Number.isFinite(up15) ? up15 : null };
+  return {
+    allowed: !reason,
+    reason,
+    side,
+    variant,
+    breadthReady,
+    broadUp,
+    broadDown,
+    up5Pct: Number.isFinite(up5) ? up5 : null,
+    up15Pct: Number.isFinite(up15) ? up15 : null
+  };
 }
 __name(limitReachEmpiricalGate, "limitReachEmpiricalGate");
 function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null, strategyStats = {} }) {
@@ -12734,7 +12745,7 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     const breadthUp15 = empiricalGate.up15Pct;
     const breadthStrongUp = empiricalGate.broadUp;
     const breadthStrongDown = empiricalGate.broadDown;
-    const breadthOpposes = breadthStrongUp && side === "SHORT";
+    const breadthOpposes = (breadthStrongUp && side === "SHORT") || (breadthStrongDown && side === "LONG");
     if (!breadthReady) limitReachContextPenalty += 2;
     const flowLiquidity = orderFlow.liquidityMap || {};
     const flowBookEvents = finite3(orderFlow.bookEvents);
@@ -32559,18 +32570,30 @@ function buildContinuousMarketBreadth(coreScalpData, symbols, now = Date.now()) 
     const return3mPct = (last.c / threeAgo.c - 1) * 100;
     const prior3mPct = (threeAgo.c / sixAgo.c - 1) * 100;
     const return5mPct = candles.length >= 6 ? (last.c / candles.at(-6).c - 1) * 100 : null;
+    const return15mPct = candles.length >= 16 ? (last.c / candles.at(-16).c - 1) * 100 : null;
     const accelerationPct = return3mPct - prior3mPct;
     const atrPct = calculateBreadthAtrPct(candles);
     const noiseFloorPct = Math.max(0.05, Number(atrPct || 0) * 0.25);
+    const fiveMinuteNoiseFloorPct = Math.max(0.05, Number(atrPct || 0) * 0.25);
+    const fifteenMinuteNoiseFloorPct = Math.max(0.08, Number(atrPct || 0) * 0.35);
     const direction = return3mPct > noiseFloorPct ? "LONG" : return3mPct < -noiseFloorPct ? "SHORT" : null;
+    const fiveMinuteDirection = Number.isFinite(return5mPct)
+      ? return5mPct > fiveMinuteNoiseFloorPct ? "LONG" : return5mPct < -fiveMinuteNoiseFloorPct ? "SHORT" : null
+      : null;
+    const fifteenMinuteDirection = Number.isFinite(return15mPct)
+      ? return15mPct > fifteenMinuteNoiseFloorPct ? "LONG" : return15mPct < -fifteenMinuteNoiseFloorPct ? "SHORT" : null
+      : null;
     const accelerationFloorPct = Math.max(0.015, Number(atrPct || 0) * 0.08);
     const accelerating = direction === "LONG" ? accelerationPct > accelerationFloorPct
       : direction === "SHORT" ? accelerationPct < -accelerationFloorPct : false;
     const sample = {
       symbol,
       direction,
+      fiveMinuteDirection,
+      fifteenMinuteDirection,
       return3mPct,
       return5mPct,
+      return15mPct,
       prior3mPct,
       accelerationPct,
       atrPct,
@@ -32615,6 +32638,145 @@ function buildContinuousMarketBreadth(coreScalpData, symbols, now = Date.now()) 
     bySymbol,
   };
 }
+
+/**
+ * Classify a broad directional regime only when fast breadth, 5m breadth,
+ * and both BTC and ETH agree. 15m breadth remains diagnostic rather than a
+ * hard requirement, so a sharp recovery after a selloff is detected early.
+ */
+function classifyBroadDirectionalRegime(breadth = {}) {
+  const samples = Object.values(breadth?.bySymbol || {});
+  const marketCount = Number(breadth?.marketCount) || samples.length;
+  const expectedCount = Number(breadth?.expectedMarketCount) || marketCount;
+  const minimumCoverage = Math.max(12, Math.ceil(expectedCount * 0.5));
+  const fastDirection = String(breadth?.direction || "").toUpperCase();
+  const fastBreadthPct = Number(breadth?.breadthPct);
+
+  const classify = (field) => {
+    const valid = samples.filter((sample) => sample?.[field] === "LONG" || sample?.[field] === "SHORT");
+    const upCount = valid.filter((sample) => sample[field] === "LONG").length;
+    const downCount = valid.filter((sample) => sample[field] === "SHORT").length;
+    const minimumAligned = Math.max(8, Math.ceil(valid.length * 0.60));
+    const direction = valid.length >= minimumCoverage && upCount >= minimumAligned ? "LONG"
+      : valid.length >= minimumCoverage && downCount >= minimumAligned ? "SHORT" : "MIXED";
+    return {
+      direction,
+      marketCount: valid.length,
+      upCount,
+      downCount,
+      breadthPct: valid.length ? Math.max(upCount, downCount) / valid.length * 100 : 0,
+    };
+  };
+
+  const fiveMinute = classify("fiveMinuteDirection");
+  const fifteenMinute = classify("fifteenMinuteDirection");
+  const btc = breadth?.bySymbol?.BTC || null;
+  const eth = breadth?.bySymbol?.ETH || null;
+  const majorsAligned = [btc, eth].every((sample) =>
+    sample?.direction === fastDirection && sample?.fiveMinuteDirection === fastDirection
+  );
+  const confirmed = (fastDirection === "LONG" || fastDirection === "SHORT") &&
+    breadth?.isConfirmed === true &&
+    marketCount >= minimumCoverage &&
+    Number.isFinite(fastBreadthPct) && fastBreadthPct >= 65 &&
+    fiveMinute.direction === fastDirection &&
+    fiveMinute.marketCount >= minimumCoverage &&
+    fiveMinute.breadthPct >= 60 &&
+    majorsAligned;
+
+  return {
+    direction: confirmed ? fastDirection : "MIXED",
+    confirmed,
+    reason: confirmed
+      ? fastDirection === "LONG" ? "BROAD_BULLISH_RECOVERY" : "BROAD_BEARISH_TREND"
+      : "BROAD_DIRECTION_NOT_CONFIRMED",
+    marketCount,
+    expectedMarketCount: expectedCount,
+    fastBreadthPct: Number.isFinite(fastBreadthPct) ? Number(fastBreadthPct.toFixed(1)) : null,
+    fiveMinute,
+    fifteenMinute,
+    btcDirection: btc?.direction || null,
+    btcFiveMinuteDirection: btc?.fiveMinuteDirection || null,
+    ethDirection: eth?.direction || null,
+    ethFiveMinuteDirection: eth?.fiveMinuteDirection || null,
+  };
+}
+__name(classifyBroadDirectionalRegime, "classifyBroadDirectionalRegime");
+function shouldVetoAgainstBroadRegime(candidate, regime) {
+  const side = String(candidate?.side || "").toUpperCase();
+  if (side !== "LONG" && side !== "SHORT") return false;
+
+  // A confirmed multi-timeframe regime has priority. During an early turn,
+  // a sufficiently sampled 5m breadth direction can veto the opposing side
+  // before BTC/ETH and 15m data have fully caught up.
+  const confirmedDirection = regime?.confirmed
+    ? String(regime.direction || "").toUpperCase()
+    : "";
+  const fiveMinuteDirection = String(regime?.fiveMinute?.direction || "").toUpperCase();
+  const direction = ["LONG", "SHORT"].includes(confirmedDirection)
+    ? confirmedDirection
+    : ["LONG", "SHORT"].includes(fiveMinuteDirection)
+      ? fiveMinuteDirection
+      : null;
+  return Boolean(direction && side !== direction);
+}
+__name(shouldVetoAgainstBroadRegime, "shouldVetoAgainstBroadRegime");
+
+function getPullbackBreadthVeto(candidate, breadth, fallbackBreadth, now = Date.now()) {
+  const strategy = String(candidate?.strategy || "").toUpperCase();
+  const side = String(candidate?.side || "").toUpperCase();
+  if (strategy !== "5M_TREND+1M_PULLBACK+RECLAIM" || !["LONG", "SHORT"].includes(side)) return null;
+
+  const up5Pct = Number(breadth?.up5Pct);
+  const sampleCount5m = Number(breadth?.n5);
+  const asOf = Number(breadth?.asOf);
+  const fresh = !Number.isFinite(asOf) || asOf <= 0 ||
+    (now >= asOf - 15_000 && now - asOf <= 5 * 60 * 1000);
+  const hasFreshFiveMinuteBreadth =
+    String(breadth?.status || "").toUpperCase() === "READY" &&
+    Number.isFinite(up5Pct) &&
+    Number.isFinite(sampleCount5m) && sampleCount5m >= 4 &&
+    fresh;
+
+  if (hasFreshFiveMinuteBreadth) {
+    // Keep a genuine two-sided market: ordinary/mixed breadth must not
+    // dictate trade direction. Only a strong, broad 5m imbalance can veto
+    // the opposing side. The neutral band leaves both LONG and SHORT eligible.
+    const strongBullishBreadth = up5Pct >= 65;
+    const strongBearishBreadth = up5Pct <= 35;
+    const opposed = (side === "LONG" && strongBearishBreadth) ||
+      (side === "SHORT" && strongBullishBreadth);
+    if (!opposed) return null;
+    const up15Pct = Number(breadth?.up15Pct);
+    const diagnostic15m = Number.isFinite(up15Pct)
+      ? " 15m breadth is " + up15Pct.toFixed(1) + "% and remains diagnostic."
+      : "";
+    return {
+      source: "STRONG_5M_BREADTH",
+      up5Pct,
+      up15Pct: Number.isFinite(up15Pct) ? up15Pct : null,
+      reason: "Strong " + (strongBullishBreadth ? "bullish" : "bearish") +
+        " 5m peer breadth (" + up5Pct.toFixed(1) +
+        "% positive) opposes the " + side + " entry." + diagnostic15m
+    };
+  }
+
+  const fallbackCount = Number(fallbackBreadth?.marketCount);
+  const fallbackDirection = String(fallbackBreadth?.direction || "").toUpperCase();
+  if (fallbackBreadth?.isConfirmed === true && Number.isFinite(fallbackCount) &&
+      fallbackCount >= 12 && ["LONG", "SHORT"].includes(fallbackDirection) &&
+      fallbackDirection !== side) {
+    return {
+      source: "CONFIRMED_PEER_BREADTH",
+      marketDirection: fallbackDirection,
+      marketCount: fallbackCount,
+      reason: "Confirmed peer breadth is " + fallbackDirection + " across " +
+        fallbackCount + " markets, opposing the " + side + " entry."
+    };
+  }
+  return null;
+}
+__name(getPullbackBreadthVeto, "getPullbackBreadthVeto");
 
 /**
  * Independent one-minute impulse assessment for a requested direction.
@@ -32952,6 +33114,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const confirmedExpansionBySymbol = new Map();
   const expansionEntryEligibleSymbols = new Set();
   const marketBreadth = buildContinuousMarketBreadth(coreScalpData, trendEntrySymbols, now);
+  const broadMarketRegime = classifyBroadDirectionalRegime(marketBreadth);
+  console.info("CIEL_BROAD_MARKET_REGIME " + JSON.stringify(broadMarketRegime));
   const marketVolatilitySnapshot = measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now);
   const priorVolatilityMode = await env.CIEL_STATE.get("ciel:market-volatility:limit-reach:v1", "json").catch(() => null);
   const limitReachVolatilityMode = resolveLimitReachVolatilityMode(marketVolatilitySnapshot, priorVolatilityMode, now);
@@ -33138,7 +33302,18 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   candidates.splice(0, candidates.length, ...expansionCoordinatedCandidates);
   
   if (queuedReviewCount || expiredReviewCount || driftRejectedReviewCount) scanDiagnostics.push({ reason: "REVIEW_QUEUE_RESTORED", carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount });
-  candidates.sort((x, y) => { const boost = (c) => (marketBreadth.isConfirmed && c.side === marketBreadth.direction ? (marketBreadth.isAccelerating ? 0.07 : 0.05) : marketBreadth.direction === "MIXED" && eventIntel?.marketImpact === "BROAD_RISK_OFF" && c.side === "SHORT" ? 0.04 : 0) + Math.min(0.10, Math.max(0, Number(c.reviewQueueAgeMs) || 0) / 60000 * 0.035); return (Number(y.confidence) || 0) + boost(y) - ((Number(x.confidence) || 0) + boost(x)); });
+  candidates.sort((x, y) => {
+    const boost = (c) => (
+      marketBreadth.isConfirmed && c.side === marketBreadth.direction
+        ? (marketBreadth.isAccelerating ? 0.07 : 0.05)
+        : marketBreadth.direction === "MIXED" && eventIntel?.marketImpact === "BROAD_RISK_OFF" && c.side === "SHORT"
+          ? 0.04
+          : marketBreadth.direction === "MIXED" && eventIntel?.marketImpact === "BROAD_RISK_ON" && c.side === "LONG"
+            ? 0.04
+            : 0
+    ) + Math.min(0.10, Math.max(0, Number(c.reviewQueueAgeMs) || 0) / 60000 * 0.035);
+    return (Number(y.confidence) || 0) + boost(y) - ((Number(x.confidence) || 0) + boost(x));
+  });
   await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify({ at: now, watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, rsi: x.rsi, cci: x.cci })) }), { expirationTtl: 86400 }).catch(() => void 0);
   const trendCooldownMs = Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30) * 6e4);
   const initialRiskCandidates = candidates.slice();
@@ -33449,21 +33624,61 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     reviewerMarket.orderFlow = liveEvidence?.[candidate.symbol]?.orderFlow || null;
     candidate.marketBreadth = reviewerMarket.marketBreadth;
     candidate.orderFlow = reviewerMarket.orderFlow;
-    const isPullbackLong = String(candidate.strategy || "").toUpperCase() === "5M_TREND+1M_PULLBACK+RECLAIM" && String(candidate.side || "").toUpperCase() === "LONG";
-    const pullbackBreadth = reviewerMarket.marketBreadth || {};
-    const breadthUp5Pct = Number(pullbackBreadth.up5Pct);
-    const breadthUp15Pct = Number(pullbackBreadth.up15Pct);
-    const hasFreshMultiTimeframeBreadth = String(pullbackBreadth.status || "").toUpperCase() === "READY" && Number.isFinite(breadthUp5Pct) && Number.isFinite(breadthUp15Pct) && (!Number(pullbackBreadth.asOf) || now - Number(pullbackBreadth.asOf) <= 5 * 60 * 1000);
-    const hasConfirmedFallbackBreadth = Number(marketBreadth.marketCount) >= 12 && marketBreadth.isConfirmed === true;
-    const pullbackLongBreadthBlocked = isPullbackLong && (hasFreshMultiTimeframeBreadth ? breadthUp5Pct < 50 || breadthUp15Pct < 50 : hasConfirmedFallbackBreadth && marketBreadth.direction === "SHORT");
-    if (pullbackLongBreadthBlocked) {
-      const detail = hasFreshMultiTimeframeBreadth
-        ? "Only " + breadthUp5Pct.toFixed(1) + "% of peer markets were positive over 5m and " + breadthUp15Pct.toFixed(1) + "% over 15m; both timeframes must be at least 50% for a 5M pullback LONG."
-        : "Confirmed 1m peer breadth is SHORT across " + marketBreadth.marketCount + " markets (" + Number(marketBreadth.breadthPct || 0).toFixed(1) + "% breadth).";
-      const flags = ["LONG_SIDE_BREADTH_VETO", "CROSS_MARKET_BREADTH_AGAINST_LONG"];
-      await persistRejectedAudit("pullback-long-breadth:" + candidate.symbol, () => env.DB.prepare("INSERT INTO advisor_ai_audit(created_at_ms,symbol,side,model,verdict,reason,risk_flags,search_queries,grounding_sources,market_context_json) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(now, candidate.symbol, candidate.side, "CIEL deterministic 5M pullback LONG breadth gate", "WAIT", detail, JSON.stringify(flags), JSON.stringify([]), JSON.stringify([]), JSON.stringify(reviewerMarket)).run());
-      recordCandidateReview(candidate, "MARKET_BREADTH", "LONG_SIDE_BREADTH_VETO", { detail, up5Pct: hasFreshMultiTimeframeBreadth ? breadthUp5Pct : null, up15Pct: hasFreshMultiTimeframeBreadth ? breadthUp15Pct : null, fallbackDirection: hasFreshMultiTimeframeBreadth ? null : marketBreadth.direction });
-      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, reason: detail }));
+    if (shouldVetoAgainstBroadRegime(candidate, broadMarketRegime)) {
+      const vetoDirection = broadMarketRegime.confirmed
+        ? broadMarketRegime.direction
+        : broadMarketRegime.fiveMinute.direction;
+      const directionSource = broadMarketRegime.confirmed
+        ? "confirmed multi-timeframe breadth"
+        : "qualified 5m breadth; 15m and BTC/ETH may still lag";
+      const fiveMinuteBreadthPct = Number(broadMarketRegime.fiveMinute.breadthPct || 0);
+      const detail = "Market direction is " + vetoDirection + " under " + directionSource +
+        " across " + broadMarketRegime.fiveMinute.marketCount + " usable 5m markets (" +
+        fiveMinuteBreadthPct.toFixed(1) + "% directional breadth). Opposing " +
+        String(candidate.side || "").toUpperCase() + " entry rejected.";
+      scanDiagnostics.push({
+        symbol: candidate.symbol,
+        side: candidate.side,
+        strategy: candidate.strategy,
+        reason: "BROAD_MARKET_DIRECTIONAL_VETO",
+        marketDirection: vetoDirection,
+        directionSource,
+        marketCount: broadMarketRegime.marketCount,
+        expectedMarketCount: broadMarketRegime.expectedMarketCount,
+        fastBreadthPct: broadMarketRegime.fastBreadthPct,
+        fiveMinuteBreadthPct: Number(fiveMinuteBreadthPct.toFixed(1)),
+        btcDirection: broadMarketRegime.btcDirection,
+        ethDirection: broadMarketRegime.ethDirection,
+        detail,
+      });
+      recordCandidateReview(candidate, "MARKET_REGIME", "BROAD_MARKET_DIRECTIONAL_VETO", { detail, regime: broadMarketRegime, vetoDirection, directionSource });
+      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, reason: "BROAD_MARKET_DIRECTIONAL_VETO", marketDirection: vetoDirection, directionSource }));
+      continue;
+    }
+    const pullbackBreadthVeto = getPullbackBreadthVeto(
+      candidate,
+      reviewerMarket.marketBreadth || {},
+      marketBreadth,
+      now
+    );
+    if (pullbackBreadthVeto) {
+      const detail = pullbackBreadthVeto.reason;
+      const flags = ["PULLBACK_BREADTH_VETO", "CROSS_MARKET_BREADTH_AGAINST_ENTRY"];
+      await persistRejectedAudit("pullback-breadth:" + candidate.symbol + ":" + candidate.side, () => env.DB.prepare("INSERT INTO advisor_ai_audit(created_at_ms,symbol,side,model,verdict,reason,risk_flags,search_queries,grounding_sources,market_context_json) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(now, candidate.symbol, candidate.side, "CIEL deterministic 5M pullback directional breadth gate", "WAIT", detail, JSON.stringify(flags), JSON.stringify([]), JSON.stringify([]), JSON.stringify(reviewerMarket)).run());
+      recordCandidateReview(candidate, "MARKET_BREADTH", "PULLBACK_BREADTH_VETO", {
+        side: candidate.side,
+        source: pullbackBreadthVeto.source,
+        up5Pct: pullbackBreadthVeto.up5Pct,
+        up15Pct: pullbackBreadthVeto.up15Pct,
+        marketDirection: pullbackBreadthVeto.marketDirection,
+        marketCount: pullbackBreadthVeto.marketCount
+      });
+      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({
+        symbol: candidate.symbol,
+        side: candidate.side,
+        strategy: candidate.strategy,
+        reason: detail
+      }));
       continue;
     }
     const crowdedLong = candidate.side === "LONG" && Number.isFinite(fundingHourly) && Number.isFinite(premiumBps) && fundingHourly >= 5e-5 && premiumBps >= 10;
@@ -34023,9 +34238,33 @@ async function sendTelegram(env, text) {
   if (!response.ok || payload.ok !== true) {
     throw new Error("Telegram sendMessage failed: HTTP " + response.status + "; " + (payload.description || raw.slice(0, 250)));
   }
+  return payload.result || null;
 }
 __name(sendTelegram, "sendTelegram");
 __name2(sendTelegram, "sendTelegram");
+async function deleteTelegramMessage(env, chatId, messageId) {
+  const token = (env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!token || chatId === null || chatId === void 0 || !Number.isInteger(Number(messageId)) || Number(messageId) <= 0) return false;
+  const response = await fetch("https://api.telegram.org/bot" + token + "/deleteMessage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, message_id: Number(messageId) }),
+    signal: AbortSignal.timeout(8e3)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok !== true) {
+    console.warn("Telegram temporary message deletion failed", JSON.stringify({ chatId, messageId, httpStatus: response.status, description: payload.description || null }));
+    return false;
+  }
+  return true;
+}
+__name(deleteTelegramMessage, "deleteTelegramMessage");
+async function deletePaperResetMessagesAfterDelay(env, chatId, messageIds) {
+  await new Promise((resolve) => setTimeout(resolve, 10e3));
+  const uniqueIds = [...new Set(messageIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  await Promise.allSettled(uniqueIds.map((messageId) => deleteTelegramMessage(env, chatId, messageId)));
+}
+__name(deletePaperResetMessagesAfterDelay, "deletePaperResetMessagesAfterDelay");
 async function sendStatus(env) {
   const [status, liveOverride, entryOverride, paperOverride, diagnostics] = await Promise.all([
     readFeedStatus(env),
@@ -34280,13 +34519,15 @@ async function handleTradingModeCommand(env, command) {
 }
 __name(handleTradingModeCommand, "handleTradingModeCommand");
 __name2(handleTradingModeCommand, "handleTradingModeCommand");
-async function handlePaperResetCommand(env, command) {
+async function handlePaperResetCommand(env, command, message, ctx) {
   if (command !== "/paperreset") return false;
+  const chatId = message?.chat?.id;
+  const messageIdsToDelete = [Number(message?.message_id)];
   try {
     const response = await feedStub(env).fetch("https://feed/paper/reset", { method: "POST" });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || result.ok !== true) throw new Error(result.detail || result.error || "Paper reset returned HTTP " + response.status);
-    await sendTelegram(env, [
+    const sent = await sendTelegram(env, [
       "\u{1F9EA} PAPER ACCOUNT RESET COMPLETE",
       "Starting balance: " + Number(result.startingBalanceMon || 100).toFixed(3) + " MON",
       "Available balance: " + Number(result.availableBalanceMon || 100).toFixed(3) + " MON",
@@ -34296,8 +34537,15 @@ async function handlePaperResetCommand(env, command) {
       "New account win/loss counters: 0",
       "Live trading settings and live positions: untouched"
     ].join("\n"));
+    if (sent?.message_id) messageIdsToDelete.push(Number(sent.message_id));
   } catch (error) {
-    await sendTelegram(env, "\u26A0\uFE0F Paper reset failed. The account reset was not confirmed. " + String(error).slice(0, 220));
+    const sent = await sendTelegram(env, "\u26A0\uFE0F Paper reset failed. The account reset was not confirmed. " + String(error).slice(0, 220));
+    if (sent?.message_id) messageIdsToDelete.push(Number(sent.message_id));
+  }
+  if (chatId !== null && chatId !== void 0 && messageIdsToDelete.some((id) => Number.isInteger(id) && id > 0)) {
+    const cleanup = deletePaperResetMessagesAfterDelay(env, chatId, messageIdsToDelete);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cleanup);
+    else await cleanup;
   }
   return true;
 }
@@ -34419,11 +34667,11 @@ async function handleLeverUpManualEntryCommand(env, text) {
 }
 __name(handleLeverUpManualEntryCommand, "handleLeverUpManualEntryCommand");
 __name2(handleLeverUpManualEntryCommand, "handleLeverUpManualEntryCommand");
-async function handleCommand(env, text) {
+async function handleCommand(env, text, message, ctx) {
   const command = (text.trim().split(/\s+/, 1)[0] || "").split("@")[0].toLowerCase();
   if (await handleLeverUpPreflightCommand(env, text)) return;
   if (await handleLeverUpManualEntryCommand(env, text)) return;
-  if (await handlePaperResetCommand(env, command)) return;
+  if (await handlePaperResetCommand(env, command, message, ctx)) return;
   if (await handlePaperBalanceCommand(env, command)) return;
   if (await handleGeminiStatusCommand(env, command)) return;
   if (await handleTradingModeCommand(env, command)) return;
@@ -34500,7 +34748,7 @@ async function removeInlineButtons(env, chatId, messageId) {
 }
 __name(removeInlineButtons, "removeInlineButtons");
 __name2(removeInlineButtons, "removeInlineButtons");
-async function handleTelegramWebhook(request, env) {
+async function handleTelegramWebhook(request, env, ctx) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const secret = (env.TELEGRAM_WEBHOOK_SECRET || "").trim();
   const suppliedSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
@@ -34557,7 +34805,7 @@ async function handleTelegramWebhook(request, env) {
   const text = typeof message.text === "string" ? message.text.trim() : "";
   if (!text.startsWith("/")) return new Response("Ignored", { status: 200 });
   try {
-    await handleCommand(env, text);
+    await handleCommand(env, text, message, ctx);
   } catch (error) {
     const errorDetail = String(error?.message || error).slice(0, 240);
     console.error("Telegram command failed: " + errorDetail);
@@ -36105,7 +36353,7 @@ async function ensureTelegramWebhook(env) {
 __name(ensureTelegramWebhook, "ensureTelegramWebhook");
 __name2(ensureTelegramWebhook, "ensureTelegramWebhook");
 var index_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/telegram/register-webhook") {
       if (request.method !== "POST") return json2({ error: "Method not allowed" }, 405);
@@ -36168,7 +36416,7 @@ var index_default = {
       }
     }
     if (url.pathname === "/telegram/webhook") {
-      return handleTelegramWebhook(request, env);
+      return handleTelegramWebhook(request, env, ctx);
     }
     if (request.method !== "GET") {
       return json2({ error: "Method not allowed" }, 405);
