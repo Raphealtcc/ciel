@@ -32559,18 +32559,30 @@ function buildContinuousMarketBreadth(coreScalpData, symbols, now = Date.now()) 
     const return3mPct = (last.c / threeAgo.c - 1) * 100;
     const prior3mPct = (threeAgo.c / sixAgo.c - 1) * 100;
     const return5mPct = candles.length >= 6 ? (last.c / candles.at(-6).c - 1) * 100 : null;
+    const return15mPct = candles.length >= 16 ? (last.c / candles.at(-16).c - 1) * 100 : null;
     const accelerationPct = return3mPct - prior3mPct;
     const atrPct = calculateBreadthAtrPct(candles);
     const noiseFloorPct = Math.max(0.05, Number(atrPct || 0) * 0.25);
+    const fiveMinuteNoiseFloorPct = Math.max(0.05, Number(atrPct || 0) * 0.25);
+    const fifteenMinuteNoiseFloorPct = Math.max(0.08, Number(atrPct || 0) * 0.35);
     const direction = return3mPct > noiseFloorPct ? "LONG" : return3mPct < -noiseFloorPct ? "SHORT" : null;
+    const fiveMinuteDirection = Number.isFinite(return5mPct)
+      ? return5mPct > fiveMinuteNoiseFloorPct ? "LONG" : return5mPct < -fiveMinuteNoiseFloorPct ? "SHORT" : null
+      : null;
+    const fifteenMinuteDirection = Number.isFinite(return15mPct)
+      ? return15mPct > fifteenMinuteNoiseFloorPct ? "LONG" : return15mPct < -fifteenMinuteNoiseFloorPct ? "SHORT" : null
+      : null;
     const accelerationFloorPct = Math.max(0.015, Number(atrPct || 0) * 0.08);
     const accelerating = direction === "LONG" ? accelerationPct > accelerationFloorPct
       : direction === "SHORT" ? accelerationPct < -accelerationFloorPct : false;
     const sample = {
       symbol,
       direction,
+      fiveMinuteDirection,
+      fifteenMinuteDirection,
       return3mPct,
       return5mPct,
+      return15mPct,
       prior3mPct,
       accelerationPct,
       atrPct,
@@ -32615,6 +32627,75 @@ function buildContinuousMarketBreadth(coreScalpData, symbols, now = Date.now()) 
     bySymbol,
   };
 }
+
+/**
+ * Classify a broad directional regime only when fast breadth, 5m breadth,
+ * and both BTC and ETH agree. 15m breadth remains diagnostic rather than a
+ * hard requirement, so a sharp recovery after a selloff is detected early.
+ */
+function classifyBroadDirectionalRegime(breadth = {}) {
+  const samples = Object.values(breadth?.bySymbol || {});
+  const marketCount = Number(breadth?.marketCount) || samples.length;
+  const expectedCount = Number(breadth?.expectedMarketCount) || marketCount;
+  const minimumCoverage = Math.max(12, Math.ceil(expectedCount * 0.5));
+  const fastDirection = String(breadth?.direction || "").toUpperCase();
+  const fastBreadthPct = Number(breadth?.breadthPct);
+
+  const classify = (field) => {
+    const valid = samples.filter((sample) => sample?.[field] === "LONG" || sample?.[field] === "SHORT");
+    const upCount = valid.filter((sample) => sample[field] === "LONG").length;
+    const downCount = valid.filter((sample) => sample[field] === "SHORT").length;
+    const minimumAligned = Math.max(8, Math.ceil(valid.length * 0.60));
+    const direction = valid.length >= minimumCoverage && upCount >= minimumAligned ? "LONG"
+      : valid.length >= minimumCoverage && downCount >= minimumAligned ? "SHORT" : "MIXED";
+    return {
+      direction,
+      marketCount: valid.length,
+      upCount,
+      downCount,
+      breadthPct: valid.length ? Math.max(upCount, downCount) / valid.length * 100 : 0,
+    };
+  };
+
+  const fiveMinute = classify("fiveMinuteDirection");
+  const fifteenMinute = classify("fifteenMinuteDirection");
+  const btc = breadth?.bySymbol?.BTC || null;
+  const eth = breadth?.bySymbol?.ETH || null;
+  const majorsAligned = [btc, eth].every((sample) =>
+    sample?.direction === fastDirection && sample?.fiveMinuteDirection === fastDirection
+  );
+  const confirmed = (fastDirection === "LONG" || fastDirection === "SHORT") &&
+    breadth?.isConfirmed === true &&
+    marketCount >= minimumCoverage &&
+    Number.isFinite(fastBreadthPct) && fastBreadthPct >= 65 &&
+    fiveMinute.direction === fastDirection &&
+    fiveMinute.marketCount >= minimumCoverage &&
+    fiveMinute.breadthPct >= 60 &&
+    majorsAligned;
+
+  return {
+    direction: confirmed ? fastDirection : "MIXED",
+    confirmed,
+    reason: confirmed
+      ? fastDirection === "LONG" ? "BROAD_BULLISH_RECOVERY" : "BROAD_BEARISH_TREND"
+      : "BROAD_DIRECTION_NOT_CONFIRMED",
+    marketCount,
+    expectedMarketCount: expectedCount,
+    fastBreadthPct: Number.isFinite(fastBreadthPct) ? Number(fastBreadthPct.toFixed(1)) : null,
+    fiveMinute,
+    fifteenMinute,
+    btcDirection: btc?.direction || null,
+    btcFiveMinuteDirection: btc?.fiveMinuteDirection || null,
+    ethDirection: eth?.direction || null,
+    ethFiveMinuteDirection: eth?.fiveMinuteDirection || null,
+  };
+}
+__name(classifyBroadDirectionalRegime, "classifyBroadDirectionalRegime");
+function shouldVetoAgainstBroadRegime(candidate, regime) {
+  const side = String(candidate?.side || "").toUpperCase();
+  return Boolean(regime?.confirmed && (side === "LONG" || side === "SHORT") && side !== regime.direction);
+}
+__name(shouldVetoAgainstBroadRegime, "shouldVetoAgainstBroadRegime");
 
 /**
  * Independent one-minute impulse assessment for a requested direction.
@@ -32952,6 +33033,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const confirmedExpansionBySymbol = new Map();
   const expansionEntryEligibleSymbols = new Set();
   const marketBreadth = buildContinuousMarketBreadth(coreScalpData, trendEntrySymbols, now);
+  const broadMarketRegime = classifyBroadDirectionalRegime(marketBreadth);
+  console.info("CIEL_BROAD_MARKET_REGIME " + JSON.stringify(broadMarketRegime));
   const marketVolatilitySnapshot = measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now);
   const priorVolatilityMode = await env.CIEL_STATE.get("ciel:market-volatility:limit-reach:v1", "json").catch(() => null);
   const limitReachVolatilityMode = resolveLimitReachVolatilityMode(marketVolatilitySnapshot, priorVolatilityMode, now);
@@ -33449,6 +33532,30 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     reviewerMarket.orderFlow = liveEvidence?.[candidate.symbol]?.orderFlow || null;
     candidate.marketBreadth = reviewerMarket.marketBreadth;
     candidate.orderFlow = reviewerMarket.orderFlow;
+    if (shouldVetoAgainstBroadRegime(candidate, broadMarketRegime)) {
+      const detail = "Broad market regime is " + broadMarketRegime.direction +
+        " across " + broadMarketRegime.marketCount + "/" + broadMarketRegime.expectedMarketCount +
+        " markets; 3m breadth " + broadMarketRegime.fastBreadthPct + "% and 5m breadth " +
+        broadMarketRegime.fiveMinute.breadthPct.toFixed(1) + "%, with BTC and ETH aligned. Opposing " +
+        String(candidate.side || "").toUpperCase() + " entry rejected.";
+      scanDiagnostics.push({
+        symbol: candidate.symbol,
+        side: candidate.side,
+        strategy: candidate.strategy,
+        reason: "BROAD_MARKET_DIRECTIONAL_VETO",
+        marketDirection: broadMarketRegime.direction,
+        marketCount: broadMarketRegime.marketCount,
+        expectedMarketCount: broadMarketRegime.expectedMarketCount,
+        fastBreadthPct: broadMarketRegime.fastBreadthPct,
+        fiveMinuteBreadthPct: Number(broadMarketRegime.fiveMinute.breadthPct.toFixed(1)),
+        btcDirection: broadMarketRegime.btcDirection,
+        ethDirection: broadMarketRegime.ethDirection,
+        detail,
+      });
+      recordCandidateReview(candidate, "MARKET_REGIME", "BROAD_MARKET_DIRECTIONAL_VETO", { detail, regime: broadMarketRegime });
+      console.info("CIEL_ADVISOR_REJECT " + JSON.stringify({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, reason: "BROAD_MARKET_DIRECTIONAL_VETO", marketDirection: broadMarketRegime.direction }));
+      continue;
+    }
     const isPullbackLong = String(candidate.strategy || "").toUpperCase() === "5M_TREND+1M_PULLBACK+RECLAIM" && String(candidate.side || "").toUpperCase() === "LONG";
     const pullbackBreadth = reviewerMarket.marketBreadth || {};
     const breadthUp5Pct = Number(pullbackBreadth.up5Pct);
