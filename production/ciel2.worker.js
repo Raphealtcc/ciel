@@ -32739,19 +32739,25 @@ function getPullbackBreadthVeto(candidate, breadth, fallbackBreadth, now = Date.
     fresh;
 
   if (hasFreshFiveMinuteBreadth) {
-    const opposed = side === "LONG" ? up5Pct < 50 : up5Pct > 50;
+    // Keep a genuine two-sided market: ordinary/mixed breadth must not
+    // dictate trade direction. Only a strong, broad 5m imbalance can veto
+    // the opposing side. The neutral band leaves both LONG and SHORT eligible.
+    const strongBullishBreadth = up5Pct >= 65;
+    const strongBearishBreadth = up5Pct <= 35;
+    const opposed = (side === "LONG" && strongBearishBreadth) ||
+      (side === "SHORT" && strongBullishBreadth);
     if (!opposed) return null;
     const up15Pct = Number(breadth?.up15Pct);
     const diagnostic15m = Number.isFinite(up15Pct)
-      ? " 15m breadth is " + up15Pct.toFixed(1) + "% and is diagnostic only during recovery."
+      ? " 15m breadth is " + up15Pct.toFixed(1) + "% and remains diagnostic."
       : "";
     return {
-      source: "FRESH_5M_BREADTH",
+      source: "STRONG_5M_BREADTH",
       up5Pct,
       up15Pct: Number.isFinite(up15Pct) ? up15Pct : null,
-      reason: "Only " + up5Pct.toFixed(1) +
-        "% of peer markets were positive over 5m, opposing the " + side + " entry." +
-        diagnostic15m
+      reason: "Strong " + (strongBullishBreadth ? "bullish" : "bearish") +
+        " 5m peer breadth (" + up5Pct.toFixed(1) +
+        "% positive) opposes the " + side + " entry." + diagnostic15m
     };
   }
 
