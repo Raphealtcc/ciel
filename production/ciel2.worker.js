@@ -34130,9 +34130,33 @@ async function sendTelegram(env, text) {
   if (!response.ok || payload.ok !== true) {
     throw new Error("Telegram sendMessage failed: HTTP " + response.status + "; " + (payload.description || raw.slice(0, 250)));
   }
+  return payload.result || null;
 }
 __name(sendTelegram, "sendTelegram");
 __name2(sendTelegram, "sendTelegram");
+async function deleteTelegramMessage(env, chatId, messageId) {
+  const token = (env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!token || chatId === null || chatId === void 0 || !Number.isInteger(Number(messageId)) || Number(messageId) <= 0) return false;
+  const response = await fetch("https://api.telegram.org/bot" + token + "/deleteMessage", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, message_id: Number(messageId) }),
+    signal: AbortSignal.timeout(8e3)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.ok !== true) {
+    console.warn("Telegram temporary message deletion failed", JSON.stringify({ chatId, messageId, httpStatus: response.status, description: payload.description || null }));
+    return false;
+  }
+  return true;
+}
+__name(deleteTelegramMessage, "deleteTelegramMessage");
+async function deletePaperResetMessagesAfterDelay(env, chatId, messageIds) {
+  await new Promise((resolve) => setTimeout(resolve, 10e3));
+  const uniqueIds = [...new Set(messageIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  await Promise.allSettled(uniqueIds.map((messageId) => deleteTelegramMessage(env, chatId, messageId)));
+}
+__name(deletePaperResetMessagesAfterDelay, "deletePaperResetMessagesAfterDelay");
 async function sendStatus(env) {
   const [status, liveOverride, entryOverride, paperOverride, diagnostics] = await Promise.all([
     readFeedStatus(env),
@@ -34387,13 +34411,15 @@ async function handleTradingModeCommand(env, command) {
 }
 __name(handleTradingModeCommand, "handleTradingModeCommand");
 __name2(handleTradingModeCommand, "handleTradingModeCommand");
-async function handlePaperResetCommand(env, command) {
+async function handlePaperResetCommand(env, command, message, ctx) {
   if (command !== "/paperreset") return false;
+  const chatId = message?.chat?.id;
+  const messageIdsToDelete = [Number(message?.message_id)];
   try {
     const response = await feedStub(env).fetch("https://feed/paper/reset", { method: "POST" });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || result.ok !== true) throw new Error(result.detail || result.error || "Paper reset returned HTTP " + response.status);
-    await sendTelegram(env, [
+    const sent = await sendTelegram(env, [
       "\u{1F9EA} PAPER ACCOUNT RESET COMPLETE",
       "Starting balance: " + Number(result.startingBalanceMon || 100).toFixed(3) + " MON",
       "Available balance: " + Number(result.availableBalanceMon || 100).toFixed(3) + " MON",
@@ -34403,8 +34429,15 @@ async function handlePaperResetCommand(env, command) {
       "New account win/loss counters: 0",
       "Live trading settings and live positions: untouched"
     ].join("\n"));
+    if (sent?.message_id) messageIdsToDelete.push(Number(sent.message_id));
   } catch (error) {
-    await sendTelegram(env, "\u26A0\uFE0F Paper reset failed. The account reset was not confirmed. " + String(error).slice(0, 220));
+    const sent = await sendTelegram(env, "\u26A0\uFE0F Paper reset failed. The account reset was not confirmed. " + String(error).slice(0, 220));
+    if (sent?.message_id) messageIdsToDelete.push(Number(sent.message_id));
+  }
+  if (chatId !== null && chatId !== void 0 && messageIdsToDelete.some((id) => Number.isInteger(id) && id > 0)) {
+    const cleanup = deletePaperResetMessagesAfterDelay(env, chatId, messageIdsToDelete);
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(cleanup);
+    else await cleanup;
   }
   return true;
 }
@@ -34526,11 +34559,11 @@ async function handleLeverUpManualEntryCommand(env, text) {
 }
 __name(handleLeverUpManualEntryCommand, "handleLeverUpManualEntryCommand");
 __name2(handleLeverUpManualEntryCommand, "handleLeverUpManualEntryCommand");
-async function handleCommand(env, text) {
+async function handleCommand(env, text, message, ctx) {
   const command = (text.trim().split(/\s+/, 1)[0] || "").split("@")[0].toLowerCase();
   if (await handleLeverUpPreflightCommand(env, text)) return;
   if (await handleLeverUpManualEntryCommand(env, text)) return;
-  if (await handlePaperResetCommand(env, command)) return;
+  if (await handlePaperResetCommand(env, command, message, ctx)) return;
   if (await handlePaperBalanceCommand(env, command)) return;
   if (await handleGeminiStatusCommand(env, command)) return;
   if (await handleTradingModeCommand(env, command)) return;
@@ -34607,7 +34640,7 @@ async function removeInlineButtons(env, chatId, messageId) {
 }
 __name(removeInlineButtons, "removeInlineButtons");
 __name2(removeInlineButtons, "removeInlineButtons");
-async function handleTelegramWebhook(request, env) {
+async function handleTelegramWebhook(request, env, ctx) {
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const secret = (env.TELEGRAM_WEBHOOK_SECRET || "").trim();
   const suppliedSecret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
@@ -34664,7 +34697,7 @@ async function handleTelegramWebhook(request, env) {
   const text = typeof message.text === "string" ? message.text.trim() : "";
   if (!text.startsWith("/")) return new Response("Ignored", { status: 200 });
   try {
-    await handleCommand(env, text);
+    await handleCommand(env, text, message, ctx);
   } catch (error) {
     const errorDetail = String(error?.message || error).slice(0, 240);
     console.error("Telegram command failed: " + errorDetail);
@@ -36212,7 +36245,7 @@ async function ensureTelegramWebhook(env) {
 __name(ensureTelegramWebhook, "ensureTelegramWebhook");
 __name2(ensureTelegramWebhook, "ensureTelegramWebhook");
 var index_default = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/telegram/register-webhook") {
       if (request.method !== "POST") return json2({ error: "Method not allowed" }, 405);
@@ -36275,7 +36308,7 @@ var index_default = {
       }
     }
     if (url.pathname === "/telegram/webhook") {
-      return handleTelegramWebhook(request, env);
+      return handleTelegramWebhook(request, env, ctx);
     }
     if (request.method !== "GET") {
       return json2({ error: "Method not allowed" }, 405);
