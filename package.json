@@ -101,9 +101,10 @@
     "test:feed-integrity": "node scripts/test-feed-integrity-recovery.mjs",
     "patch:limit-reach-history": "node scripts/apply-limit-reach-history.mjs",
     "test:limit-reach-history": "node scripts/test-limit-reach-history.mjs",
-    "check:production": "node --check production/ciel2.worker.js && npm run test:dynamic-net-profit-floor",
+    "check:production": "node --check production/ciel2.worker.js && npm run test:dynamic-net-profit-floor && npm run test:strategy-risk-improvements",
     "test:limit-reach-empirical-gates": "node scripts/test-limit-reach-empirical-gates.mjs",
-    "test:dynamic-net-profit-floor": "node scripts/test-dynamic-net-profit-floor.mjs"
+    "test:dynamic-net-profit-floor": "node scripts/test-dynamic-net-profit-floor.mjs",
+    "test:strategy-risk-improvements": "node scripts/test-strategy-risk-improvements.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.135.0"

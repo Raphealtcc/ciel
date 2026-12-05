@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const source=await readFile("production/ciel2.worker.js","utf8");
+assert.ok(source.includes('reason: "EXPANDED_10_SHADOW_ONLY"'));
+assert.ok(!source.includes("candidates.push(monLimitReach)"));
+assert.ok(source.includes('"1H_TREND+5M_PULLBACK+RECLAIM",\n    "5M_TREND+1M_PULLBACK+RECLAIM",\n    "LIMIT_REACH_RANGE_REVERSAL",\n    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM"'));
+assert.ok(source.includes("BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE"));
+assert.ok(source.includes("lastManagementReviewAtMs"));
+assert.ok(source.includes("lastManagementReview: t.lastManagementReview || null"));
+console.log("PASS: expanded Limit Reach is shadow-only, sweep strategy is demoted, 15m conflict and review telemetry are active.");

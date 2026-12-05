@@ -31726,6 +31726,24 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
         if (broadBias) t.marketManagerState = { ...(t.marketManagerState || {}), broadMarketBias: broadBias, broadMarketBiasAt: now };
         if (Number.isFinite(Number(decision.peakFavourablePct))) t.bestFavorableMovePct = Math.max(Number(t.bestFavorableMovePct) || 0, Number(decision.peakFavourablePct));
         if (Number.isFinite(Number(decision.maxAdversePct))) t.worstAdverseMovePct = Math.max(Number(t.worstAdverseMovePct) || 0, Number(decision.maxAdversePct));
+        const lastReviewAtMs = Number(t.lastManagementReviewAtMs) || 0;
+        if (!lastReviewAtMs || now - lastReviewAtMs >= 60e3 || decision.action === "CLOSE" || decision.action === "UPDATE_LEVELS") {
+          const reviewRegime = marketBreadthContext?.regime || {};
+          t.lastManagementReviewAtMs = now;
+          t.lastManagementReview = {
+            at: now, action: decision.action || "HOLD", reason: decision.reason || null,
+            grossMovePct: Number.isFinite(move) ? move : null,
+            currentNetProfitPct: Number.isFinite(Number(decision.currentNetProfitPct)) ? Number(decision.currentNetProfitPct) : null,
+            closeScore: Number(decision.closeScore) || 0, adverseStreak: Number(decision.adverseStreak) || 0,
+            maxAdversePct: Number(decision.maxAdversePct) || 0, givebackPct: Number(decision.givebackPct) || 0,
+            broadMarketBias: broadBias?.reason || null,
+            aiReview: paperReview ? { status: paperReview.status || null, action: paperReview.action || null, confidence: Number(paperReview.confidence) || 0 } : null,
+            regime: { direction: reviewRegime.direction || null, confirmed: reviewRegime.confirmed === true,
+              fifteenMinuteDirection: reviewRegime.fifteenMinute?.direction || null,
+              fifteenMinuteConflict: reviewRegime.fifteenMinuteConflict === true }
+          };
+          changed = true;
+        }
         if (decision.action === "UPDATE_LEVELS") {
           const ns = Number(decision.stopPrice) || stop;
           if (ns > 0) t.stopPrice = ns;
@@ -31765,13 +31783,17 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       if (!pnl) continue;
       const pnlMon = Math.max(-Number(t.marginMon), pnl.mon), pnlUsd = pnlMon;
       if (reason === "PROFIT_LOCKED_TRAILING_STOP" && pnlMon <= 0 && !initialStopHit) {
-        t.lastManagementReview = {
-          at: now, action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN",
-          grossPnlMon: Number(pnl.grossMon) || 0, feeMon: Number(pnl.feeMon) || 0, netPnlMon: pnlMon,
-          currentNetProfitPct: Number(decision?.currentNetProfitPct) || 0,
-          closeScore: Number(decision?.closeScore) || 0, trailingStopHit: true, originalStopHit: false
-        };
-        changed = true;
+        const reviewAt = Number(t.lastManagementReviewAtMs) || 0;
+        if (!reviewAt || now - reviewAt >= 60e3) {
+          t.lastManagementReviewAtMs = now;
+          t.lastManagementReview = {
+            at: now, action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN",
+            grossPnlMon: Number(pnl.grossMon) || 0, feeMon: Number(pnl.feeMon) || 0, netPnlMon: pnlMon,
+            currentNetProfitPct: Number(decision?.currentNetProfitPct) || 0,
+            closeScore: Number(decision?.closeScore) || 0, trailingStopHit: true, originalStopHit: false
+          };
+          changed = true;
+        }
         continue;
       }
       if (reason === "STOP_EXIT_PENDING") reason = pnlMon > 0 ? "PROFIT_LOCKED_TRAILING_STOP" : "EMERGENCY_STOP_LOSS";
@@ -31803,6 +31825,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       t.returnOnMarginPct = Number(t.marginMon) > 0 ? pnlMon / Number(t.marginMon) * 100 : 0;
       const exitDiagnostics = {
         entryPrice: entry,
+        lastManagementReview: t.lastManagementReview || null,
         initialStopPrice: Number(t.initialStopPrice) || null,
         initialTargetPrice: Number(t.initialTargetPrice) || null,
         stopPriceAtClose: stop || null,
@@ -33982,10 +34005,10 @@ __name(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
 __name2(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
 function buildStrategyReviewOrder(rotatedPrimaryStrategies, rotatedSecondaryStrategies, strategyCandidateQueues, volatile = false) {
   const volatilePrimaryOrder = [
-    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
     "1H_TREND+5M_PULLBACK+RECLAIM",
     "5M_TREND+1M_PULLBACK+RECLAIM",
-    "LIMIT_REACH_RANGE_REVERSAL"
+    "LIMIT_REACH_RANGE_REVERSAL",
+    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM"
   ];
   const primary = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
   const secondary = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
@@ -34249,9 +34272,23 @@ function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPric
   if (!(entry > 0 && current > 0)) return null;
   const favourablePct = (positionSide === "LONG" ? 1 : -1) * (current / entry - 1) * 100;
   const oneMinute = regime.oneMinute || {};
-  const confirmedAgainst = regime.confirmed === true && String(regime.direction || "") === opposite && favourablePct <= 0;
+  const fifteenMinuteConflict = regime.fifteenMinuteConflict === true;
+  const strongConflictEvidence = favourablePct <= -0.20 && Number(adaptive.closeScore || 0) >= 3 &&
+    peer?.oneMinuteDirection === opposite && peer?.direction === opposite;
+  const confirmedAgainst = regime.confirmed === true && String(regime.direction || "") === opposite &&
+    favourablePct <= 0 && (!fifteenMinuteConflict || strongConflictEvidence);
   const earlyAgainst = regime.earlyConfirmed === true && String(regime.earlyDirection || "") === opposite &&
-    peer?.oneMinuteDirection === opposite && peer?.direction === opposite && favourablePct <= -0.12 && Number(adaptive.closeScore || 0) >= 2;
+    peer?.oneMinuteDirection === opposite && peer?.direction === opposite && favourablePct <= -0.12 &&
+    Number(adaptive.closeScore || 0) >= 2 && (!fifteenMinuteConflict || strongConflictEvidence);
+  const adverseCloseReasons = ["ADAPTIVE_ADVERSE_CUT","ADAPTIVE_EARLY_ADVERSE_CUT","LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT","SCALP_CONTINUATION_FAILED"];
+  const adverseClosePending = ["CLOSE","MARKET_CLOSE"].includes(String(adaptive.action || "").toUpperCase()) &&
+    adverseCloseReasons.includes(String(adaptive.reason || "").toUpperCase());
+  if (fifteenMinuteConflict && regime.confirmed === true && String(regime.direction || "") === opposite &&
+      favourablePct <= 0 && !strongConflictEvidence && adverseClosePending) {
+    return { action: "HOLD", reason: "BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE",
+      direction: opposite, fifteenMinuteDirection: regime.fifteenMinute?.direction || null,
+      breadthPct: Number(regime.fastBreadthPct) || 0, favourablePct, closeScore: Number(adaptive.closeScore) || 0 };
+  }
   if (confirmedAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
   if (earlyAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_EARLY_REVERSAL_EXIT", direction: opposite, breadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
   const broadSupports = regime.confirmed === true && String(regime.direction || "") === positionSide &&
@@ -34952,7 +34989,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
               }
               limitReach.shadowLabGuidance = { ...shadowLabGuidance, selectedSideGuidance: sideGuidance, variantApplied, variantApplication: variantApplied ? "VALIDATED_VARIANT_APPLIED_WITH_EXISTING_RISK_AND_RR_FLOORS" : sideGuidance.recommendedVariant === "CURRENT_RULE" ? "NO_VARIANT_YET_VALIDATED" : "VALIDATED_VARIANT_OUTSIDE_EXISTING_LIMIT_REACH_GUARDS; ORIGINAL_STOP_RETAINED" };
             }
-            candidates.push(limitReach);
+            if (limitReachCoreSymbols.has(sym)) {
+              candidates.push(limitReach);
+            } else {
+              scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", side: limitReach.side,
+                reason: "EXPANDED_10_SHADOW_ONLY", shadowLabStatus: shadowLabGuidance?.status || "NO_GUIDANCE" });
+            }
           }
         } else {
           scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "LIMIT_REACH_SYMBOL_NOT_ALLOWLISTED" });
@@ -34987,7 +35029,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       if (monLimitReach) {
         monLimitReach.limitReachBuildId = limitReachBuildId;
         monLimitReach.limitReachUniverseVariant = "EXPANDED_10";
-        candidates.push(monLimitReach);
+        scanDiagnostics.push({ symbol: "MON", strategy: "LIMIT_REACH_RANGE_REVERSAL", side: monLimitReach.side,
+          reason: "EXPANDED_10_SHADOW_ONLY", shadowOnly: true });
       }
     }
     if (candidates.length === beforeCount) scanDiagnostics.push({ symbol: sym, reason: "NO_QUALIFIED_CANDIDATE" });
