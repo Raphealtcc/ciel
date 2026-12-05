@@ -8,3 +8,16 @@ assert.ok(source.includes("BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE"));
 assert.ok(source.includes("lastManagementReviewAtMs"));
 assert.ok(source.includes("lastManagementReview: t.lastManagementReview || null"));
 console.log("PASS: expanded Limit Reach is shadow-only, sweep strategy is demoted, 15m conflict and review telemetry are active.");
+
+import vm from "node:vm";
+const orderStart=source.indexOf("function buildStrategyReviewOrder(");
+const orderEnd=source.indexOf("__name(buildStrategyReviewOrder",orderStart);
+const orderContext=vm.createContext({});
+vm.runInContext(source.slice(orderStart,orderEnd)+"\\nglobalThis.buildOrder=buildStrategyReviewOrder;",orderContext);
+const strategies=["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","5M_TREND+1M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL"];
+const queues=new Map(strategies.map(x=>[x,[]]));
+for(const volatile of [false,true]){
+ const result=orderContext.buildOrder(strategies,strategies,queues,volatile);
+ assert.equal(result.at(-1),"MULTI_MARKET_LEVEL_SWEEP_RECLAIM","sweep strategy must be last in every regime");
+ assert.equal(new Set(result).size,result.length,"strategy order must not duplicate a strategy");
+}

@@ -34010,9 +34010,13 @@ function buildStrategyReviewOrder(rotatedPrimaryStrategies, rotatedSecondaryStra
     "LIMIT_REACH_RANGE_REVERSAL",
     "MULTI_MARKET_LEVEL_SWEEP_RECLAIM"
   ];
-  const primary = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
-  const secondary = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
-  return primary.filter((strategy) => strategyCandidateQueues?.has?.(strategy)).concat(secondary.filter((strategy) => strategyCandidateQueues?.has?.(strategy)));
+  const primaryBase = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
+  const secondaryBase = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
+  const sweepStrategy = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
+  const ordered = primaryBase.filter((strategy) => strategy !== sweepStrategy && strategyCandidateQueues?.has?.(strategy))
+    .concat(secondaryBase.filter((strategy) => strategy !== sweepStrategy && strategyCandidateQueues?.has?.(strategy)));
+  if (strategyCandidateQueues?.has?.(sweepStrategy)) ordered.push(sweepStrategy);
+  return [...new Set(ordered)];
 }
 __name(buildStrategyReviewOrder, "buildStrategyReviewOrder");
 __name2(buildStrategyReviewOrder, "buildStrategyReviewOrder");
