@@ -13,7 +13,7 @@ import vm from "node:vm";
 const orderStart=source.indexOf("function buildStrategyReviewOrder(");
 const orderEnd=source.indexOf("__name(buildStrategyReviewOrder",orderStart);
 const orderContext=vm.createContext({});
-vm.runInContext(source.slice(orderStart,orderEnd)+"\\nglobalThis.buildOrder=buildStrategyReviewOrder;",orderContext);
+vm.runInContext(source.slice(orderStart,orderEnd)+";globalThis.buildOrder=buildStrategyReviewOrder;",orderContext);
 const strategies=["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","5M_TREND+1M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL"];
 const queues=new Map(strategies.map(x=>[x,[]]));
 for(const volatile of [false,true]){
