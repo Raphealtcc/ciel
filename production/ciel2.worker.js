@@ -31264,6 +31264,7 @@ function evaluateAdaptiveMarketPosition2({
   const entry = Number(entryPrice), price = Number(currentPrice), stop = Number(stopPrice) || 0;
   const pctChange = (a, b) => b > 0 ? (a / b - 1) * 100 : 0;
   const roundTripFeePct = 0.03 * (1 + price / entry);
+  const currentNetProfitPct = direction * pctChange(price, entry) - roundTripFeePct;
   const savedDynamicStop = Number(state.dynamicNetProfitStopPrice) || 0;
   const originalStopHit = stop > 0 && (direction === 1 ? price <= stop : price >= stop);
   const savedNetPeakProfitPct = Number(state.dynamicNetProfitPeakPct);
@@ -31277,15 +31278,17 @@ function evaluateAdaptiveMarketPosition2({
     savedDynamicStopNetPct >= savedNetFloorPct - 1e-6;
   const savedDynamicStopBreached = savedProfitProtectionValid &&
     (direction === 1 ? price <= savedDynamicStop : price >= savedDynamicStop);
-  if (savedProfitProtectionValid && (trailingStopBreached === true || savedDynamicStopBreached)) {
+  // The original hard stop always wins. A profit trail may not close below net break-even.
+  if (originalStopHit) {
+    return { action: "CLOSE", reason: "HARD_STOP_TRIGGERED", reverseConfirmed: false, state };
+  }
+  if (savedProfitProtectionValid && currentNetProfitPct > 0 &&
+      (trailingStopBreached === true || savedDynamicStopBreached)) {
     return {
       action: "CLOSE", reason: "DYNAMIC_NET_PROFIT_FLOOR_EXIT", reverseConfirmed: false,
       profitProtectionTriggered: true, dynamicNetProfitProtectionArmed: true,
       dynamicNetProfitPeakPct: savedNetPeakProfitPct, dynamicNetProfitFloorPct: savedNetFloorPct, state
     };
-  }
-  if (originalStopHit) {
-    return { action: "CLOSE", reason: "HARD_STOP_TRIGGERED", reverseConfirmed: false, state };
   }
   const history = Array.isArray(state.history)
     ? state.history.filter((x) => Number(x?.at) > 0 && adaptiveMarketFinitePositive(x?.price)).slice(-Math.max(8, sampleLimit))
@@ -31323,7 +31326,6 @@ function evaluateAdaptiveMarketPosition2({
     Math.max(0, -direction * pctChange(direction === 1 ? lowWaterPrice : highWaterPrice, entry)));
 
   const netPeakProfitPct = Math.max(0, peakFavourablePct - roundTripFeePct);
-  const currentNetProfitPct = favourablePct - roundTripFeePct;
   const minNetArmPct = 0.04, minNetFloorPct = 0.02, netProfitRetention = 0.65;
   const profitProtectionArmed = netPeakProfitPct >= minNetArmPct;
   const netProfitFloorPct = profitProtectionArmed ? Math.max(minNetFloorPct, netPeakProfitPct * netProfitRetention) : 0;
@@ -31354,7 +31356,7 @@ function evaluateAdaptiveMarketPosition2({
   nextState.adverseStreak = adverseStreak;
   nextState.metrics = metrics;
 
-  if (profitProtectionArmed && currentNetProfitPct <= netProfitFloorPct) {
+  if (profitProtectionArmed && currentNetProfitPct > 0 && currentNetProfitPct <= netProfitFloorPct) {
     return { action: "CLOSE", reason: "DYNAMIC_NET_PROFIT_FLOOR_EXIT", reverseConfirmed: false, profitProtectionTriggered: true, ...metrics, state: nextState };
   }
   const targetHit = target > 0 && (direction === 1 ? price >= target : price <= target);
@@ -31403,7 +31405,13 @@ function evaluateAdaptiveMarketPosition2({
     const tightens = proposedStop <= 0 || (direction === 1 ? candidateStop > proposedStop : candidateStop < proposedStop);
     if (tightens) proposedStop = candidateStop;
     const stopIsValid = direction === 1 ? proposedStop < price : proposedStop > price;
-    if (!stopIsValid) return { action: "CLOSE", reason: "DYNAMIC_NET_PROFIT_FLOOR_EXIT", reverseConfirmed: false, ...metrics, state: nextState };
+    if (!stopIsValid && currentNetProfitPct > 0) {
+      return { action: "CLOSE", reason: "DYNAMIC_NET_PROFIT_FLOOR_EXIT", reverseConfirmed: false, profitProtectionTriggered: true, ...metrics, state: nextState };
+    }
+    if (!stopIsValid) {
+      return { action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN_HOLD",
+        profitProtectionTriggered: false, ...metrics, state: nextState };
+    }
     nextState.dynamicNetProfitStopPrice = proposedStop;
   }
   const stopChanged = proposedStop > 0 && (!savedDynamicStop ||
@@ -31756,6 +31764,16 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       const pnl = paperTradePnl(t, exit, 1);
       if (!pnl) continue;
       const pnlMon = Math.max(-Number(t.marginMon), pnl.mon), pnlUsd = pnlMon;
+      if (reason === "PROFIT_LOCKED_TRAILING_STOP" && pnlMon <= 0 && !initialStopHit) {
+        t.lastManagementReview = {
+          at: now, action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN",
+          grossPnlMon: Number(pnl.grossMon) || 0, feeMon: Number(pnl.feeMon) || 0, netPnlMon: pnlMon,
+          currentNetProfitPct: Number(decision?.currentNetProfitPct) || 0,
+          closeScore: Number(decision?.closeScore) || 0, trailingStopHit: true, originalStopHit: false
+        };
+        changed = true;
+        continue;
+      }
       if (reason === "STOP_EXIT_PENDING") reason = pnlMon > 0 ? "PROFIT_LOCKED_TRAILING_STOP" : "EMERGENCY_STOP_LOSS";
       state.availableBalanceMon = Number(state.availableBalanceMon || 0) + Number(t.marginMon) + pnlMon;
       state.realizedPnlMon = Number(state.realizedPnlMon || 0) + pnlMon;
