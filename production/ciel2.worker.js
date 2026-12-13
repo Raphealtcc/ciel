@@ -13759,6 +13759,7 @@ function limitReachEmpiricalGate(candidate, breadth) {
 }
 __name(limitReachEmpiricalGate, "limitReachEmpiricalGate");
 
+/* CIEL_STRATEGY_FORECAST_CALIBRATION_V1 */
 function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null, strategyStats = {} }) {
   const vetoes = [];
   const components = [];
@@ -13815,8 +13816,8 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     const availableLimitReturns = [limitReturn5m, limitReturn15m, limitReturn60m].filter((value) => value !== null);
     const opposingHorizons = availableLimitReturns.filter((value) => value * directionalSign <= -opposingMoveThreshold).length;
     if (limitReturn5m === null || limitReturn15m === null) limitReachContextPenalty += 2;
-    if (opposingHorizons >= 2) limitReachContextPenalty += 6;
-    else if (opposingHorizons === 1) limitReachContextPenalty += 3;
+    // Directional forecast disagreement is scored once in the Limit Reach
+    // forecast component below. Do not double-penalize the same horizons here.
     const confirmedDirectionalContinuation = breadthOpposes && opposingHorizons >= 2;
     if (confirmedDirectionalContinuation) vetoes.push("LIMIT_REACH_DIRECTIONAL_CONTINUATION_REGIME");
     limitReachDirectionalContext = {
@@ -13886,11 +13887,20 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
       forecastPenalty += 3;
     }
     if (isLimitReach && candidate?.rangePositionEntryConfirmed === true) {
-      forecastScore = f60 !== null && f60 <= -0.75 ? 12 : 17;
+      // A confirmed edge rejection is the primary reversal evidence. Forecasts
+      // refine confidence rather than vetoing the setup or being replaced by
+      // a fixed score. Short-horizon pressure can be the move into the edge;
+      // 60m and fitted trend slope carry more weight against a reversal.
+      let rangeForecastScore = 15;
+      if (f60 !== null) rangeForecastScore += f60 >= 0.25 ? 4 : f60 <= -0.75 ? -4 : f60 > 0 ? 2 : f60 < 0 ? -2 : 0;
+      if (fTrend !== null) rangeForecastScore += fTrend >= 0.15 ? 3 : fTrend <= -0.25 ? -3 : 0;
+      if (f5 !== null) rangeForecastScore += f5 >= minimumMovePct * 0.5 ? 1.5 : f5 <= -minimumMovePct * 0.5 ? -1.5 : 0;
+      if (f15 !== null) rangeForecastScore += f15 >= minimumMovePct * 0.5 ? 1.5 : f15 <= -minimumMovePct * 0.5 ? -1.5 : 0;
+      forecastScore = Math.max(8, Math.min(25, Math.round(rangeForecastScore)));
       forecastPenalty = 0;
     }
   }
-  if (medianReturnPct === null && strategy.includes("LIMIT_REACH") && candidate?.rangePositionEntryConfirmed === true) forecastScore = 17;
+  if (medianReturnPct === null && strategy.includes("LIMIT_REACH") && candidate?.rangePositionEntryConfirmed === true) forecastScore = 15;
   else if (medianReturnPct === null) forecastScore = 10;
   const lowerForecast = finite3(forecast?.lowerReturnPct), upperForecast = finite3(forecast?.upperReturnPct);
   if (lowerForecast !== null && upperForecast !== null && lowerForecast <= 0 && upperForecast >= 0) forecastPenalty += 4;
@@ -34219,11 +34229,15 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
     });
   }
 
+  // Use the freshest closed 1m price for the actual entry reference. Keep the
+  // 5m swing structure as the stop anchor so one noisy 1m candle cannot
+  // redefine the setup's structural invalidation point.
+  const entry = last1.c;
   const priorBars = m5.slice(-4, -1);
   const anchor = side === "LONG"
     ? Math.min(...priorBars.map((c) => c.l), last5.l) - atr5m * 0.08
     : Math.max(...priorBars.map((c) => c.h), last5.h) + atr5m * 0.08;
-  const rawStopPct = side === "LONG" ? (last5.c - anchor) / last5.c * 100 : (anchor - last5.c) / last5.c * 100;
+  const rawStopPct = side === "LONG" ? (entry - anchor) / entry * 100 : (anchor - entry) / entry * 100;
   const stopPct = Math.max(0.12, rawStopPct);
   if (!(stopPct >= 0.12 && stopPct <= 1.10)) {
     return reject("MTF_CONTINUATION_STOP_DISTANCE_OUT_OF_RANGE", { stopPct, rawStopPct });
@@ -34233,16 +34247,27 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
   const peerAligned = comparison?.trendDirection === side;
   const fourHourAligned = Number.isFinite(return4hPct) && sign * return4hPct > 0;
   const peerScore = Number(peer?.relativeStrengthScore) || 0;
-  const confidence = Math.min(0.91, 0.755 +
+  /* CIEL_MTF_OPTIONAL_PULLBACK_TIMING_V1 */
+  // Pullback/reclaim is rewarded when it occurs, but is deliberately optional.
+  const priorOneMinute = m1.slice(-4, -1);
+  const latestOneMinuteAligned = sign * (last1.c - last1.o) > 0;
+  const pullbackSeen = priorOneMinute.some((c) => sign * (c.c - c.o) < 0 || sign * (c.c - ema9_1m) < 0);
+  const reclaimedOneMinuteEma = side === "LONG"
+    ? last1.c >= ema9_1m && last1.o <= ema9_1m
+    : last1.c <= ema9_1m && last1.o >= ema9_1m;
+  const pullbackReclaim = pullbackSeen && reclaimedOneMinuteEma && latestOneMinuteAligned;
+  const timingQuality = pullbackReclaim ? "PULLBACK_RECLAIM" : microAligned ? "MOMENTUM_CONTINUATION" : "EARLY_CONTINUATION";
+  const timingConfidenceAdjustment = pullbackReclaim ? 0.020 : microAligned ? 0.005 : -0.005;
+  const confidence = Math.min(0.91, Math.max(0.70, 0.755 +
     (fourHourAligned ? 0.020 : 0) +
     (peerAligned ? 0.020 : 0) +
     (relativeVolume >= 1 ? 0.020 : 0) +
     (alignedCount === 3 ? 0.010 : 0) +
-    (microAligned ? 0.005 : 0) +
+    timingConfidenceAdjustment +
     Math.max(0, side === "LONG" ? peerScore : -peerScore) * 0.020
-  );
+  ));
   return {
-    symbol: String(symbol).toUpperCase(), side, entry: last5.c, stopPct, targetPct, confidence,
+    symbol: String(symbol).toUpperCase(), side, entry, stopPct, targetPct, confidence,
     scoreComponents: [
       "5M_DIRECTIONAL_MOMENTUM", "15M_SUSTAINED_RETURN", "5M_EMA9_EMA21_STRUCTURE",
       "5M_RELATIVE_VOLUME_CONFIRMATION", "5M_TWO_OF_THREE_ALIGNED_CANDLES",
@@ -34260,10 +34285,12 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
       atr5m, atrPct, extensionAtr: Number(extensionAtr.toFixed(3)),
       maximumExtensionAtr, relativeVolume: Number(relativeVolume.toFixed(3)),
       minimumVolumeRatio, alignedFiveMinuteBars: alignedCount,
-      microReturn3mPct, microAligned, peerTrendDirection: comparison?.trendDirection || "MIXED",
+      microReturn3mPct, microAligned, pullbackSeen, reclaimedOneMinuteEma, pullbackReclaim,
+      timingQuality, timingConfidenceAdjustment, entryReferenceTimeframe: "1m",
+      peerTrendDirection: comparison?.trendDirection || "MIXED",
       relativeStrengthScore: peerScore, fourHourAligned
     },
-    reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure, two of the last three 5m candles in the move direction and minimum relative-volume participation. A completed pullback/retest is not required; 1h/4h are contextual, while extreme 1h opposition, sharp 1m reversal, excessive extension and the original structural stop limits remain enforced."
+    reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure and relative-volume participation. Entry references the freshest closed 1m price; a 1m pullback/reclaim improves timing confidence but is optional, so continuation opportunities remain eligible when no retest forms."
   };
 }
 function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now() } = {}) {
