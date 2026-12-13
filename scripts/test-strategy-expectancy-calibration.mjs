@@ -32,7 +32,7 @@ const analyzeMomentum = compiled("analyzeMultiTimeframeMomentumContinuation", mo
 compiled("analyzeLimitReachIntradayLevels", limitReach);
 
 const evaluateStructure = new Function(
-  "const __name=(f)=>f; const componentSet=(c)=>new Set(c.scoreComponents||[]); const REQUIRED_COMPONENTS={}; const finite=(v)=>v==null?null:Number(v); const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)); " +
+  "const __name=(f)=>f; const __name2=(f)=>f; const componentSet=(c)=>new Set(c.scoreComponents||[]); const REQUIRED_COMPONENTS={}; const finite=(v)=>v==null?null:Number(v); const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)); " +
   structure + "; return structureEvidence;"
 )();
 const structureCandidate = { strategy:"LIMIT_REACH_RANGE_REVERSAL", side:"LONG", scoreComponents:[
@@ -44,7 +44,7 @@ assert.equal(evaluateStructure({...structureCandidate,rejectionQualityScore:0.9}
 assert.equal(evaluateStructure(structureCandidate).score,25);
 
 const evaluateSignalQuality = new Function(
-  "const finite3=(v)=>v===null||v===undefined||v===\"\"?null:Number.isFinite(Number(v))?Number(v):null; " +
+  "const __name=(f)=>f; const __name2=(f)=>f; const finite3=(v)=>v===null||v===undefined||v===\"\"?null:Number.isFinite(Number(v))?Number(v):null; " +
   "const isCounterTrend=(c)=>String(c?.strategy||\"\").includes(\"LIMIT_REACH\"); " +
   "const structureEvidence=()=>({score:25,complete:true,detail:\"test\",missing:[]}); " +
   "const limitReachEmpiricalGate=()=>({allowed:true,variant:\"INTRADAY_REPEATED_LEVEL\",reason:null,breadthReady:true,broadUp:false,broadDown:false,up5Pct:50,up15Pct:50}); " +
