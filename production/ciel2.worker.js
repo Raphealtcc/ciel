@@ -13099,11 +13099,25 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     const lastTwo = entryCandles.slice(-2), invalidation = Math.max(entryAtr * 0.2, entry * 4e-4);
     if (lastTwo.length === 2 && (side2 === "LONG" ? lastTwo.every((c) => c.close < Number(zone2.lower) - invalidation) : lastTwo.every((c) => c.close > Number(zone2.upper) + invalidation))) return;
     const volumeRatio = volumeBase > 0 ? Number(rejection.volume || 0) / volumeBase : null;
-    const volumeBonus = volumeRatio !== null && volumeRatio >= 1.2 ? 5 : volumeRatio !== null && volumeRatio < 0.5 ? -3 : 0;
+    const rejectionRange = Math.max(Number(rejection.high) - Number(rejection.low), 1e-12);
+    const rejectionCloseLocation = clamp2((Number(rejection.close) - Number(rejection.low)) / rejectionRange, 0, 1);
+    const directionalCloseLocation = side2 === "LONG" ? rejectionCloseLocation : 1 - rejectionCloseLocation;
+    const rejectionWickSize = side2 === "LONG"
+      ? Math.min(Number(rejection.open), Number(rejection.close)) - Number(rejection.low)
+      : Number(rejection.high) - Math.max(Number(rejection.open), Number(rejection.close));
+    const rejectionWickRatio = clamp2(rejectionWickSize / rejectionRange, 0, 1);
+    const rejectionQualityScore = clamp2(0.65 * directionalCloseLocation + 0.35 * Math.min(1, rejectionWickRatio * 2), 0, 1);
+    const rejectionQualityAdjustment = (rejectionQualityScore - 0.5) * 6;
+    const rejectionAgeAdjustment = rejectionAge <= 6e4 ? 2 : rejectionAge <= 12e4 ? 1 : -1;
+    const volumeBonus = volumeRatio !== null && volumeRatio >= 1.2 && volumeRatio <= 3 ? 4 : volumeRatio !== null && volumeRatio > 3 ? 2 : volumeRatio !== null && volumeRatio < 0.5 ? -2 : 0;
     const tfBonus = zone2.timeframe === "5m" ? 7 : 3;
     const recency = Math.max(0, 10 - Number(zone2.recencyBars || 0) / (zone2.timeframe === "5m" ? 24 : 20));
-    const score = 52 + Math.min(20, Number(zone2.reactions) * 4) + recency + Math.min(8, Number(zone2.strength || 0) * 2) + tfBonus + volumeBonus - distance * 300;
-    qualified.push({ side: side2, zone: zone2, rejection, distance, volumeRatio, rejectionAge, score: Number(score.toFixed(2)) });
+    const score = Math.max(0, Math.min(100,
+      52 + Math.min(20, Number(zone2.reactions) * 4) + recency + Math.min(8, Number(zone2.strength || 0) * 2) +
+      tfBonus + volumeBonus + rejectionAgeAdjustment + rejectionQualityAdjustment - distance * 300
+    ));
+    qualified.push({ side: side2, zone: zone2, rejection, distance, volumeRatio, rejectionAge, rejectionQualityScore,
+      rejectionWickRatio, directionalCloseLocation, rejectionAgeAdjustment, rejectionQualityAdjustment, score: Number(score.toFixed(2)) });
   }, "assess");
   for (const z of lows) assess("LONG", z);
   for (const z of highs) assess("SHORT", z);
@@ -13171,7 +13185,10 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   const rangeBottom = Number(support.level), rangePeak = Number(resistance.level);
   if (!(rangeBottom > 0 && rangePeak > rangeBottom)) return reject("LIMIT_REACH_INTRADAY_INVALID_LOCAL_RANGE", { side, entry, rangeBottom, rangePeak });
   const rangePosition = clamp2((entry - rangeBottom) / (rangePeak - rangeBottom), 0, 1);
-  const confidence = clamp2(0.73 + Math.min(0.06, Math.max(0, Number(zone.reactions) - 2) * 0.015) + (zone.timeframe === "5m" ? 0.025 : 0.01) + (signal.rejectionAge <= 6e4 ? 0.02 : 0.01) + (signal.volumeRatio !== null && signal.volumeRatio >= 1.2 ? 0.01 : 0), 0.72, 0.9);
+  const confidence = clamp2(0.73 + Math.min(0.06, Math.max(0, Number(zone.reactions) - 2) * 0.015) +
+    (zone.timeframe === "5m" ? 0.025 : 0.01) + (signal.rejectionAge <= 6e4 ? 0.02 : 0.01) +
+    (signal.volumeRatio !== null && signal.volumeRatio >= 1.2 && signal.volumeRatio <= 3 ? 0.005 : 0) +
+    (signal.rejectionQualityScore - 0.5) * 0.02, 0.72, 0.9);
   const edgeComponent = side === "SHORT" ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS" : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS";
   return {
     symbol: token,
@@ -13193,7 +13210,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     ],
     edgeRejectionConfirmed: true,
     rangePositionEntryConfirmed: true,
-    scoreModel: "limit-reach-intraday-repeated-level-v1",
+    scoreModel: "limit-reach-intraday-repeated-level-v2",
     strategy: "LIMIT_REACH_RANGE_REVERSAL",
     regime: "COUNTER_TREND_REVERSAL",
     mode: "RANGE_SCALP",
@@ -13233,6 +13250,11 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     entryVariant: "INTRADAY_REPEATED_LEVEL",
     entryWindow: "4H_1M_PLUS_24H_5M",
     intradayLevelScore: signal.score,
+    rejectionQualityScore: Number(signal.rejectionQualityScore.toFixed(4)),
+    rejectionWickRatio: Number(signal.rejectionWickRatio.toFixed(4)),
+    rejectionCloseLocation: Number(signal.directionalCloseLocation.toFixed(4)),
+    rejectionAgeMs: signal.rejectionAge,
+    rejectionVolumeRatio: Number.isFinite(Number(signal.volumeRatio)) ? Number(signal.volumeRatio.toFixed(4)) : null,
     reason: "Limit Reach intraday repeated-level entry: " + side + " after a fresh rejection at " + Number(zone.level) + " with " + Number(zone.reactions) + " clustered reactions on " + String(zone.timeframe || "intraday") + " candles. Target uses " + targetSource + "; stop is beyond the local rejection zone. Seven-day range position is context, not an entry requirement."
   };
 }
@@ -13651,14 +13673,22 @@ function structureEvidence(candidate) {
     const present = required.filter((key) => components.has(key)).length;
     const hasTarget = components.has("LIMIT_REACH_OPPOSITE_ZONE_TARGET") || components.has("LIMIT_REACH_ATR_PROJECTION_TARGET");
     const total = required.length + 1;
-    const score = Math.round(25 * (present + Number(hasTarget)) / Math.max(1, total));
+    const baseScore = Math.round(25 * (present + Number(hasTarget)) / Math.max(1, total));
+    const isComplete = Boolean(edgeComponent) && present === required.length && hasTarget;
+    const rawRejectionQuality = candidate?.rejectionQualityScore;
+    const rejectionQuality = rawRejectionQuality === null || rawRejectionQuality === undefined
+      ? null : Number.isFinite(Number(rawRejectionQuality)) ? Number(rawRejectionQuality) : null;
+    const rejectionQualityAdjustment = isComplete && rejectionQuality !== null
+      ? Math.round((Math.max(0, Math.min(1, rejectionQuality)) - 0.5) * 4) : 0;
+    const score = Math.max(0, Math.min(25, baseScore + rejectionQualityAdjustment));
     const missing = required.filter((key) => !components.has(key));
     if (!hasTarget) missing.push("LIMIT_REACH_OPPOSITE_ZONE_TARGET_OR_ATR_PROJECTION");
     if (!edgeComponent) missing.push("VALID_LIMIT_REACH_DIRECTION");
     return {
       score,
-      complete: Boolean(edgeComponent) && present === required.length && hasTarget,
-      detail: present + Number(hasTarget) + "/" + total + " direction-specific Limit Reach structure checks",
+      complete: isComplete,
+      detail: present + Number(hasTarget) + "/" + total + " direction-specific Limit Reach structure checks" +
+        (rejectionQuality === null ? "" : "; rejection-quality adjustment " + (rejectionQualityAdjustment >= 0 ? "+" : "") + rejectionQualityAdjustment),
       missing
     };
   }
@@ -13782,6 +13812,8 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   const medianReturnPct = trendHorizonReturnPct ?? finite3(forecast?.medianReturnPct);
   let limitReachContextPenalty = 0;
   let limitReachDirectionalContext = null;
+  let momentumBreadthAdjustment = 0;
+  let momentumBreadthContext = null;
   if (!["LONG", "SHORT"].includes(side)) vetoes.push("INVALID_DIRECTION");
   if (!market || [spreadBps, depthUsd, volumeUsd].some((value) => value === null)) vetoes.push("INCOMPLETE_EXECUTION_MARKET_EVIDENCE");
   if (!(stopPct > 0 && targetPct > 0)) vetoes.push("INVALID_STOP_OR_TARGET");
@@ -13815,8 +13847,8 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     const availableLimitReturns = [limitReturn5m, limitReturn15m, limitReturn60m].filter((value) => value !== null);
     const opposingHorizons = availableLimitReturns.filter((value) => value * directionalSign <= -opposingMoveThreshold).length;
     if (limitReturn5m === null || limitReturn15m === null) limitReachContextPenalty += 2;
-    if (opposingHorizons >= 2) limitReachContextPenalty += 6;
-    else if (opposingHorizons === 1) limitReachContextPenalty += 3;
+    if (opposingHorizons >= 2) limitReachContextPenalty += 4;
+    else if (opposingHorizons === 1) limitReachContextPenalty += 2;
     const confirmedDirectionalContinuation = breadthOpposes && opposingHorizons >= 2;
     if (confirmedDirectionalContinuation) vetoes.push("LIMIT_REACH_DIRECTIONAL_CONTINUATION_REGIME");
     limitReachDirectionalContext = {
@@ -13834,6 +13866,24 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
       flowSufficient,
       classification: empiricalGate.reason ? "EMPIRICAL_VARIANT_OR_BREADTH_BLOCK" : breadthStrongDown ? "BROAD_BEARISH_HISTORICALLY_FAVOURABLE" : breadthStrongUp ? "BROAD_BULLISH_UNFAVOURABLE" : opposingHorizons > 0 ? "MIXED_OR_CONFLICTING" : "NO_CLEAR_DIRECTIONAL_CONFLICT"
     };
+  }
+  if (strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION") {
+    const breadth = market?.marketBreadth || {};
+    const breadth5 = finite3(breadth.up5Pct), breadth15 = finite3(breadth.up15Pct);
+    const n5 = finite3(breadth.n5), n15 = finite3(breadth.n15);
+    const breadthReady = String(breadth.status || "").toUpperCase() === "READY" &&
+      n5 !== null && n5 >= 4 && n15 !== null && n15 >= 4 &&
+      breadth5 !== null && breadth15 !== null;
+    if (breadthReady) {
+      const stronglyOpposed = side === "SHORT"
+        ? breadth5 >= 60 || breadth15 >= 60
+        : breadth5 <= 40 || breadth15 <= 40;
+      const broadlyAligned = side === "SHORT"
+        ? breadth5 <= 40 && breadth15 <= 45
+        : breadth5 >= 60 && breadth15 >= 55;
+      momentumBreadthAdjustment = stronglyOpposed ? -2 : broadlyAligned ? 1 : 0;
+      momentumBreadthContext = { breadth5, breadth15, adjustment: momentumBreadthAdjustment };
+    }
   }
   const structure = structureEvidence(candidate || {});
   components.push({ key: "PRICE_STRUCTURE", score: structure.score, max: 25, detail: structure.detail });
@@ -13886,7 +13936,12 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
       forecastPenalty += 3;
     }
     if (isLimitReach && candidate?.rangePositionEntryConfirmed === true) {
-      forecastScore = f60 !== null && f60 <= -0.75 ? 12 : 17;
+      let rangeForecastScore = 15;
+      if (f60 !== null) rangeForecastScore += f60 >= 0.25 ? 4 : f60 <= -0.75 ? -4 : f60 > 0 ? 2 : f60 < 0 ? -2 : 0;
+      if (fTrend !== null) rangeForecastScore += fTrend >= 0.15 ? 3 : fTrend <= -0.25 ? -3 : 0;
+      if (f5 !== null) rangeForecastScore += f5 >= minimumMovePct * 0.5 ? 1.5 : f5 <= -minimumMovePct * 0.5 ? -1.5 : 0;
+      if (f15 !== null) rangeForecastScore += f15 >= minimumMovePct * 0.5 ? 1.5 : f15 <= -minimumMovePct * 0.5 ? -1.5 : 0;
+      forecastScore = Math.max(8, Math.min(25, Math.round(rangeForecastScore)));
       forecastPenalty = 0;
     }
   }
@@ -13984,7 +14039,7 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   const signedPremiumForPenalty = premiumBps === null ? 0 : side === "LONG" ? premiumBps : side === "SHORT" ? -premiumBps : 0;
   const premiumDirectionPenalty = signedPremiumForPenalty <= -1 ? 4 : 0;
   limitReachContextPenalty = Math.min(12, limitReachContextPenalty);
-  score = Math.max(0, score - shadowPenalty - premiumDirectionPenalty - limitReachContextPenalty);
+  score = Math.max(0, score - shadowPenalty - premiumDirectionPenalty - limitReachContextPenalty + momentumBreadthAdjustment);
   const allowed = vetoes.length === 0 && score >= threshold;
   if (score < threshold) vetoes.push("QUALITY_SCORE_BELOW_THRESHOLD");
   return {
@@ -13998,6 +14053,8 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     premiumDirectionPenalty,
     limitReachContextPenalty,
     limitReachDirectionalContext,
+    momentumBreadthAdjustment,
+    momentumBreadthContext,
     interpretation: "Evidence-quality score, not a win probability or guaranteed return."
   };
 }
@@ -34223,7 +34280,12 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
   const anchor = side === "LONG"
     ? Math.min(...priorBars.map((c) => c.l), last5.l) - atr5m * 0.08
     : Math.max(...priorBars.map((c) => c.h), last5.h) + atr5m * 0.08;
-  const rawStopPct = side === "LONG" ? (last5.c - anchor) / last5.c * 100 : (anchor - last5.c) / last5.c * 100;
+  const oneMinuteStopPct = side === "LONG" ? (last1.c - anchor) / last1.c * 100 : (anchor - last1.c) / last1.c * 100;
+  const oneMinuteEntryIsValid = (side === "LONG" ? last1.c > anchor : last1.c < anchor) && oneMinuteStopPct <= 1.10;
+  const useOneMinuteEntry = oneMinuteEntryIsValid && last1.c > 0;
+  const entry = useOneMinuteEntry ? last1.c : last5.c;
+  const entryReferenceTimeframe = useOneMinuteEntry ? "1m" : "5m";
+  const rawStopPct = side === "LONG" ? (entry - anchor) / entry * 100 : (anchor - entry) / entry * 100;
   const stopPct = Math.max(0.12, rawStopPct);
   if (!(stopPct >= 0.12 && stopPct <= 1.10)) {
     return reject("MTF_CONTINUATION_STOP_DISTANCE_OUT_OF_RANGE", { stopPct, rawStopPct });
@@ -34233,16 +34295,26 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
   const peerAligned = comparison?.trendDirection === side;
   const fourHourAligned = Number.isFinite(return4hPct) && sign * return4hPct > 0;
   const peerScore = Number(peer?.relativeStrengthScore) || 0;
+  const priorOneMinute = m1.slice(-4, -1);
+  const latestOneMinuteAligned = sign * (last1.c - last1.o) > 0;
+  const pullbackSeen = priorOneMinute.some((c) => sign * (c.c - c.o) < 0 || sign * (c.c - ema9_1m) < 0);
+  const reclaimedOneMinuteEma = side === "LONG"
+    ? last1.c >= ema9_1m && last1.o <= ema9_1m
+    : last1.c <= ema9_1m && last1.o >= ema9_1m;
+  const pullbackReclaim = pullbackSeen && reclaimedOneMinuteEma && latestOneMinuteAligned;
+  const timingQuality = pullbackReclaim ? "PULLBACK_RECLAIM" : microAligned ? "MOMENTUM_CONTINUATION" : "EARLY_CONTINUATION";
+  const timingConfidenceAdjustment = pullbackReclaim ? 0.020 : microAligned ? 0.005 : -0.005;
+  const volumeConfidenceAdjustment = relativeVolume >= 1 && relativeVolume <= 2.5 ? 0.020 : 0;
   const confidence = Math.min(0.91, 0.755 +
     (fourHourAligned ? 0.020 : 0) +
     (peerAligned ? 0.020 : 0) +
-    (relativeVolume >= 1 ? 0.020 : 0) +
+    volumeConfidenceAdjustment +
     (alignedCount === 3 ? 0.010 : 0) +
-    (microAligned ? 0.005 : 0) +
+    timingConfidenceAdjustment +
     Math.max(0, side === "LONG" ? peerScore : -peerScore) * 0.020
   );
   return {
-    symbol: String(symbol).toUpperCase(), side, entry: last5.c, stopPct, targetPct, confidence,
+    symbol: String(symbol).toUpperCase(), side, entry, stopPct, targetPct, confidence,
     scoreComponents: [
       "5M_DIRECTIONAL_MOMENTUM", "15M_SUSTAINED_RETURN", "5M_EMA9_EMA21_STRUCTURE",
       "5M_RELATIVE_VOLUME_CONFIRMATION", "5M_TWO_OF_THREE_ALIGNED_CANDLES",
@@ -34260,10 +34332,12 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
       atr5m, atrPct, extensionAtr: Number(extensionAtr.toFixed(3)),
       maximumExtensionAtr, relativeVolume: Number(relativeVolume.toFixed(3)),
       minimumVolumeRatio, alignedFiveMinuteBars: alignedCount,
-      microReturn3mPct, microAligned, peerTrendDirection: comparison?.trendDirection || "MIXED",
+      microReturn3mPct, microAligned, pullbackSeen, reclaimedOneMinuteEma, pullbackReclaim,
+      timingQuality, entryReferenceTimeframe,
+      peerTrendDirection: comparison?.trendDirection || "MIXED",
       relativeStrengthScore: peerScore, fourHourAligned
     },
-    reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure, two of the last three 5m candles in the move direction and minimum relative-volume participation. A completed pullback/retest is not required; 1h/4h are contextual, while extreme 1h opposition, sharp 1m reversal, excessive extension and the original structural stop limits remain enforced."
+    reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure and relative-volume participation. Entry uses the freshest closed 1m price when it remains on the valid side of the 5m structural anchor; an optional 1m pullback/reclaim improves timing confidence but is not required."
   };
 }
 function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now() } = {}) {
