@@ -1,26 +1,28 @@
 # CIEL
 
-## Current production sync (2026-12-01)
+## Current production sync (2026-12-14)
 
-The authoritative deployed CIEL2 Worker bundle is stored at `production/ciel2.worker.js`. Wrangler's `main` entrypoint points to this exact snapshot. It was read from the active Cloudflare Worker after deployment and is byte-for-byte the deployed JavaScript module.
+The authoritative Ciel2 Worker snapshot is stored at `production/ciel2.worker.js` and was read back from the active Cloudflare Worker after deployment. The file in this repository is synced to the deployed module.
 
 - Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
 - Production build marker: `ciel2-limitreach-intraday-repeated-level-v2`
-- Cloudflare deployment: `b6247883-1adf-424b-9b8b-0d444b1e3066`
-- Version: `08192340-f708-40d9-8eb8-88484f835664`
-- Bundle bytes: `1700593`
-- SHA-256: `5626d77a7cf9ad6081d532d2367d2e7fd5298df76591f039e52feb07a2c638ed`
-- Trading mode: paper enabled; live trading and live entries disabled by D1 control flags.
-- Existing D1 and KV bindings remain pointed at the isolated paper/staging resources. Runtime secrets are not stored in this repository.
+- Cloudflare deployment: `1cc90a20-4fe2-4b90-884a-36b14708b03c`
+- Worker version: `659`
+- Cloudflare version ID: `c1834699-c248-406a-a748-fc6664a35dee`
+- Bundle bytes: `1860554`
+- Paper trading: enabled. Live trading: disabled. Kill switch: enabled.
+- Paper inversion rules: Limit Reach paper trades are SHORT-only; other strategies invert research direction except when confirmed broad 5m/15m breadth is at least 65% bullish and the symbol's 15m/60m returns are each at least +0.1%, in which case a research LONG remains LONG.
+- Telegram trade cards distinguish normal inversion from the bullish-regime fallback.
+- Runtime secrets are not stored in this repository.
 
-The older recovery and staging notes below describe historical repository work and must not be treated as the current deployed Worker state. The `reconstructed/` and patch-script workflow remains historical test/recovery material; do not use it to overwrite the production snapshot without first updating it to match the active Worker.
+The snapshot above is the current Ciel2 production baseline. The recovery, staging and original `ciel.leno3z4rrrri.workers.dev` notes below are historical context; do not treat their version numbers, bindings, or deployment identifiers as current Ciel2 production state.
 
-Hyperliquid market monitoring, technical setup detection, local statistical forecasting, Gemini market-context review, Telegram trade cards, manual position tracking, and automatic paper trading on Cloudflare Workers.
+Original Ciel Worker (historical reference; not the current Ciel2 deployment):
 
-- Live Worker: https://ciel.leno3z4rrrri.workers.dev
-- Health endpoint: https://ciel.leno3z4rrrri.workers.dev/health
-- Exact deployed bundle SHA-256: `24e6452b4a2854a1e37f864adcb201d588771460eed68bcd100f5cfbafd564b6`
-- Current live version: 505 (100% allocation); production has not been changed by this audit.
+- Legacy Worker: https://ciel.leno3z4rrrri.workers.dev
+- Legacy health endpoint: https://ciel.leno3z4rrrri.workers.dev/health
+- Historical bundle SHA-256: `24e6452b4a2854a1e37f864adcb201d588771460eed68bcd100f5cfbafd564b6`
+- Historical version: 505. Use the Ciel2 production sync section above for current deployment details.
 
 ## Repository branches
 
