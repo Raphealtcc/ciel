@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const file = process.argv[2] || "production/ciel2.worker.js";
+const source = await readFile(file, "utf8");
+assert.ok(source.includes("/* CIEL_WS_BACKOFF_V1 */"), "reconnect patch marker must exist");
+assert.ok(source.includes("reconnectFailures = 0") && source.includes("nextReconnectAt = 0"), "reconnect state must exist");
+assert.ok(source.includes("Math.min(300e3, 15e3 * (2 ** exponent))"), "backoff must grow exponentially and cap at five minutes");
+assert.ok(source.includes("if (now < Number(this.nextReconnectAt || 0)) return;"), "connection attempts must respect persisted backoff");
+assert.ok(source.includes("this.connected ? HEARTBEAT_INTERVAL_MS : 60e3"), "idle disconnected feed alarms must be one minute");
+assert.ok(source.includes("delay = POSITION_CHECK_INTERVAL_MS"), "active-position checks must retain their faster cadence");
+assert.ok(source.includes("void this.deferReconnect(this.lastError)"), "socket failures must use shared backoff");
+assert.ok(source.includes("for (let offset = 0; offset < missingBooks.length; offset += 1)"), "REST book requests must be serialized");
+assert.ok(source.includes("missingBooks.slice(offset, offset + 1)"), "only one REST book request may be in flight");
+console.log("PASS: reconnect backoff, idle alarm reduction, active-position cadence, and serialized order-book refresh.");

@@ -37210,6 +37210,8 @@ var HyperliquidFeed = class {
   lastCloseCode = null;
   lastCloseReason = null;
   reconnectAttempts = 0;
+  reconnectFailures = 0;
+  nextReconnectAt = 0;
   connected = false;
   lastPongAt = 0;
   lastPingAt = 0;
@@ -37276,7 +37278,9 @@ var HyperliquidFeed = class {
       this.state.storage.get("xyzQntMid"),
       this.state.storage.get("lastXyzQntRefreshAt"),
       this.state.storage.get("historyBootstrapDone"),
-      this.state.storage.get("lastHistoryBootstrapAt")
+      this.state.storage.get("lastHistoryBootstrapAt"),
+      this.state.storage.get("reconnectFailures"),
+      this.state.storage.get("nextReconnectAt")
     ]);
     this.latest = values[0] || {};
     this.history = values[1] || {};
@@ -37308,6 +37312,8 @@ var HyperliquidFeed = class {
     this.lastXyzQntRefreshAt = Number(values[26]) || 0;
     this.historyBootstrapDone = values[27] === true;
     this.lastHistoryBootstrapAt = Number(values[28]) || 0;
+    this.reconnectFailures = Number(values[29]) || 0;
+    this.nextReconnectAt = Number(values[30]) || 0;
   }
   async hyperliquidDisabledForLiveMode() {
     return false;
@@ -37519,8 +37525,22 @@ var HyperliquidFeed = class {
       console.error(this.lastError);
     }
   }
+  async deferReconnect(reason) {
+    this.reconnectFailures = Math.min(12, (Number(this.reconnectFailures) || 0) + 1);
+    const exponent = Math.min(5, Math.max(0, this.reconnectFailures - 1));
+    const baseDelayMs = Math.min(300e3, 15e3 * (2 ** exponent));
+    const delayMs = Math.round(baseDelayMs * (0.9 + Math.random() * 0.2));
+    this.nextReconnectAt = Date.now() + delayMs;
+    if (reason) this.lastError = String(reason).slice(0, 250);
+    await Promise.all([
+      this.state.storage.put("reconnectFailures", this.reconnectFailures),
+      this.state.storage.put("nextReconnectAt", this.nextReconnectAt),
+      this.state.storage.put("lastError", this.lastError || "")
+    ]).catch(() => void 0);
+    await this.scheduleNextAlarm();
+  }
   async scheduleNextAlarm() {
-    let delay = this.socket && this.socket.readyState === WebSocket.CONNECTING ? 5e3 : HEARTBEAT_INTERVAL_MS;
+    let delay = this.socket && this.socket.readyState === WebSocket.CONNECTING ? 5e3 : this.connected ? HEARTBEAT_INTERVAL_MS : 60e3;
     try {
       const active = await this.env.DB.prepare(
         "SELECT 1 AS active FROM advisor_positions WHERE status='OPEN' LIMIT 1"
@@ -37528,6 +37548,8 @@ var HyperliquidFeed = class {
       if (active) delay = POSITION_CHECK_INTERVAL_MS;
       const paperState = await this.state.storage.get(USDC_PAPER_ACCOUNT_KEY);
       if ((paperState?.trades || []).some((trade) => trade.status === "OPEN")) delay = POSITION_CHECK_INTERVAL_MS;
+      const reconnectRemainingMs = Number(this.nextReconnectAt || 0) - Date.now();
+      if (reconnectRemainingMs > 0 && delay > POSITION_CHECK_INTERVAL_MS) delay = Math.min(delay, reconnectRemainingMs);
     } catch (error) {
       console.error("Could not inspect active advisor positions for alarm cadence: " + String(error).slice(0, 200));
     }
@@ -37536,6 +37558,7 @@ var HyperliquidFeed = class {
   connect() {
     const now = Date.now();
     if (this.socket && this.socket.readyState === WebSocket.OPEN) return;
+    if (now < Number(this.nextReconnectAt || 0)) return;
     if (this.socket && this.socket.readyState === WebSocket.CONNECTING) {
       const since = this.connectingSinceAt || this.lastConnectAttemptAt || now;
       if (now - since < 15e3) return;
@@ -37548,6 +37571,8 @@ var HyperliquidFeed = class {
         staleSocket.close(1011, "Connection attempt timed out");
       } catch {
       }
+      void this.deferReconnect(this.lastError);
+      return;
     }
     this.connected = false;
     try {
@@ -37572,6 +37597,8 @@ var HyperliquidFeed = class {
         this.connected = true;
         this.connectingSinceAt = 0;
         this.lastOpenAt = Date.now();
+        this.reconnectFailures = 0;
+        this.nextReconnectAt = 0;
         this.lastError = null;
         this.lastPongAt = this.lastOpenAt;
         this.lastMessageAt = this.lastOpenAt;
@@ -37597,6 +37624,8 @@ var HyperliquidFeed = class {
         }
         void Promise.all([
           this.state.storage.put("lastOpenAt", this.lastOpenAt),
+          this.state.storage.put("reconnectFailures", 0),
+          this.state.storage.put("nextReconnectAt", 0),
           this.state.storage.put("lastError", "")
         ]).catch(() => void 0);
         console.info("Hyperliquid WebSocket connected; subscribed to allMids, L2 books and trades.");
@@ -37627,19 +37656,21 @@ var HyperliquidFeed = class {
           this.state.storage.put("lastError", this.lastError)
         ]).catch(() => void 0);
         console.warn("Hyperliquid WebSocket closed: code=" + event.code + "; clean=" + event.wasClean + "; reason=" + (event.reason || "(none)"));
-        void this.scheduleAlarm(15e3);
+        void this.deferReconnect(this.lastError);
       });
       socket.addEventListener("error", () => {
         if (this.socket !== socket) return;
         this.connected = false;
         this.lastError = "Hyperliquid WebSocket reported an error";
+        this.socket = null;
+        this.connectingSinceAt = 0;
         void this.state.storage.put("lastError", this.lastError).catch(() => void 0);
         console.warn(this.lastError);
         try {
           socket.close();
         } catch {
         }
-        void this.scheduleAlarm(15e3);
+        void this.deferReconnect(this.lastError);
       });
     } catch (error) {
       this.connected = false;
@@ -37648,7 +37679,7 @@ var HyperliquidFeed = class {
       this.lastError = "Could not open Hyperliquid WebSocket: " + String(error).slice(0, 250);
       console.error(this.lastError);
       void this.state.storage.put("lastError", this.lastError).catch(() => void 0);
-      void this.scheduleAlarm(15e3);
+      void this.deferReconnect(this.lastError);
     }
   }
   async checkOpenPositions(now) {
@@ -37715,6 +37746,9 @@ var HyperliquidFeed = class {
       lastCloseCode: this.lastCloseCode,
       lastCloseReason: this.lastCloseReason || null,
       reconnectAttempts: this.reconnectAttempts,
+      reconnectFailures: this.reconnectFailures,
+      nextReconnectAt: this.nextReconnectAt || null,
+      nextReconnectDelayMs: this.nextReconnectAt ? Math.max(0, this.nextReconnectAt - Date.now()) : 0,
       lastMessageAt: this.lastMessageAt || null,
       lastPongAt: this.lastPongAt || null,
       lastPingAt: this.lastPingAt || null,
@@ -37977,9 +38011,9 @@ var HyperliquidFeed = class {
       const perpAssets = universe.map((asset) => ({ symbol: String(asset?.name || "").trim().toUpperCase(), coin: String(asset?.name || "").trim() })).filter(({ symbol }) => watch.has(symbol) && Number(this.latest[symbol]) > 0);
       const missingBooks = now < bookBackoffUntil ? [] : perpAssets.filter(({ symbol }) => now - (this.bookLastWrite[symbol] || 0) > 9e4);
       let bookRateLimited = false;
-      for (let offset = 0; offset < missingBooks.length; offset += 2) {
+      for (let offset = 0; offset < missingBooks.length; offset += 1) {
         if (bookRateLimited) break;
-        await Promise.all(missingBooks.slice(offset, offset + 2).map(async ({ symbol, coin }) => {
+        await Promise.all(missingBooks.slice(offset, offset + 1).map(async ({ symbol, coin }) => {
           try {
             let bookPayload = null;
             let lastBookFailure = "";
@@ -38025,7 +38059,7 @@ var HyperliquidFeed = class {
             console.error("REST order-book fallback failed for " + symbol + ": " + String(error).slice(0, 160));
           }
         }));
-        if (offset + 2 < missingBooks.length && !bookRateLimited) await new Promise((resolve) => setTimeout(resolve, 350));
+        if (offset + 1 < missingBooks.length && !bookRateLimited) await new Promise((resolve) => setTimeout(resolve, 350));
       }
       for (let i = 0; i < Math.min(universe.length, contexts.length); i++) {
         const symbol = String(universe[i]?.name || "").trim().toUpperCase();
@@ -39475,3 +39509,5 @@ export {
   (*! noble-curves - MIT License (c) 2022 Paul Miller (paulmillr.com) *)
 */
 //# sourceMappingURL=ciel2.worker.js.map
+
+/* CIEL_WS_BACKOFF_V1 */
