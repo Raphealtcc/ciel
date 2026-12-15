@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 const file = process.argv[2] || "production/ciel2.worker.js";
 const source = await readFile(file, "utf8");
 assert.ok(source.includes("/* CIEL_WS_BACKOFF_V1 */"), "reconnect patch marker must exist");
+assert.ok(source.includes("/* CIEL_ADAPTIVE_SNAPSHOT_NUMERIC_FIX_V1 */"), "adaptive numeric patch marker must exist");
 assert.ok(source.includes("reconnectFailures = 0") && source.includes("nextReconnectAt = 0"), "reconnect state must exist");
 assert.ok(source.includes("Math.min(300e3, 15e3 * (2 ** exponent))"), "backoff must grow exponentially and cap at five minutes");
 assert.ok(source.includes("if (now < Number(this.nextReconnectAt || 0)) return;"), "connection attempts must respect persisted backoff");
@@ -11,4 +12,9 @@ assert.ok(source.includes("delay = POSITION_CHECK_INTERVAL_MS"), "active-positio
 assert.ok(source.includes("void this.deferReconnect(this.lastError)"), "socket failures must use shared backoff");
 assert.ok(source.includes("for (let offset = 0; offset < missingBooks.length; offset += 1)"), "REST book requests must be serialized");
 assert.ok(source.includes("missingBooks.slice(offset, offset + 1)"), "only one REST book request may be in flight");
-console.log("PASS: reconnect backoff, idle alarm reduction, active-position cadence, and serialized order-book refresh.");
+for (const field of ["tradeCount", "bookEvents", "active10sBuckets"]) {
+  assert.ok(source.includes(field + ":adaptiveFinite(flow." + field + ")"), field + " must use the defined numeric helper");
+}
+assert.ok(source.includes("liquiditySnapshots30s:adaptiveFinite(liquidity.snapshots30s)"), "liquidity snapshot count must use the defined numeric helper");
+assert.ok(!source.includes("tradeCount:num2(flow.tradeCount)"), "undefined num2 calls must be removed");
+console.log("PASS: reconnect backoff, reduced idle alarms, serialized order books, and valid adaptive snapshot numeric conversion.");

@@ -33356,11 +33356,11 @@ function buildAdaptiveExperienceSnapshot(candidate,market={},forecast={},quality
  const strategy=String(c.strategy||c.mode||"UNKNOWN").toUpperCase();
  const orderFlowEvidence={
   status:String(flow.status||"UNKNOWN").toUpperCase(),
-  tradeCount:num2(flow.tradeCount),
-  bookEvents:num2(flow.bookEvents),
-  active10sBuckets:num2(flow.active10sBuckets),
+  tradeCount:adaptiveFinite(flow.tradeCount),
+  bookEvents:adaptiveFinite(flow.bookEvents),
+  active10sBuckets:adaptiveFinite(flow.active10sBuckets),
   liquidityStatus:String(liquidity.status||"UNKNOWN").toUpperCase(),
-  liquiditySnapshots30s:num2(liquidity.snapshots30s),
+  liquiditySnapshots30s:adaptiveFinite(liquidity.snapshots30s),
   absorptionCandidate:String(liquidity.absorptionCandidate||"NONE").toUpperCase()
  };
  return{version:1,capturedAtMs:Number(now)||Date.now(),symbol:String(c.symbol||"UNKNOWN").toUpperCase(),strategy,strategyFamily:adaptiveStrategyFamily(strategy),side:String(c.side||"UNKNOWN").toUpperCase(),mode:String(c.mode||"UNKNOWN").toUpperCase(),regime:String(c.regime||"UNKNOWN").toUpperCase(),entryTimeframe:String(c.entryTimeframe||chart.entryTimeframe||chart.timeframe||"").toUpperCase()||null,entryVariant:String(c.entryVariant||chart.reclaimType||chart.entryVariant||"").toUpperCase()||null,features,orderFlowEvidence}
@@ -39511,3 +39511,5 @@ export {
 //# sourceMappingURL=ciel2.worker.js.map
 
 /* CIEL_WS_BACKOFF_V1 */
+
+/* CIEL_ADAPTIVE_SNAPSHOT_NUMERIC_FIX_V1 */
