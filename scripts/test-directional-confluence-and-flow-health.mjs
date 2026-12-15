@@ -82,7 +82,7 @@ const finite3 = value => value === null || value === undefined || value === "" |
 const evaluateQuality = new Function(
   "finite3", "isCounterTrend", "limitReachEmpiricalGate", "structureEvidence",
   "regimeEvidence", "shadowHorizonMinutesForStrategy",
-  worker.slice(qualityStart, qualityEnd) + "\\nreturn evaluateSignalQuality;"
+  worker.slice(qualityStart, qualityEnd) + "\nreturn evaluateSignalQuality;"
 )(
   finite3,
   () => false,
