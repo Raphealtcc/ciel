@@ -44,4 +44,14 @@ assert.ok(worker.includes('tradeImbalance <= -0.55 : tradeImbalance >= 0.55'),
 assert.ok(worker.includes('flowBookImbalance <= -0.15 : flowBookImbalance >= 0.15'),
   "trend book conflict must be direction-aware for both LONG and SHORT");
 
+
+assert.ok(worker.includes("orderFlowEvidence"), "adaptive snapshots must persist order-flow evidence metadata");
+assert.ok(worker.includes("tradeCount:num2(flow.tradeCount)"), "adaptive snapshots must persist the trade sample count");
+assert.ok(worker.includes("bookEvents:num2(flow.bookEvents)"), "adaptive snapshots must persist the book event count");
+assert.ok(worker.includes("active10sBuckets:num2(flow.active10sBuckets)"), "adaptive snapshots must persist active flow bucket count");
+assert.ok(worker.includes('liquidityStatus:String(liquidity.status||"UNKNOWN").toUpperCase()'),
+  "adaptive snapshots must persist the liquidity-map readiness status");
+assert.ok(worker.includes("liquiditySnapshots30s:num2(liquidity.snapshots30s)"),
+  "adaptive snapshots must persist the recent order-book snapshot count");
+
 console.log("PASS: normal paper direction, strict Limit Reach direction validation, and direction-matched stop/target are enforced.");
