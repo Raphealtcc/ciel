@@ -31645,7 +31645,7 @@ function evaluateAdaptiveMarketPosition2({
   // If price gaps through it, close even when fees/slippage make realised net
   // PnL slightly negative; otherwise a protected winner can fall back to its
   // original hard stop.
-  if (profitProtectionArmed && (trailingStopBreached === true || savedDynamicStopBreached)) {
+  if (trailingStopBreached === true || profitProtectionArmed && savedDynamicStopBreached) {
     return { action: "CLOSE", reason: "PROFIT_TRAIL_STOP_BREACHED", reverseConfirmed: false,
       profitProtectionTriggered: true, ...metrics, profitTrailSignal: true, state: nextState };
   }
