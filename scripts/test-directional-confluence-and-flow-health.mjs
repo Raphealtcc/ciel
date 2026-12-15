@@ -72,6 +72,46 @@ assert.ok(trendBoost > reversalBoost, "broad trend priority should be damped for
 
 assert.ok(worker.includes("orderFlowContradictionPenalty += signedTradePressure <= -0.65 ? 4 : 2"));
 assert.ok(worker.includes("orderFlowContradictionPenalty += signedBookPressure <= -0.25 ? 3 : 2"));
+
+// Exercise the actual signal-quality scorer with a sparse but fresh opposing
+// trade stream. This is a penalty, not a new veto.
+const qualityStart = worker.indexOf("function evaluateSignalQuality(");
+const qualityEnd = worker.indexOf('__name(evaluateSignalQuality, "evaluateSignalQuality");', qualityStart);
+assert.ok(qualityStart >= 0 && qualityEnd > qualityStart);
+const finite3 = value => value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
+const evaluateQuality = new Function(
+  "finite3", "isCounterTrend", "limitReachEmpiricalGate", "structureEvidence",
+  "regimeEvidence", "shadowHorizonMinutesForStrategy",
+  worker.slice(qualityStart, qualityEnd) + "\\nreturn evaluateSignalQuality;"
+)(
+  finite3,
+  () => false,
+  () => ({ allowed: true, reason: null, variant: "RANGE_EDGE", breadthReady: true, broadUp: false, broadDown: false, up5Pct: 50, up15Pct: 50 }),
+  () => ({ score: 25, complete: true, detail: "complete", missing: [] }),
+  () => ({ score: 5, allowed: true, reason: "OK" }),
+  () => 180
+);
+const baseQualityInput = {
+  candidate: { symbol: "ADA", side: "SHORT", strategy: "LIMIT_REACH_RANGE_REVERSAL", mode: "RANGE_SCALP", stopPct: 0.2, targetPct: 0.5, rangePositionEntryConfirmed: true },
+  forecast: { components: { return5mPct: 0.04, return15mPct: 0.14, return60mPct: 0.30, trendProjection5mPct: 0.01 }, medianReturnPct: 0.04 },
+  market: { spreadBps: 2, topDepthUsd: 10000, volume: 1000000, funding: 0, premiumBps: 0, oiChangePct: 0,
+    marketBreadth: { up5Pct: 50, up15Pct: 50, n5: 18, n15: 18 },
+    orderFlow: { status: "INSUFFICIENT", bookEvents: 0, tradeCount: 10, active10sBuckets: 0, tradeImbalance: 0.95, bookImbalance: null } }
+};
+const opposedQuality = evaluateQuality(baseQualityInput);
+const alignedQuality = evaluateQuality({
+  ...baseQualityInput,
+  candidate: { ...baseQualityInput.candidate, side: "LONG" }
+});
+const staleQuality = evaluateQuality({
+  ...baseQualityInput,
+  market: { ...baseQualityInput.market, orderFlow: { ...baseQualityInput.market.orderFlow, status: "STALE" } }
+});
+assert.equal(opposedQuality.orderFlowContradictionPenalty, 4);
+assert.equal(alignedQuality.orderFlowContradictionPenalty, 0);
+assert.equal(staleQuality.orderFlowContradictionPenalty, 0);
+assert.equal(opposedQuality.allowed, true, "opposing sparse flow should rank down the setup, not impose a new hard gate");
+
 assert.ok(worker.includes("this.orderFlow[symbol] = appendBookFlowSnapshot(this.orderFlow[symbol]"));
 assert.ok(worker.includes("websocketDiagnostics: { channelCounts: { ...this.wsChannelCounts }"));
 assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "one-minute advisor cadence must remain unchanged");
