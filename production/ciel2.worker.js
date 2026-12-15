@@ -13923,6 +13923,22 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     const sufficientFlow = (flowBookEvents !== null && flowBookEvents >= 4 || depthBackedFlow) && flowTradeCount !== null && flowTradeCount >= 5 && flowActiveBuckets !== null && flowActiveBuckets >= 2 && flowBookImbalance !== null && flowTradeImbalance !== null;
     const flowSufficient = ["MIXED", "PERSISTENT"].includes(flowStatus) && sufficientFlow;
     if (!flowSufficient) limitReachContextPenalty += 2;
+    // A sparse but fresh trade stream can still reveal immediate pressure.
+    // Penalise a direction opposed by that pressure without vetoing the setup.
+    let orderFlowContradictionPenalty = 0;
+    const usableTradePressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
+      flowTradeCount !== null && flowTradeCount >= 5 && flowTradeImbalance !== null;
+    const signedTradePressure = usableTradePressure ? flowTradeImbalance * directionalSign : null;
+    const tradePressureOpposes = signedTradePressure !== null && signedTradePressure <= -0.20;
+    if (tradePressureOpposes) orderFlowContradictionPenalty += signedTradePressure <= -0.65 ? 4 : 2;
+    const usableBookPressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
+      flowBookEvents !== null && flowBookEvents >= 2 && flowActiveBuckets !== null && flowActiveBuckets >= 2 &&
+      flowBookImbalance !== null;
+    const signedBookPressure = usableBookPressure ? flowBookImbalance * directionalSign : null;
+    const bookPressureOpposes = signedBookPressure !== null && signedBookPressure <= -0.10;
+    if (bookPressureOpposes) orderFlowContradictionPenalty += signedBookPressure <= -0.25 ? 3 : 2;
+    if (tradePressureOpposes && bookPressureOpposes) orderFlowContradictionPenalty += 2;
+    limitReachContextPenalty += orderFlowContradictionPenalty;
     const limitReturn5m = finite3(forecastParts.return5mPct);
     const limitReturn15m = finite3(forecastParts.return15mPct);
     const limitReturn60m = finite3(forecastParts.return60mPct);
@@ -13971,6 +13987,9 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
       establishedFourHourOpposition,
       flowStatus,
       flowSufficient,
+      orderFlowContradictionPenalty,
+      tradePressureOpposes,
+      bookPressureOpposes,
       classification: empiricalGate.reason ? "EMPIRICAL_VARIANT_OR_BREADTH_BLOCK" : establishedFourHourOpposition ? "CONFIRMED_4H_TREND_OPPOSITION" : establishedTrendOpposes ? "HIGHER_TIMEFRAME_TREND_OPPOSITION" : breadthStrongDown ? "BROAD_BEARISH_HISTORICALLY_FAVOURABLE" : breadthStrongUp ? "BROAD_BULLISH_UNFAVOURABLE" : opposingHorizons > 0 ? "MIXED_OR_CONFLICTING" : "NO_CLEAR_DIRECTIONAL_CONFLICT"
     };
   }
@@ -14178,6 +14197,7 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     forecastPenalty,
     premiumDirectionPenalty,
     limitReachContextPenalty,
+    orderFlowContradictionPenalty: strategy === "LIMIT_REACH_RANGE_REVERSAL" ? orderFlowContradictionPenalty : 0,
     limitReachDirectionalContext,
     momentumBreadthAdjustment,
     momentumBreadthContext,
@@ -33462,6 +33482,81 @@ async function loadLimitReachPaperOutcomeProfile(env, storage, now = Date.now())
   }
 }
 
+function candidateDirectionalEvidenceAdjustment(candidate = {}, market = {}, forecast = {}) {
+  const side = String(candidate?.side || "").toUpperCase();
+  if (side !== "LONG" && side !== "SHORT") return { adjustment: 0, source: "NO_VALID_SIDE" };
+  const sign = side === "LONG" ? 1 : -1;
+  const strategy = String(candidate?.strategy || "").toUpperCase();
+  const reversal = /LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL/.test(strategy);
+  const components = forecast?.components || {};
+  const breadth = market?.marketBreadth || {};
+  const flow = market?.orderFlow || {};
+  const finite = (value) => value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  let adjustment = 0;
+  const evidence = {};
+  const addDirectional = (key, raw, threshold, weight) => {
+    const value = finite(raw);
+    if (value === null || Math.abs(value) < threshold) return;
+    const signed = clamp(value / (threshold * 2), -1, 1) * sign;
+    const contribution = signed * weight;
+    adjustment += contribution;
+    evidence[key] = { value, contribution: Number(contribution.toFixed(4)) };
+  };
+  addDirectional("return5m", components.return5mPct ?? forecast.return5mPct, 0.08, reversal ? 0.008 : 0.014);
+  addDirectional("return15m", components.return15mPct ?? forecast.return15mPct, 0.12, reversal ? 0.008 : 0.018);
+  addDirectional("return60m", components.return60mPct ?? forecast.return60mPct, 0.20, reversal ? 0.003 : 0.014);
+  const up5 = finite(breadth.up5Pct), up15 = finite(breadth.up15Pct);
+  if (!reversal) {
+    if (up5 !== null && Number(breadth.n5 ?? 0) >= 4 && (up5 >= 60 || up5 <= 40)) {
+      const contribution = ((up5 - 50) / 50) * sign * 0.012;
+      adjustment += contribution;
+      evidence.breadth5 = { value: up5, contribution: Number(contribution.toFixed(4)) };
+    }
+    if (up15 !== null && Number(breadth.n15 ?? 0) >= 4 && (up15 >= 60 || up15 <= 40)) {
+      const contribution = ((up15 - 50) / 50) * sign * 0.012;
+      adjustment += contribution;
+      evidence.breadth15 = { value: up15, contribution: Number(contribution.toFixed(4)) };
+    }
+  }
+  const flowStatus = String(flow.status || "").toUpperCase();
+  const tradeCount = finite(flow.tradeCount);
+  const tradeImbalance = finite(flow.tradeImbalance);
+  if (!["STALE", "UNAVAILABLE"].includes(flowStatus) && tradeCount !== null && tradeCount >= 5 && tradeImbalance !== null && Math.abs(tradeImbalance) >= 0.2) {
+    const contribution = clamp(tradeImbalance, -1, 1) * sign * 0.025;
+    adjustment += contribution;
+    evidence.tradeFlow = { value: tradeImbalance, trades: tradeCount, contribution: Number(contribution.toFixed(4)) };
+  }
+  const bookEvents = finite(flow.bookEvents);
+  const activeBuckets = finite(flow.active10sBuckets);
+  const bookImbalance = finite(flow.bookImbalance);
+  if (!["STALE", "UNAVAILABLE"].includes(flowStatus) && bookEvents !== null && bookEvents >= 2 && activeBuckets !== null && activeBuckets >= 2 && bookImbalance !== null && Math.abs(bookImbalance) >= 0.08) {
+    const contribution = clamp(bookImbalance, -1, 1) * sign * 0.025;
+    adjustment += contribution;
+    evidence.bookFlow = { value: bookImbalance, events: bookEvents, buckets: activeBuckets, contribution: Number(contribution.toFixed(4)) };
+  }
+  return {
+    adjustment: Number(clamp(adjustment, -0.08, 0.08).toFixed(4)),
+    source: "MULTI_HORIZON_BREADTH_AND_MICROSTRUCTURE",
+    reversal,
+    evidence
+  };
+}
+__name(candidateDirectionalEvidenceAdjustment, "candidateDirectionalEvidenceAdjustment");
+__name2(candidateDirectionalEvidenceAdjustment, "candidateDirectionalEvidenceAdjustment");
+function candidateBreadthPriority(candidate = {}, marketBreadth = {}) {
+  const side = String(candidate?.side || "").toUpperCase();
+  const strategy = String(candidate?.strategy || "").toUpperCase();
+  const reversal = /LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL/.test(strategy);
+  const trendPriority = marketBreadth.isConfirmed && side === marketBreadth.direction
+    ? reversal ? (marketBreadth.isAccelerating ? 0.018 : 0.012) : (marketBreadth.isAccelerating ? 0.07 : 0.05)
+    : 0;
+  const queueAgePriority = Math.min(0.12, Math.max(0, Number(candidate.reviewQueueAgeMs) || 0) / 6e4 * 0.04);
+  return trendPriority + queueAgePriority;
+}
+__name(candidateBreadthPriority, "candidateBreadthPriority");
+__name2(candidateBreadthPriority, "candidateBreadthPriority");
+
 function adaptiveStrategyPriority(candidate = {}) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
   if (strategy === "MULTIDAY_TREND_FOLLOWING") return 0.035;
@@ -35637,15 +35732,16 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const netRewardPct = targetPct - 0.06, netRiskPct = stopPct + 0.06;
       candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
       const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
-      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority;
+      candidate.directionalEvidenceAdjustment = candidateDirectionalEvidenceAdjustment(candidate, selectionMarket, selectionForecast);
+      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0);
     }
     const preferredExpansion = eligibleGroup.find((candidate) => String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION" && expansionEntryEligibleSymbols.has(symbol) && confirmedExpansionBySymbol.get(symbol)?.side === candidate.side);
     const fallbackRanked = eligibleGroup.filter((candidate) => candidate !== preferredExpansion).sort((a, b) => {
-      const boost = /* @__PURE__ */ __name((c) => (marketBreadth.isConfirmed && c.side === marketBreadth.direction ? marketBreadth.isAccelerating ? 0.07 : 0.05 : 0) + Math.min(0.12, Math.max(0, Number(c.reviewQueueAgeMs) || 0) / 6e4 * 0.04), "boost");
+      const boost = /* @__PURE__ */ __name((c) => candidateBreadthPriority(c, marketBreadth), "boost");
       return (Number(b.adaptiveScore ?? b.confidence)||0)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.adaptiveScore ?? a.confidence)||0)+boost(a)+(Number(a.crossAssetPriority)||0));
     });
     const ranked = preferredExpansion ? [preferredExpansion, ...fallbackRanked] : eligibleGroup.slice().sort((a, b) => {
-      const boost = /* @__PURE__ */ __name((c) => (marketBreadth.isConfirmed && c.side === marketBreadth.direction ? marketBreadth.isAccelerating ? 0.07 : 0.05 : 0) + Math.min(0.12, Math.max(0, Number(c.reviewQueueAgeMs) || 0) / 6e4 * 0.04), "boost");
+      const boost = /* @__PURE__ */ __name((c) => candidateBreadthPriority(c, marketBreadth), "boost");
       return (Number(b.adaptiveScore ?? b.confidence)||0)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.adaptiveScore ?? a.confidence)||0)+boost(a)+(Number(a.crossAssetPriority)||0));
     });
     const sized = ranked.map((candidate) => ({ candidate, ...sizeForCandidate(candidate) }));
@@ -37838,7 +37934,7 @@ var HyperliquidFeed = class {
       const context = this.contextHistory[symbol]?.at(-1), latestBook = this.latestBooks[symbol]; const contextAgeMs = context ? now - Number(context.ts_ms) : null, marketBookAgeMs = latestBook ? now - Number(latestBook.ts_ms) : null; const marketQualityMissingReason = !context ? "NO_DERIVATIVES_CONTEXT_SNAPSHOT" : !latestBook ? "NO_ORDER_BOOK_SNAPSHOT" : !Number.isFinite(contextAgeMs) || contextAgeMs > 18e4 || contextAgeMs < -3000 ? "DERIVATIVES_CONTEXT_STALE_OR_FUTURE" : !Number.isFinite(marketBookAgeMs) || marketBookAgeMs > 18e4 || marketBookAgeMs < -3000 ? "ORDER_BOOK_SNAPSHOT_STALE_OR_FUTURE" : [context.funding_rate, context.open_interest, context.day_ntl_volume, context.mark_px, context.oracle_px].some((value) => value === null || value === void 0 || !Number.isFinite(Number(value))) ? "DERIVATIVES_CONTEXT_INCOMPLETE" : null; bySymbol[symbol] = { ...flow, bookReceipts: Number(record.bookReceiptCount || 0), tradeReceipts: Number(record.tradeReceiptCount || 0), lastBookAt: Number(record.lastBookAt || 0) || null, lastTradeAt: Number(record.lastTradeAt || 0) || null, bookAgeMs: record.lastBookAt ? now - Number(record.lastBookAt) : null, tradeAgeMs: record.lastTradeAt ? now - Number(record.lastTradeAt) : null, derivativesContextAt: Number(context?.ts_ms) || null, derivativesContextAgeMs: contextAgeMs, marketBookAt: Number(latestBook?.ts_ms) || null, marketBookAgeMs, marketQualityReady: marketQualityMissingReason === null, marketQualityMissingReason };
     }
     const rows = Object.entries(bySymbol).map(([symbol, flow]) => ({ symbol, ...flow }));
-    const snapshot = { at: now, connected: this.connected === true, lastOpenAt: this.lastOpenAt || null, lastMessageAt: this.lastMessageAt || null, monitoredSymbols: symbols.length, freshSymbols: rows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: rows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: rows.filter((flow) => ["STALE", "UNAVAILABLE"].includes(flow.status)).map((flow) => flow.symbol), noBookReceiptSymbols: rows.filter((flow) => flow.bookReceipts === 0).map((flow) => flow.symbol), noTradeReceiptSymbols: rows.filter((flow) => flow.tradeReceipts === 0).map((flow) => flow.symbol), noRecentBookEventSymbols: rows.filter((flow) => flow.bookEvents === 0).map((flow) => flow.symbol), noRecentTradeEventSymbols: rows.filter((flow) => flow.tradeCount === 0).map((flow) => flow.symbol), liquidityMapReadySymbols: rows.filter((flow) => flow.liquidityMap?.status === "READY").map((flow) => flow.symbol), noDepthHistorySymbols: rows.filter((flow) => flow.liquidityMap?.status !== "READY").map((flow) => flow.symbol), marketQualityReadySymbols: rows.filter((flow) => flow.marketQualityReady).map((flow) => flow.symbol), marketQualityMissingSymbols: rows.filter((flow) => !flow.marketQualityReady).map((flow) => ({ symbol: flow.symbol, reason: flow.marketQualityMissingReason, derivativesContextAgeMs: flow.derivativesContextAgeMs, marketBookAgeMs: flow.marketBookAgeMs })), bySymbol };
+    const snapshot = { at: now, connected: this.connected === true, lastOpenAt: this.lastOpenAt || null, lastMessageAt: this.lastMessageAt || null, websocketDiagnostics: { channelCounts: { ...this.wsChannelCounts }, firstSeenChannels: Object.keys(this.wsChannelFirstSeen), expectedSubscriptions: this.wsExpectedSubscriptions, acknowledgedSubscriptions: this.wsSubscriptionAckCount, pendingSubscriptions: Math.max(0, this.wsExpectedSubscriptions - this.wsSubscriptionAckCount), subscriptionErrors: this.wsSubscriptionErrors.slice(-10) }, monitoredSymbols: symbols.length, freshSymbols: rows.filter((flow) => !["STALE", "UNAVAILABLE"].includes(flow.status)).length, persistentSymbols: rows.filter((flow) => flow.status === "PERSISTENT").length, staleSymbols: rows.filter((flow) => ["STALE", "UNAVAILABLE"].includes(flow.status)).map((flow) => flow.symbol), noBookReceiptSymbols: rows.filter((flow) => flow.bookReceipts === 0).map((flow) => flow.symbol), noTradeReceiptSymbols: rows.filter((flow) => flow.tradeReceipts === 0).map((flow) => flow.symbol), noRecentBookEventSymbols: rows.filter((flow) => flow.bookEvents === 0).map((flow) => flow.symbol), noRecentTradeEventSymbols: rows.filter((flow) => flow.tradeCount === 0).map((flow) => flow.symbol), liquidityMapReadySymbols: rows.filter((flow) => flow.liquidityMap?.status === "READY").map((flow) => flow.symbol), noDepthHistorySymbols: rows.filter((flow) => flow.liquidityMap?.status !== "READY").map((flow) => flow.symbol), marketQualityReadySymbols: rows.filter((flow) => flow.marketQualityReady).map((flow) => flow.symbol), marketQualityMissingSymbols: rows.filter((flow) => !flow.marketQualityReady).map((flow) => ({ symbol: flow.symbol, reason: flow.marketQualityMissingReason, derivativesContextAgeMs: flow.derivativesContextAgeMs, marketBookAgeMs: flow.marketBookAgeMs })), bySymbol };
     await this.env.CIEL_STATE.put("ciel:feed:orderflow-health:v1", JSON.stringify(snapshot), { expirationTtl: 86400 }).catch((error) => console.error("Order-flow health KV write failed: " + String(error).slice(0, 160)));
   }
   async onSocketMessage(raw) {
@@ -38112,6 +38208,18 @@ var HyperliquidFeed = class {
             const snapshot = { ts_ms: receivedAt, source_ts_ms: Number.isFinite(sourceTime) && sourceTime > 0 ? sourceTime : null, best_bid: bid.price, best_ask: ask.price, bid_size: Number.isFinite(bid.size) ? bid.size : 0, ask_size: Number.isFinite(ask.size) ? ask.size : 0, spread_bps: (ask.price - bid.price) / mid * 1e4 };
             this.latestBooks[symbol] = snapshot;
             this.bookLastWrite[symbol] = receivedAt;
+            // Keep REST fallback book receipts visible to the order-flow ledger.
+            // Sparse REST snapshots are not treated as persistent OFI events.
+            this.orderFlow[symbol] = appendBookFlowSnapshot(this.orderFlow[symbol], {
+              ...snapshot,
+              depth_bids: levels[0].slice(0, 20),
+              depth_asks: levels[1].slice(0, 20)
+            }, receivedAt);
+            if (receivedAt - Number(this.orderFlowLastPersistAt || 0) >= 1e4) {
+              this.orderFlowLastPersistAt = receivedAt;
+              await this.state.storage.put("orderFlow", this.orderFlow).catch(() => void 0);
+              await this.persistOrderFlowHealth(receivedAt);
+            }
           } catch (error) {
             console.error("REST order-book fallback failed for " + symbol + ": " + String(error).slice(0, 160));
           }
