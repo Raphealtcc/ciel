@@ -64,6 +64,16 @@ const profitableStopBreach = evaluate({
 assert.equal(profitableStopBreach.action, "CLOSE");
 assert.equal(profitableStopBreach.reason, "PROFIT_TRAIL_STOP_BREACHED");
 
+const movedStopWithoutManagerState = evaluate({
+  side: "LONG", entryPrice: 100, currentPrice: 99.99, stopPrice: 98.5,
+  targetPrice: 103, state: { history: [{ at: now - 30_000, price: 100.1 }] },
+  now, trailProfile: "LIMIT_REACH", sampleLimit: 24, sampleIntervalMs: 20_000,
+  trailingStopBreached: true
+});
+assert.equal(movedStopWithoutManagerState.action, "CLOSE");
+assert.equal(movedStopWithoutManagerState.reason, "PROFIT_TRAIL_STOP_BREACHED",
+  "a breached moved stop must remain authoritative even if manager state is missing");
+
 const originalHardStop = evaluate({
   side: "LONG", entryPrice: 100, currentPrice: 98.0, stopPrice: 98.5,
   targetPrice: 103, state: armedState, now, trailProfile: "LIMIT_REACH",
