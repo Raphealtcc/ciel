@@ -13929,13 +13929,13 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     orderFlowContradictionPenalty = 0;
     const usableTradePressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
       flowTradeCount !== null && flowTradeCount >= 5 && flowTradeImbalance !== null;
-    const signedTradePressure = usableTradePressure ? flowTradeImbalance * directionalSign : null;
+    const signedTradePressure = usableTradePressure ? flowTradeImbalance * (side === "LONG" ? 1 : -1) : null;
     const tradePressureOpposes = signedTradePressure !== null && signedTradePressure <= -0.20;
     if (tradePressureOpposes) orderFlowContradictionPenalty += signedTradePressure <= -0.65 ? 4 : 2;
     const usableBookPressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
       flowBookEvents !== null && flowBookEvents >= 2 && flowActiveBuckets !== null && flowActiveBuckets >= 2 &&
       flowBookImbalance !== null;
-    const signedBookPressure = usableBookPressure ? flowBookImbalance * directionalSign : null;
+    const signedBookPressure = usableBookPressure ? flowBookImbalance * (side === "LONG" ? 1 : -1) : null;
     const bookPressureOpposes = signedBookPressure !== null && signedBookPressure <= -0.10;
     if (bookPressureOpposes) orderFlowContradictionPenalty += signedBookPressure <= -0.25 ? 3 : 2;
     if (tradePressureOpposes && bookPressureOpposes) orderFlowContradictionPenalty += 2;
