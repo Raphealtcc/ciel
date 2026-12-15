@@ -106,7 +106,7 @@
     "test:dynamic-net-profit-floor": "node scripts/test-dynamic-net-profit-floor.mjs",
     "test:strategy-risk-improvements": "node scripts/test-strategy-risk-improvements.mjs",
     "patch:ws-backoff": "node scripts/apply-websocket-reconnect-backoff.mjs reconstructed/patched-worker.js",
-    "test:ws-backoff": "node scripts/test-websocket-reconnect-backoff.mjs"
+    "test:ws-backoff": "node scripts/test-websocket-reconnect-backoff.mjs reconstructed/patched-worker.js"
   },
   "devDependencies": {
     "wrangler": "^4.135.0"
