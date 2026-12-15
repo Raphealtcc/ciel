@@ -11659,6 +11659,7 @@ var LOSS_EXIT_REASONS = /* @__PURE__ */ new Set([
   "MARKET_REVERSAL_EXIT",
   "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT",
   "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT",
+  "PROFIT_TRAIL_STOP_BREACHED",
   "STOP_LOSS"
 ]);
 var clamp = /* @__PURE__ */ __name2((value, min, max) => Math.max(min, Math.min(max, value)), "clamp");
@@ -31640,6 +31641,14 @@ function evaluateAdaptiveMarketPosition2({
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
       profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
   }
+  // A price-based profit stop is an execution boundary, not a suggestion.
+  // If price gaps through it, close even when fees/slippage make realised net
+  // PnL slightly negative; otherwise a protected winner can fall back to its
+  // original hard stop.
+  if (profitProtectionArmed && (trailingStopBreached === true || savedDynamicStopBreached)) {
+    return { action: "CLOSE", reason: "PROFIT_TRAIL_STOP_BREACHED", reverseConfirmed: false,
+      profitProtectionTriggered: true, ...metrics, profitTrailSignal: true, state: nextState };
+  }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
@@ -32036,7 +32045,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           changed = true;
         } else if (decision.action === "CLOSE") {
           const isProfitFloorDecision = decision.reason === "DYNAMIC_NET_PROFIT_FLOOR_EXIT" || decision.reason === "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT";
-          reason = isProfitFloorDecision ? (decision.profitProtectionTriggered === true ? "PROFIT_LOCKED_TRAILING_STOP" : "ADAPTIVE_ADVERSE_CUT") : decision.reason === "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" ? "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" : decision.reason === "BROAD_MARKET_EARLY_REVERSAL_EXIT" ? "BROAD_MARKET_EARLY_REVERSAL_EXIT" : decision.reason === "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" ? "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" : decision.reason === "CONFIRMED_PROFIT_REVERSAL_EXIT" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_PROFIT_REVERSAL" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_EARLY_ADVERSE_CUT" ? "ADAPTIVE_EARLY_ADVERSE_CUT" : decision.reason === "ADAPTIVE_ADVERSE_CUT" ? "ADAPTIVE_ADVERSE_CUT" : decision.reason === "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "SCALP_PROFIT_CAPTURE" ? "SCALP_PROFIT_CAPTURE" : decision.reason === "SCALP_CONTINUATION_FAILED" ? "SCALP_CONTINUATION_FAILED" : decision.reason === "SCALP_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "SCALP_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "HARD_STOP_TRIGGERED" ? "STOP_LOSS" : "TAKE_PROFIT";
+          reason = decision.reason === "PROFIT_TRAIL_STOP_BREACHED" ? "PROFIT_TRAIL_STOP_BREACHED" : isProfitFloorDecision ? (decision.profitProtectionTriggered === true ? "PROFIT_LOCKED_TRAILING_STOP" : "ADAPTIVE_ADVERSE_CUT") : decision.reason === "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" ? "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" : decision.reason === "BROAD_MARKET_EARLY_REVERSAL_EXIT" ? "BROAD_MARKET_EARLY_REVERSAL_EXIT" : decision.reason === "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" ? "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" : decision.reason === "CONFIRMED_PROFIT_REVERSAL_EXIT" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_PROFIT_REVERSAL" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_EARLY_ADVERSE_CUT" ? "ADAPTIVE_EARLY_ADVERSE_CUT" : decision.reason === "ADAPTIVE_ADVERSE_CUT" ? "ADAPTIVE_ADVERSE_CUT" : decision.reason === "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "SCALP_PROFIT_CAPTURE" ? "SCALP_PROFIT_CAPTURE" : decision.reason === "SCALP_CONTINUATION_FAILED" ? "SCALP_CONTINUATION_FAILED" : decision.reason === "SCALP_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "SCALP_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "HARD_STOP_TRIGGERED" ? "STOP_LOSS" : "TAKE_PROFIT";
         }
         if (!reason && now >= Number(t.expiresAtMs)) {
           if (managementProfile === "SCALP") {
@@ -35549,6 +35558,18 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify({ at: now, marketBreadthContext: { at: now, marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct, marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol, multiTimeframeComparison: multiTimeframeComparison.summary }, regime: broadMarketRegime }, watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, rsi: x.rsi, cci: x.cci })) }), { expirationTtl: 86400 }).catch(() => void 0);
   const trendCooldownMs = Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30) * 6e4);
   const initialRiskCandidates = candidates.slice();
+  // Load the same recent-paper experience before choosing between competing
+  // sides/strategies for a symbol. Previously this happened after the choice.
+  const adaptiveLearning = buildAdaptiveLearningProfile(paperLedgerTrades || [], now, Number((liveMode ? paperState : usdcPaperState)?.resetAtMs) || 0);
+  const limitReachOutcomeProfile = await loadLimitReachPaperOutcomeProfile(env, paperStorage, now);
+  const adaptiveSelectionForecastBySymbol = new Map();
+  const adaptiveSelectionForecastFor = (symbol) => {
+    const key = String(symbol || "").toUpperCase();
+    if (!adaptiveSelectionForecastBySymbol.has(key)) {
+      adaptiveSelectionForecastBySymbol.set(key, forecastWithCloudflareStats(key, hist.get(key) || [], now));
+    }
+    return adaptiveSelectionForecastBySymbol.get(key);
+  };
   const riskCandidatesBySymbol = /* @__PURE__ */ new Map();
   for (const candidate of initialRiskCandidates) {
     const symbol = String(candidate?.symbol || "").toUpperCase();
@@ -35584,14 +35605,48 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       return true;
     });
     if (!eligibleGroup.length) continue;
+    // Rank every eligible side/strategy using matched, closed-paper outcomes
+    // before selecting the one candidate allowed through for this symbol.
+    for (const candidate of eligibleGroup) {
+      const evidence = liveEvidence?.[symbol] || {};
+      const selectionBreadth = evidence.marketBreadth || {
+        ...marketBreadthSummary,
+        symbol,
+        symbolReturn3mPct: marketBreadth.bySymbol?.[symbol]?.return3mPct ?? null,
+        symbolAccelerationPct: marketBreadth.bySymbol?.[symbol]?.accelerationPct ?? null,
+        candidateEvidence: candidate.marketBreadth || null
+      };
+      const selectionMarket = {
+        marketBreadth: {
+          ...selectionBreadth,
+          multiTimeframeComparison: multiTimeframeComparison.summary,
+          symbolComparison: multiTimeframeComparison.bySymbol?.[symbol] || null
+        },
+        orderFlow: evidence.orderFlow || candidate.orderFlow || null
+      };
+      const selectionForecast = adaptiveSelectionForecastFor(symbol);
+      const experience = adaptiveCandidateMultiplier(
+        adaptiveLearning,
+        buildAdaptiveExperienceSnapshot(candidate, selectionMarket, selectionForecast, null, now),
+        limitReachOutcomeProfile
+      );
+      candidate.adaptivePreliminary = experience;
+      candidate.adaptiveMultiplier = Math.max(0.88, Math.min(1.12, Number(experience?.multiplier) || 1));
+      candidate.strategyPriority = adaptiveStrategyPriority(candidate);
+      const stopPct = Math.abs(Number(candidate.stopPct)), targetPct = Math.abs(Number(candidate.targetPct));
+      const netRewardPct = targetPct - 0.06, netRiskPct = stopPct + 0.06;
+      candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
+      const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
+      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority;
+    }
     const preferredExpansion = eligibleGroup.find((candidate) => String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION" && expansionEntryEligibleSymbols.has(symbol) && confirmedExpansionBySymbol.get(symbol)?.side === candidate.side);
     const fallbackRanked = eligibleGroup.filter((candidate) => candidate !== preferredExpansion).sort((a, b) => {
       const boost = /* @__PURE__ */ __name((c) => (marketBreadth.isConfirmed && c.side === marketBreadth.direction ? marketBreadth.isAccelerating ? 0.07 : 0.05 : 0) + Math.min(0.12, Math.max(0, Number(c.reviewQueueAgeMs) || 0) / 6e4 * 0.04), "boost");
-      return (Number(b.confidence)||0)+adaptiveStrategyPriority(b)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.confidence)||0)+adaptiveStrategyPriority(a)+boost(a)+(Number(a.crossAssetPriority)||0));
+      return (Number(b.adaptiveScore ?? b.confidence)||0)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.adaptiveScore ?? a.confidence)||0)+boost(a)+(Number(a.crossAssetPriority)||0));
     });
     const ranked = preferredExpansion ? [preferredExpansion, ...fallbackRanked] : eligibleGroup.slice().sort((a, b) => {
       const boost = /* @__PURE__ */ __name((c) => (marketBreadth.isConfirmed && c.side === marketBreadth.direction ? marketBreadth.isAccelerating ? 0.07 : 0.05 : 0) + Math.min(0.12, Math.max(0, Number(c.reviewQueueAgeMs) || 0) / 6e4 * 0.04), "boost");
-      return (Number(b.confidence)||0)+adaptiveStrategyPriority(b)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.confidence)||0)+adaptiveStrategyPriority(a)+boost(a)+(Number(a.crossAssetPriority)||0));
+      return (Number(b.adaptiveScore ?? b.confidence)||0)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.adaptiveScore ?? a.confidence)||0)+boost(a)+(Number(a.crossAssetPriority)||0));
     });
     const sized = ranked.map((candidate) => ({ candidate, ...sizeForCandidate(candidate) }));
     const feasible = sized.filter((item) => item.limits.feasible);
@@ -35644,8 +35699,6 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     scanDiagnostics.push({ symbol, side: blocked.candidate.side, strategy: blocked.candidate.strategy, reason, minimumMarginMon: blocked.minimumMargin === null ? null : Number(Number(blocked.minimumMargin).toFixed(4)), availablePaperMarginMon: Number.isFinite(availablePaperCash) ? Number(availablePaperCash.toFixed(4)) : null, requiredStopRiskMon: blocked.requiredStopRiskMon === null ? null : Number(blocked.requiredStopRiskMon.toFixed(4)), perTradeAllowanceMon: Number(blocked.limits.tradeRiskBudgetMon.toFixed(4)), remainingPortfolioAllowanceMon: Number(blocked.limits.remainingPortfolioRiskMon.toFixed(4)) });
   }
   candidates.splice(0, candidates.length, ...selectedRiskCandidates);
-  const adaptiveLearning = buildAdaptiveLearningProfile(paperLedgerTrades || [], now, Number((liveMode ? paperState : usdcPaperState)?.resetAtMs) || 0);
-  const limitReachOutcomeProfile = await loadLimitReachPaperOutcomeProfile(env, paperStorage, now);
   const activeReversalQueue = await readCielPositionReversalQueue(env, now);
   let reversalQueueChanged = false;
   for (const candidate of candidates) {
@@ -35662,14 +35715,18 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   if (reversalQueueChanged) await writeCielPositionReversalQueue(env, activeReversalQueue, now);
   const candidateProcessingOrder = candidates.slice().sort((a, b) => Number(Boolean(b.reversalRequestId)) - Number(Boolean(a.reversalRequestId)));
   for (const candidate of candidateProcessingOrder) {
-    candidate.adaptivePreliminary = adaptiveCandidateMultiplier(adaptiveLearning, buildAdaptiveExperienceSnapshot(candidate, {}, {}, null, now), limitReachOutcomeProfile);
-     candidate.adaptiveMultiplier = Number(candidate.adaptivePreliminary.multiplier) || 1;
-    candidate.strategyPriority = adaptiveStrategyPriority(candidate);
-    const stopPct = Math.abs(Number(candidate.stopPct)), targetPct = Math.abs(Number(candidate.targetPct));
-    const netRewardPct = targetPct - 0.06, netRiskPct = stopPct + 0.06;
-    candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
-    const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
-    candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority;
+    // adaptiveScore was calculated before per-symbol selection; do not overwrite
+    // it with an empty feature snapshot after the learner has already selected.
+    if (!candidate.adaptivePreliminary) {
+      candidate.adaptivePreliminary = { multiplier: 1, source: "NO_PRESELECTION_EXPERIENCE" };
+      candidate.adaptiveMultiplier = 1;
+      candidate.strategyPriority = adaptiveStrategyPriority(candidate);
+      const stopPct = Math.abs(Number(candidate.stopPct)), targetPct = Math.abs(Number(candidate.targetPct));
+      const netRewardPct = targetPct - 0.06, netRiskPct = stopPct + 0.06;
+      candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
+      const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
+      candidate.adaptiveScore = Number(candidate.confidence) + candidate.strategyPriority + feeEdgePriority;
+    }
   }
   if (paperStorage) {
     const priorLearning = await paperStorage.get("ciel:adaptive-experience:v2").catch(() => null);
@@ -35983,7 +36040,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       console.log("Ciel skipped " + candidate.symbol + ": " + reason);
       continue;
     }
-    const forecast = forecastWithCloudflareStats(candidate.symbol, hist.get(candidate.symbol) || [], now);
+    const forecast = adaptiveSelectionForecastBySymbol.get(String(candidate.symbol || "").toUpperCase()) || forecastWithCloudflareStats(candidate.symbol, hist.get(candidate.symbol) || [], now);
     const hasForecast = forecast.available && typeof forecast.medianReturnPct === "number" && Number.isFinite(forecast.medianReturnPct) && typeof forecast.lowerReturnPct === "number" && Number.isFinite(forecast.lowerReturnPct) && typeof forecast.upperReturnPct === "number" && Number.isFinite(forecast.upperReturnPct);
     if (!hasForecast) {
       console.log("Ciel local forecast unavailable for " + candidate.symbol + ": " + forecast.reason);
