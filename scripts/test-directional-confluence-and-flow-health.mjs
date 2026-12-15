@@ -113,6 +113,12 @@ assert.equal(staleQuality.orderFlowContradictionPenalty, 0);
 assert.equal(opposedQuality.allowed, true, "opposing sparse flow should rank down the setup, not impose a new hard gate");
 
 assert.ok(worker.includes("this.orderFlow[symbol] = appendBookFlowSnapshot(this.orderFlow[symbol]"));
+assert.ok(worker.includes("orderFlowFallbackUpdated = true"));
+assert.ok(worker.includes("if (orderFlowFallbackUpdated && now - Number(this.orderFlowLastPersistAt || 0) >= 1e4)"));
+assert.ok(worker.includes("const ranked = eligibleGroup.slice().sort((a, b) =>"));
+assert.ok(worker.includes("(candidate === preferredExpansion ? 0.015 : 0)"));
+assert.ok(!worker.includes("preferredExpansion ? [preferredExpansion, ...fallbackRanked]"),
+  "confirmed range expansion must not bypass adaptive candidate ranking");
 assert.ok(worker.includes("websocketDiagnostics: { channelCounts: { ...this.wsChannelCounts }"));
 assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "one-minute advisor cadence must remain unchanged");
 assert.ok(worker.includes("const paperSide = researchSide"), "research direction must not be inverted");
