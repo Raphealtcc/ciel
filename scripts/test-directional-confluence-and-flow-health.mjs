@@ -115,6 +115,8 @@ assert.equal(opposedQuality.allowed, true, "opposing sparse flow should rank dow
 assert.ok(worker.includes("this.orderFlow[symbol] = appendBookFlowSnapshot(this.orderFlow[symbol]"));
 assert.ok(worker.includes("orderFlowFallbackUpdated = true"));
 assert.ok(worker.includes("if (orderFlowFallbackUpdated && now - Number(this.orderFlowLastPersistAt || 0) >= 1e4)"));
+assert.ok(worker.includes("depth_bids: levels[0].slice(0, 20).map(parseLevel)"));
+assert.ok(worker.includes("if (this.wsExpectedSubscriptions > 0 && this.wsSubscriptionAckCount >= this.wsExpectedSubscriptions)"));
 assert.ok(worker.includes("const ranked = eligibleGroup.slice().sort((a, b) =>"));
 assert.ok(worker.includes("(candidate === preferredExpansion ? 0.015 : 0)"));
 assert.ok(!worker.includes("preferredExpansion ? [preferredExpansion, ...fallbackRanked]"),
