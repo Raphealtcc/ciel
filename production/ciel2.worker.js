@@ -38028,8 +38028,8 @@ var HyperliquidFeed = class {
               lastBookFailure = "l2Book returned HTTP " + status + (detail ? ": " + detail.slice(0, 120) : "");
               if (status === 429) {
                 bookRateLimited = true;
-                await this.state.storage.put("hyperliquidBookBackoffUntil", now + 12e4);
-                lastBookFailure = "l2Book HTTP 429; shared INFO refresh paused for 120 seconds";
+                await this.state.storage.put("hyperliquidBookBackoffUntil", now + 6e4);
+                lastBookFailure = "l2Book HTTP 429; shared INFO refresh paused for 60 seconds";
                 break;
               }
               if (attempt === 0 && (status === 408 || status >= 500)) {
@@ -39513,3 +39513,5 @@ export {
 /* CIEL_WS_BACKOFF_V1 */
 
 /* CIEL_ADAPTIVE_SNAPSHOT_NUMERIC_FIX_V1 */
+
+/* CIEL_ORDERBOOK_BACKOFF_WINDOW_FIX_V1 */
