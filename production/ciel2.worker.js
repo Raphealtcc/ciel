@@ -14061,6 +14061,25 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   if (flowUsable && tradeCount !== null && tradeCount >= 30 && flowOpposes) {
     vetoes.push("SIGNED_TRADE_FLOW_STRONGLY_OPPOSES_ENTRY");
   }
+  const flowBookImbalance = finite3(orderFlow.bookImbalance);
+  const flowLiquidity = orderFlow.liquidityMap || {};
+  const flowBookEvents = finite3(orderFlow.bookEvents);
+  const flowActiveBuckets = finite3(orderFlow.active10sBuckets);
+  const liquidityStatus = String(flowLiquidity.status || "").toUpperCase();
+  const reliableOrderFlow = ["MIXED", "PERSISTENT"].includes(flowStatus) &&
+    tradeCount !== null && tradeCount >= 5 &&
+    flowBookEvents !== null && flowBookEvents >= 2 &&
+    flowActiveBuckets !== null && flowActiveBuckets >= 2 &&
+    liquidityStatus === "READY";
+  const trendContinuationCandidate = candidate?.mode === "TREND_HOLD" && !counter &&
+    !/(LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL)/.test(strategy);
+  const tradeFlowOpposes = tradeImbalance !== null &&
+    (side === "LONG" ? tradeImbalance <= -0.55 : tradeImbalance >= 0.55);
+  const bookFlowOpposes = flowBookImbalance !== null &&
+    (side === "LONG" ? flowBookImbalance <= -0.15 : flowBookImbalance >= 0.15);
+  if (trendContinuationCandidate && reliableOrderFlow && tradeFlowOpposes && bookFlowOpposes) {
+    vetoes.push("TREND_DIRECTION_OPPOSED_BY_TRADE_FLOW_AND_BOOK");
+  }
   components.push({
     key: "STATISTICAL_FORECAST",
     score: forecastScore,
