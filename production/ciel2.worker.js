@@ -13898,6 +13898,7 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   let momentumBreadthAdjustment = 0;
   let momentumBreadthContext = null;
   let opposingHorizons = 0;
+  let orderFlowContradictionPenalty = 0;
   if (!["LONG", "SHORT"].includes(side)) vetoes.push("INVALID_DIRECTION");
   if (!market || [spreadBps, depthUsd, volumeUsd].some((value) => value === null)) vetoes.push("INCOMPLETE_EXECUTION_MARKET_EVIDENCE");
   if (!(stopPct > 0 && targetPct > 0)) vetoes.push("INVALID_STOP_OR_TARGET");
@@ -13925,7 +13926,7 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
     if (!flowSufficient) limitReachContextPenalty += 2;
     // A sparse but fresh trade stream can still reveal immediate pressure.
     // Penalise a direction opposed by that pressure without vetoing the setup.
-    let orderFlowContradictionPenalty = 0;
+    orderFlowContradictionPenalty = 0;
     const usableTradePressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
       flowTradeCount !== null && flowTradeCount >= 5 && flowTradeImbalance !== null;
     const signedTradePressure = usableTradePressure ? flowTradeImbalance * directionalSign : null;
