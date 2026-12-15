@@ -35737,13 +35737,15 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0);
     }
     const preferredExpansion = eligibleGroup.find((candidate) => String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION" && expansionEntryEligibleSymbols.has(symbol) && confirmedExpansionBySymbol.get(symbol)?.side === candidate.side);
-    const fallbackRanked = eligibleGroup.filter((candidate) => candidate !== preferredExpansion).sort((a, b) => {
-      const boost = /* @__PURE__ */ __name((c) => candidateBreadthPriority(c, marketBreadth), "boost");
-      return (Number(b.adaptiveScore ?? b.confidence)||0)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.adaptiveScore ?? a.confidence)||0)+boost(a)+(Number(a.crossAssetPriority)||0));
-    });
-    const ranked = preferredExpansion ? [preferredExpansion, ...fallbackRanked] : eligibleGroup.slice().sort((a, b) => {
-      const boost = /* @__PURE__ */ __name((c) => candidateBreadthPriority(c, marketBreadth), "boost");
-      return (Number(b.adaptiveScore ?? b.confidence)||0)+boost(b)+(Number(b.crossAssetPriority)||0)-((Number(a.adaptiveScore ?? a.confidence)||0)+boost(a)+(Number(a.crossAssetPriority)||0));
+    // A confirmed expansion remains a small tie-break preference, not an
+    // override of the adaptive side/strategy ranking.
+    const ranked = eligibleGroup.slice().sort((a, b) => {
+      const score = (candidate) =>
+        (Number(candidate.adaptiveScore ?? candidate.confidence) || 0) +
+        candidateBreadthPriority(candidate, marketBreadth) +
+        (Number(candidate.crossAssetPriority) || 0) +
+        (candidate === preferredExpansion ? 0.015 : 0);
+      return score(b) - score(a);
     });
     const sized = ranked.map((candidate) => ({ candidate, ...sizeForCandidate(candidate) }));
     const feasible = sized.filter((item) => item.limits.feasible);
@@ -38165,6 +38167,7 @@ var HyperliquidFeed = class {
       const perpAssets = universe.map((asset) => ({ symbol: String(asset?.name || "").trim().toUpperCase(), coin: String(asset?.name || "").trim() })).filter(({ symbol }) => watch.has(symbol) && Number(this.latest[symbol]) > 0);
       const missingBooks = now < bookBackoffUntil ? [] : perpAssets.filter(({ symbol }) => now - (this.bookLastWrite[symbol] || 0) > 9e4);
       let bookRateLimited = false;
+      let orderFlowFallbackUpdated = false;
       for (let offset = 0; offset < missingBooks.length; offset += 1) {
         if (bookRateLimited) break;
         await Promise.all(missingBooks.slice(offset, offset + 1).map(async ({ symbol, coin }) => {
@@ -38216,11 +38219,7 @@ var HyperliquidFeed = class {
               depth_bids: levels[0].slice(0, 20),
               depth_asks: levels[1].slice(0, 20)
             }, receivedAt);
-            if (receivedAt - Number(this.orderFlowLastPersistAt || 0) >= 1e4) {
-              this.orderFlowLastPersistAt = receivedAt;
-              await this.state.storage.put("orderFlow", this.orderFlow).catch(() => void 0);
-              await this.persistOrderFlowHealth(receivedAt);
-            }
+            orderFlowFallbackUpdated = true;
           } catch (error) {
             console.error("REST order-book fallback failed for " + symbol + ": " + String(error).slice(0, 160));
           }
@@ -38270,6 +38269,11 @@ var HyperliquidFeed = class {
             Number.isFinite(values.premium) ? values.premium : null
           ));
         }
+      }
+      if (orderFlowFallbackUpdated && now - Number(this.orderFlowLastPersistAt || 0) >= 1e4) {
+        this.orderFlowLastPersistAt = now;
+        await this.state.storage.put("orderFlow", this.orderFlow).catch(() => void 0);
+        await this.persistOrderFlowHealth(now);
       }
       await this.state.storage.put("contextHistory", this.contextHistory).catch(() => void 0);
       await this.state.storage.put("latestBooks", this.latestBooks).catch(() => void 0);
