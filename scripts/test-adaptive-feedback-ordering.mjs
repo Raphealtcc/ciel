@@ -20,7 +20,7 @@ assert.ok(selection.includes("selectedRiskCandidates.push(feasible[0].candidate)
 assert.equal(worker.split("const adaptiveLearning = buildAdaptiveLearningProfile").length - 1, 1,
   "the profile should be built once per advisor cycle, before candidate selection");
 assert.ok(worker.includes("const paperSide = researchSide"), "paper trades must preserve the strategy's research direction");
-assert.ok(worker.includes("var CYCLE = 1 * 60e3;"), "the one-minute scan cadence must remain unchanged");
+assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "the one-minute scan cadence must remain unchanged");
 
 // Exercise the deployed position-manager function itself: a gap through a
 // previously armed profit stop must close even if fees/slippage make net PnL < 0.
