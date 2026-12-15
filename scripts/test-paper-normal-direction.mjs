@@ -29,4 +29,19 @@ assert.ok(entryWindow.includes("side: paperSide"), "paper entry must use the sel
 assert.ok(entryWindow.includes("stopPrice: paperStop"), "stop must be recalculated for the research direction");
 assert.ok(entryWindow.includes("targetPrice: paperTarget"), "target must be recalculated for the research direction");
 
+
+assert.equal(count('vetoes.push("TREND_DIRECTION_OPPOSED_BY_TRADE_FLOW_AND_BOOK");'), 1,
+  "trend continuation entries must be rejected when reliable trade flow and book both oppose direction");
+assert.ok(worker.includes('tradeCount >= 5 &&'), "trend direction guard must require a minimum trade sample");
+assert.ok(worker.includes('flowBookEvents >= 2 &&'), "trend direction guard must require multiple book events");
+assert.ok(worker.includes('flowActiveBuckets >= 2 &&'), "trend direction guard must require multiple active flow buckets");
+assert.ok(worker.includes('liquidityStatus === "READY";'), "trend direction guard must require fresh ready book depth");
+assert.ok(worker.includes('candidate?.mode === "TREND_HOLD" && !counter'), "new flow veto must remain scoped to non-countertrend trend holds");
+assert.ok(worker.includes('!/(LIMIT_REACH|LEVEL_SWEEP|SWING_REVERSAL)/.test(strategy);'),
+  "Limit Reach and other reversal strategies must be excluded from the new trend-only veto");
+assert.ok(worker.includes('tradeImbalance <= -0.55 : tradeImbalance >= 0.55'),
+  "trend flow conflict must be direction-aware for both LONG and SHORT");
+assert.ok(worker.includes('flowBookImbalance <= -0.15 : flowBookImbalance >= 0.15'),
+  "trend book conflict must be direction-aware for both LONG and SHORT");
+
 console.log("PASS: normal paper direction, strict Limit Reach direction validation, and direction-matched stop/target are enforced.");
