@@ -23,7 +23,7 @@ if (!source.includes(adaptiveMarker)) {
 }
 if (!source.includes(bookBackoffMarker)) {
   for (const [before, after, label] of bookBackoffPatches) once(before, after, label);
-  source += "\\n" + bookBackoffMarker + "\\n";
+  source += "\n" + bookBackoffMarker + "\n";
 }
 await writeFile(file, source);
 console.log("Applied CIEL feed efficiency and adaptive-snapshot runtime fixes to " + file);
