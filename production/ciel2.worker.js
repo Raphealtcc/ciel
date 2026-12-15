@@ -37958,6 +37958,9 @@ var HyperliquidFeed = class {
       const subscription = packet.data?.subscription || packet.data || {};
       this.wsSubscriptionAckCount += 1;
       console.info("CIEL_WS_SUBSCRIPTION_ACK " + JSON.stringify({ type: subscription.type || null, coin: subscription.coin || null, acknowledged: this.wsSubscriptionAckCount, expected: this.wsExpectedSubscriptions }));
+      if (this.wsExpectedSubscriptions > 0 && this.wsSubscriptionAckCount >= this.wsExpectedSubscriptions) {
+        await this.persistOrderFlowHealth(this.lastMessageAt);
+      }
       return;
     }
     if (channel === "error" || packet.error) {
@@ -38216,8 +38219,8 @@ var HyperliquidFeed = class {
             // Sparse REST snapshots are not treated as persistent OFI events.
             this.orderFlow[symbol] = appendBookFlowSnapshot(this.orderFlow[symbol], {
               ...snapshot,
-              depth_bids: levels[0].slice(0, 20),
-              depth_asks: levels[1].slice(0, 20)
+              depth_bids: levels[0].slice(0, 20).map(parseLevel).filter((level) => level && level.price > 0 && level.size >= 0),
+              depth_asks: levels[1].slice(0, 20).map(parseLevel).filter((level) => level && level.price > 0 && level.size >= 0)
             }, receivedAt);
             orderFlowFallbackUpdated = true;
           } catch (error) {
