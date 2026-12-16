@@ -76,7 +76,12 @@ assert.ok(worker.includes("sign*Number(peer.relativeStrengthScore||0)"),
   "relative strength must be aligned to candidate side, not reward strong assets on SHORTs");
 assert.ok(worker.includes('const cacheKey = "ciel:limit-reach-paper-outcome-profile:v2"'));
 assert.ok(worker.includes("bySideBreadth15m"));
-assert.ok(worker.includes('profileType === "BREADTH15M"'));
+assert.ok(worker.includes("SELECT symbol,side,actual_net_r,closed_at_ms,CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL) AS breadthUp15Pct"));
+assert.ok(worker.includes("const accumulate = (target, key, netR, closedAtMs)"));
+const breadthProfileStart = worker.indexOf("async function loadLimitReachPaperOutcomeProfile");
+const breadthProfileEnd = worker.indexOf("\nfunction candidateDirectionalEvidenceAdjustment", breadthProfileStart);
+assert.equal((worker.slice(breadthProfileStart, breadthProfileEnd).match(/env\.DB\.prepare\(/g) || []).length, 1,
+  "breadth and symbol learning must share one D1 scan");
 assert.ok(worker.includes("Number(breadth15mStats.measuredTrades)>=12"),
   "15m regime feedback must require a minimum sample before affecting ranking");
 assert.ok(worker.includes("LIMIT_REACH_PAPER_15M_BREADTH_PRIOR"));
