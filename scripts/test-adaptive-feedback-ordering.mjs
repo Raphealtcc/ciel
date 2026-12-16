@@ -41,6 +41,8 @@ assert.ok(counterfactual.includes("currentNetProfitPct <= 0"));
 assert.ok(counterfactual.includes("worseningProbability >= 0.75"));
 assert.ok(counterfactual.includes("medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct"));
 assert.ok(counterfactual.includes('reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"'));
+assert.ok(worker.includes('decision.reason === "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE" ? "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"'));
+assert.ok(worker.includes('"NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"]'));
 const winnerBlock = functionSource.slice(winnerStart, counterfactualStart);
 assert.ok(winnerBlock.includes("profitDeclineConfirmed"));
 assert.ok(winnerBlock.includes("profitTrailBreachPending"));
