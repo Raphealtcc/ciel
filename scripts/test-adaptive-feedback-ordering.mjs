@@ -74,6 +74,13 @@ assert.equal(regimePriority({ side: "SHORT" }, {
 }, {}, now), 0, "stale breadth must not influence ranking");
 assert.ok(worker.includes("sign*Number(peer.relativeStrengthScore||0)"),
   "relative strength must be aligned to candidate side, not reward strong assets on SHORTs");
+assert.ok(worker.includes('const cacheKey = "ciel:limit-reach-paper-outcome-profile:v2"'));
+assert.ok(worker.includes("bySideBreadth15m"));
+assert.ok(worker.includes('profileType === "BREADTH15M"'));
+assert.ok(worker.includes("Number(breadth15mStats.measuredTrades)>=12"),
+  "15m regime feedback must require a minimum sample before affecting ranking");
+assert.ok(worker.includes("LIMIT_REACH_PAPER_15M_BREADTH_PRIOR"));
+assert.ok(worker.includes("BLENDED_15M_BREADTH_AND_EXISTING_PAPER_PRIORS"));
 assert.ok(worker.includes("candidate.marketRegimePriority = candidateMarketRegimePriority("));
 assert.ok(worker.includes("+ Number(candidate.marketRegimePriority || 0)"));
 assert.ok(!regimeHelperSource.includes("return false") && !regimeHelperSource.includes("continue;"),
