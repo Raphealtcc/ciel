@@ -47,4 +47,36 @@ const winnerBlock = functionSource.slice(winnerStart, counterfactualStart);
 assert.ok(winnerBlock.includes("profitDeclineConfirmed"));
 assert.ok(winnerBlock.includes("profitTrailBreachPending"));
 
-console.log("PASS: adaptive paper learning is applied before side/strategy selection, scan cadence is unchanged, and the forced profit-trail breach close is absent.");
+
+// Cross-coin regime evidence changes candidate ranking only; it is not an entry veto.
+const regimeStart = worker.indexOf("function candidateMarketRegimePriority(");
+const regimeEnd = worker.indexOf("\n__name(candidateMarketRegimePriority", regimeStart);
+assert.ok(regimeStart >= 0 && regimeEnd > regimeStart, "market-regime ranking helper must exist");
+const regimeHelperSource = worker.slice(regimeStart, regimeEnd);
+const regimePriority = new Function(regimeHelperSource + "; return candidateMarketRegimePriority;")();
+const now = 1797455000000;
+const bullishPeers = { status: "READY", asOf: now, n5: 16, n15: 16, up5Pct: 75, up15Pct: 93.75 };
+const bullishMarket = {
+  evaluatedCount: 18,
+  trendDirection: "LONG",
+  byTimeframe: {
+    "15m": { direction: "LONG", validCount: 18, breadthPct: 94.4 },
+    "1h": { direction: "MIXED", validCount: 18, breadthPct: 55.6 },
+    "4h": { direction: "MIXED", validCount: 18, breadthPct: 50 }
+  }
+};
+assert.ok(regimePriority({ side: "SHORT" }, bullishPeers, bullishMarket, now) < 0,
+  "bullish peer breadth must lower a SHORT candidate's rank");
+assert.ok(regimePriority({ side: "LONG" }, bullishPeers, bullishMarket, now) > 0,
+  "bullish peer breadth must improve a LONG candidate's relative rank");
+assert.equal(regimePriority({ side: "SHORT" }, {
+  status: "READY", asOf: now - 10 * 60 * 1000, n5: 16, n15: 16, up5Pct: 100, up15Pct: 100
+}, {}, now), 0, "stale breadth must not influence ranking");
+assert.ok(worker.includes("sign*Number(peer.relativeStrengthScore||0)"),
+  "relative strength must be aligned to candidate side, not reward strong assets on SHORTs");
+assert.ok(worker.includes("candidate.marketRegimePriority = candidateMarketRegimePriority("));
+assert.ok(worker.includes("+ Number(candidate.marketRegimePriority || 0)"));
+assert.ok(!regimeHelperSource.includes("return false") && !regimeHelperSource.includes("continue;"),
+  "regime scoring must not reject candidates or reduce the scan's candidate count");
+
+console.log("PASS: adaptive learning is applied before selection, market regime only reranks candidates, relative strength is side-aware, scan cadence is unchanged, and winner management remains untouched.");
