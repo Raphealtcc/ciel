@@ -33581,6 +33581,52 @@ function candidateBreadthPriority(candidate = {}, marketBreadth = {}) {
 __name(candidateBreadthPriority, "candidateBreadthPriority");
 __name2(candidateBreadthPriority, "candidateBreadthPriority");
 
+function candidateMarketRegimePriority(candidate = {}, breadth = {}, comparison = {}, now = Date.now()) {
+  const side = String(candidate?.side || "").toUpperCase();
+  if (side !== "LONG" && side !== "SHORT") return 0;
+  const sign = side === "LONG" ? 1 : -1;
+  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+  const asOf = finite(breadth?.asOf);
+  const fresh = asOf === null || asOf <= 0 || (now >= asOf - 15000 && now - asOf <= 5 * 60 * 1000);
+  let priority = 0;
+
+  // Candidate-excluded peer breadth: score the direction, never veto the trade.
+  if (fresh && String(breadth?.status || "").toUpperCase() === "READY") {
+    const up5 = finite(breadth?.up5Pct), n5 = finite(breadth?.n5);
+    const up15 = finite(breadth?.up15Pct), n15 = finite(breadth?.n15);
+    if (up5 !== null && n5 !== null && n5 >= 8) {
+      if (up5 >= 70) priority += sign * 0.50;
+      else if (up5 <= 30) priority -= sign * 0.50;
+    }
+    if (up15 !== null && n15 !== null && n15 >= 8) {
+      if (up15 >= 70) priority += sign * 0.75;
+      else if (up15 <= 30) priority -= sign * 0.75;
+    }
+  }
+
+  // Broader 15m/1h/4h market comparison adds evidence without making a hard gate.
+  for (const timeframe of ["15m", "1h", "4h"]) {
+    const frame = comparison?.byTimeframe?.[timeframe] || {};
+    const direction = String(frame.direction || "").toUpperCase();
+    const validCount = finite(frame.validCount);
+    const breadthPct = finite(frame.breadthPct);
+    if ((direction === "LONG" || direction === "SHORT") &&
+        validCount !== null && validCount >= 12 &&
+        breadthPct !== null && breadthPct >= 65) {
+      priority += direction === side ? 0.35 : -0.35;
+    }
+  }
+  const globalDirection = String(comparison?.trendDirection || "").toUpperCase();
+  const evaluatedCount = finite(comparison?.evaluatedCount);
+  if ((globalDirection === "LONG" || globalDirection === "SHORT") &&
+      evaluatedCount !== null && evaluatedCount >= 12) {
+    priority += globalDirection === side ? 0.50 : -0.50;
+  }
+  return Number(Math.max(-2.50, Math.min(2.50, priority)).toFixed(3));
+}
+__name(candidateMarketRegimePriority, "candidateMarketRegimePriority");
+__name2(candidateMarketRegimePriority, "candidateMarketRegimePriority");
+
 function adaptiveStrategyPriority(candidate = {}) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
   if (strategy === "MULTIDAY_TREND_FOLLOWING") return 0.035;
@@ -35660,7 +35706,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }
   candidates.splice(0, candidates.length, ...expansionCoordinatedCandidates);
   if (queuedReviewCount || expiredReviewCount || driftRejectedReviewCount) scanDiagnostics.push({ reason: "REVIEW_QUEUE_RESTORED", carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount });
-  for(const candidate of candidates){const peer=multiTimeframeComparison.bySymbol?.[String(candidate?.symbol||"").toUpperCase()];candidate.multiTimeframeComparison=peer||null;candidate.marketTrendDirection=multiTimeframeComparison.trendDirection;const r=peer?.returns||{};const sign=candidate.side==="LONG"?1:-1;const alignedHigher=["15m","1h","4h"].filter(k=>Number.isFinite(Number(r[k]))&&sign*Number(r[k])>0).length;candidate.crossAssetPriority=peer?Math.max(-.035,Math.min(.035,Number(peer.relativeStrengthScore||0)*.035))+(alignedHigher>=2?0.025:0):0;}
+  for(const candidate of candidates){const peer=multiTimeframeComparison.bySymbol?.[String(candidate?.symbol||"").toUpperCase()];candidate.multiTimeframeComparison=peer||null;candidate.marketTrendDirection=multiTimeframeComparison.trendDirection;const r=peer?.returns||{};const sign=candidate.side==="LONG"?1:candidate.side==="SHORT"?-1:0;const alignedHigher=["15m","1h","4h"].filter(k=>Number.isFinite(Number(r[k]))&&sign*Number(r[k])>0).length;candidate.crossAssetPriority=peer?Math.max(-.035,Math.min(.035,sign*Number(peer.relativeStrengthScore||0)*.035))+(alignedHigher>=2?0.025:0):0;}
   candidates.sort((x, y) => {
     const boost = (c) => (
       marketBreadth.isConfirmed && c.side === marketBreadth.direction
@@ -35674,7 +35720,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     return (Number(y.confidence)||0) + boost(y) + (Number(y.crossAssetPriority)||0)
       - ((Number(x.confidence)||0) + boost(x) + (Number(x.crossAssetPriority)||0));
   });
-  await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify({ at: now, marketBreadthContext: { at: now, marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct, marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol, multiTimeframeComparison: multiTimeframeComparison.summary }, regime: broadMarketRegime }, watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, rsi: x.rsi, cci: x.cci })) }), { expirationTtl: 86400 }).catch(() => void 0);
+  await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify({ at: now, marketBreadthContext: { at: now, marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct, marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol, multiTimeframeComparison: multiTimeframeComparison.summary }, regime: broadMarketRegime }, watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, marketRegimePriority: x.marketRegimePriority ?? null, rsi: x.rsi, cci: x.cci })) }), { expirationTtl: 86400 }).catch(() => void 0);
   const trendCooldownMs = Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30) * 6e4);
   const initialRiskCandidates = candidates.slice();
   // Load the same recent-paper experience before choosing between competing
@@ -35757,7 +35803,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
       const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
       candidate.directionalEvidenceAdjustment = candidateDirectionalEvidenceAdjustment(candidate, selectionMarket, selectionForecast);
-      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0);
+      candidate.marketRegimePriority = candidateMarketRegimePriority(candidate, selectionMarket.marketBreadth, selectionMarket.marketBreadth.multiTimeframeComparison, now);
+      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0) + Number(candidate.marketRegimePriority || 0);
     }
     const preferredExpansion = eligibleGroup.find((candidate) => String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION" && expansionEntryEligibleSymbols.has(symbol) && confirmedExpansionBySymbol.get(symbol)?.side === candidate.side);
     // A confirmed expansion remains a small tie-break preference, not an
@@ -36072,6 +36119,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     reviewerMarket.marketBreadth = liveEvidence?.[candidate.symbol]?.marketBreadth || { ...marketBreadthSummary, symbol: candidate.symbol, symbolReturn3mPct: marketBreadth.bySymbol?.[candidate.symbol]?.return3mPct ?? null, symbolAccelerationPct: marketBreadth.bySymbol?.[candidate.symbol]?.accelerationPct ?? null, candidateEvidence: candidate.marketBreadth || null };
     reviewerMarket.marketBreadth={...reviewerMarket.marketBreadth,multiTimeframeComparison:multiTimeframeComparison.summary,symbolComparison:multiTimeframeComparison.bySymbol?.[candidate.symbol]||null};
     reviewerMarket.orderFlow = liveEvidence?.[candidate.symbol]?.orderFlow || null;
+    reviewerMarket.marketRegimePriority = Number(candidate.marketRegimePriority) || 0;
     candidate.marketBreadth = reviewerMarket.marketBreadth;
     candidate.orderFlow = reviewerMarket.orderFlow;
     const hourlyEvidence = candidate.chartEvidence || {};
