@@ -31670,6 +31670,38 @@ function evaluateAdaptiveMarketPosition2({
     }
   }
 
+  // Negative-PnL-only counterfactual: replay deterministic paths from recent
+  // observed returns and compare holding for three more samples with closing now.
+  // This branch is unreachable while the position has positive net PnL.
+  if (currentNetProfitPct <= 0 && history.length >= 8 && stopDistancePct > 0) {
+    const observedReturns = [];
+    const scenarioValues = values.slice(-8);
+    for (let i = 1; i < scenarioValues.length; i++) {
+      if (scenarioValues[i - 1] > 0 && scenarioValues[i] > 0) observedReturns.push((scenarioValues[i] / scenarioValues[i - 1] - 1) * 100);
+    }
+    const horizonSamples = 3;
+    const additionalLossThresholdPct = Math.max(atrProxyPct * 1.5, stopDistancePct * 0.15, 0.08);
+    const simulatedDirectionalMoves = [];
+    if (observedReturns.length >= 6) {
+      for (let start = 0; start < observedReturns.length; start++) {
+        let simulatedPriceFactor = 1;
+        for (let step = 0; step < horizonSamples; step++) simulatedPriceFactor *= 1 + observedReturns[(start + step) % observedReturns.length] / 100;
+        simulatedDirectionalMoves.push(direction * (simulatedPriceFactor - 1) * 100);
+      }
+    }
+    const worseningScenarios = simulatedDirectionalMoves.filter((move) => move <= -additionalLossThresholdPct).length;
+    const worseningProbability = simulatedDirectionalMoves.length ? worseningScenarios / simulatedDirectionalMoves.length : 0;
+    const orderedMoves = simulatedDirectionalMoves.slice().sort((a, b) => a - b);
+    const medianSimulatedDirectionalMovePct = orderedMoves.length ? orderedMoves[Math.floor(orderedMoves.length / 2)] : 0;
+    const counterfactualCloseFavoured = simulatedDirectionalMoves.length >= 6 && worseningProbability >= 0.75 &&
+      medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct && closeScore >= 3 &&
+      adverseTrend && adverseMomentum && adverseStreak >= 2;
+    nextState.negativeCounterfactual = { at: Number(now), horizonSamples, scenarios: simulatedDirectionalMoves.length,
+      worseningProbability, additionalLossThresholdPct, medianSimulatedDirectionalMovePct, closeFavoured: counterfactualCloseFavoured };
+    if (counterfactualCloseFavoured) return { action: "CLOSE", reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE",
+      reverseConfirmed: false, ...metrics, worseningProbability, medianSimulatedDirectionalMovePct,
+      additionalLossThresholdPct, state: nextState };
+  }
   if (limitReachProfile && history.length >= 8 && currentNetProfitPct <= 0) {
     const adverseCutThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.5, 0.12);
     const adverseThesisFailed = adverseMovePct >= adverseCutThreshold && closeScore >= 3 &&
