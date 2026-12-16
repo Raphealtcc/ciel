@@ -31,4 +31,18 @@ const functionSource = worker.slice(functionStart, functionEnd);
 assert.ok(!functionSource.includes('reason: "PROFIT_TRAIL_STOP_BREACHED"'));
 assert.ok(!worker.includes('"PROFIT_TRAIL_STOP_BREACHED"'));
 
+// Counterfactual evaluation is negative-PnL-only and downstream of winner logic.
+const winnerStart = functionSource.indexOf("  const profitFloorBreached =");
+const counterfactualStart = functionSource.indexOf("  // Negative-PnL-only counterfactual:");
+const limitReachStart = functionSource.indexOf("  if (limitReachProfile && history.length >= 8 && currentNetProfitPct <= 0)");
+assert.ok(winnerStart >= 0 && counterfactualStart > winnerStart && limitReachStart > counterfactualStart);
+const counterfactual = functionSource.slice(counterfactualStart, limitReachStart);
+assert.ok(counterfactual.includes("currentNetProfitPct <= 0"));
+assert.ok(counterfactual.includes("worseningProbability >= 0.75"));
+assert.ok(counterfactual.includes("medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct"));
+assert.ok(counterfactual.includes('reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"'));
+const winnerBlock = functionSource.slice(winnerStart, counterfactualStart);
+assert.ok(winnerBlock.includes("profitDeclineConfirmed"));
+assert.ok(winnerBlock.includes("profitTrailBreachPending"));
+
 console.log("PASS: adaptive paper learning is applied before side/strategy selection, scan cadence is unchanged, and the forced profit-trail breach close is absent.");
