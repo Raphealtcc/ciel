@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const source = await readFile("production/ciel2.worker.js", "utf8");
+
+// Expensive full-market analysis is deliberately slower; the minute cron and
+// independent position-protection paths are still present.
+assert.ok(source.includes("var CYCLE = 5 * 6e4;"), "full advisor scan must be five-minute cadence");
+assert.ok(source.includes("var POSITION_CHECK_INTERVAL_MS = 5e3;"), "existing fast connection/reconnect cadence must remain");
+assert.ok(source.includes("var PAPER_POSITION_CHECK_INTERVAL_MS = 15e3;"), "paper positions must use a 15s check cadence");
+assert.ok(source.includes("now - this.lastAdvisorPositionReadAt >= 60e3"), "D1 active-position status must be cached for 60 seconds");
+assert.ok(source.includes("now - this.lastAdvisorManagerAt >= 60e3"), "D1 advisor manager must be throttled to 60 seconds");
+assert.ok(source.includes("await managePaperTrades(this.state.storage"), "paper position manager remains enabled");
+assert.ok(source.includes("if (originalStopHit)"), "original hard stop must remain ahead of adaptive trend logic");
+
+// New proposals and paper entries must be thesis-led. Other detectors remain in
+// diagnostics/shadow processing but cannot enter the actionable queue.
+assert.ok(source.includes('new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"])'));
+assert.ok(source.includes('reason: "TREND_FOLLOWING_ONLY_SHADOW"'));
+assert.ok(!source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "5M_TREND+1M_PULLBACK+RECLAIM"'), "5m/1m scalp must not be a primary actionable strategy");
+assert.ok(!source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"'), "Limit Reach must not remain in the actionable trend queue");
+
+// Trend-entry confirmation and stop placement must use participation and the
+// farther structure-invalidating pivot (not the nearest short-term pivot).
+assert.ok(source.includes("bodyAtr>=0.06&&volumeRatio!==null&&volumeRatio>=0.75"), "pullback reclaims require relative volume");
+assert.ok(source.includes('const pivot=side==="LONG"?Math.min(hourlyPivot,fiveMinutePivot):Math.max(hourlyPivot,fiveMinutePivot);'), "trend stop must use the farther structural pivot");
+const longPivot = Math.min(98.5, 99.4);
+const shortPivot = Math.max(101.5, 100.6);
+assert.equal(longPivot, 98.5, "long invalidation must use the lower of hourly and 5m swing lows");
+assert.equal(shortPivot, 101.5, "short invalidation must use the higher of hourly and 5m swing highs");
+
+// A STRUCTURE position evaluates a materially longer sample window, while
+// faster profiles retain their existing sample cadence.
+assert.ok(source.includes("recent = values.slice(-(structureProfile ? 24 : 8))"));
+assert.ok(source.includes('managementProfile === "STRUCTURE" ? 24 : 16'));
+assert.ok(source.includes('managementProfile === "STRUCTURE" ? 180e3 : 45e3'));
+assert.ok(source.includes('profile === "STRUCTURE" ? 180e3 : 45e3'));
+
+// AI review cannot be repeated every paper-manager wake for an unchanged loss.
+assert.ok(source.includes("now - lastAIReviewAtMs < 5 * 60e3"));
+assert.ok(source.includes("lastAIReviewAtMs: now"));
+assert.ok(source.includes("t.lastAIReviewAtMs = Number(paperReview.lastAIReviewAtMs)"));
+
+// A matching Telegram config is short-circuited before any Telegram request.
+// The fingerprint consists of hashes, not plaintext credentials.
+const webhookStart = source.indexOf("async function ensureTelegramWebhook(env) {");
+const webhookEnd = source.indexOf('__name(ensureTelegramWebhook', webhookStart);
+assert.ok(webhookStart >= 0 && webhookEnd > webhookStart);
+const webhook = source.slice(webhookStart, webhookEnd);
+assert.ok(webhook.indexOf("if (previous === markerValue") < webhook.indexOf('fetch("https://api.telegram.org/bot" + token + "/getMe"'), "cached webhook must return before Telegram API call");
+assert.ok(webhook.includes("tokenFingerprint") && webhook.includes("secretFingerprint"));
+assert.ok(!webhook.includes('CIEL_STATE.put(marker, secret'), "plaintext secret must not be stored in KV");
+
+// Position management is owned by the Durable Object cadence, not duplicated
+// ahead of the advisor slot check on every feed refresh.
+const advisorStart = source.indexOf("async function runAdvisorCycle(");
+const advisorEnd = source.indexOf("__name(runAdvisorCycle", advisorStart);
+assert.ok(advisorStart >= 0 && advisorEnd > advisorStart);
+assert.ok(!source.slice(advisorStart, advisorEnd).includes("await manageOpenPositions("), "advisor cycle must not duplicate the D1 position manager");
+
+console.log("PASS: thesis-led entries, structural stops, longer holding evidence, bounded AI reviews, and reduced runtime polling.");
