@@ -10,6 +10,9 @@ assert.ok(source.includes("var POSITION_CHECK_INTERVAL_MS = 5e3;"), "existing fa
 assert.ok(source.includes("var PAPER_POSITION_CHECK_INTERVAL_MS = 15e3;"), "paper positions must use a 15s check cadence");
 assert.ok(source.includes("now - this.lastAdvisorPositionReadAt >= 60e3"), "D1 active-position status must be cached for 60 seconds");
 assert.ok(source.includes("now - this.lastAdvisorManagerAt >= 60e3"), "D1 advisor manager must be throttled to 60 seconds");
+assert.ok(source.includes("now - this.lastDailyTrendCacheReadAt < 5 * 6e4"), "daily trend data should be held in memory for five minutes");
+assert.ok(source.includes("this.dailyTrendCandlesCache = result"), "daily trend cache must be refreshed from storage");
+
 assert.ok(source.includes("await managePaperTrades(this.state.storage"), "paper position manager remains enabled");
 assert.ok(source.includes("if (originalStopHit)"), "original hard stop must remain ahead of adaptive trend logic");
 
@@ -57,5 +60,7 @@ const advisorStart = source.indexOf("async function runAdvisorCycle(");
 const advisorEnd = source.indexOf("__name(runAdvisorCycle", advisorStart);
 assert.ok(advisorStart >= 0 && advisorEnd > advisorStart);
 assert.ok(!source.slice(advisorStart, advisorEnd).includes("await manageOpenPositions("), "advisor cycle must not duplicate the D1 position manager");
+const advisor = source.slice(advisorStart, advisorEnd);
+assert.ok(advisor.indexOf("if (previousSlot === slot) return;") < advisor.indexOf("const liveOverride = await readTradingControl"), "live-control KV lookup should run only for an actual scan");
 
 console.log("PASS: thesis-led entries, structural stops, longer holding evidence, bounded AI reviews, and reduced runtime polling.");

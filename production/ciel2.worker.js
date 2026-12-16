@@ -35334,12 +35334,6 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
 }
 
 async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveEvidence, paperStorage, coreScalpCandles = {}, coreTrendCandles = {}, dailyTrendCandles = {}) {
-  const strategyShadowStats = {}; // Real paper outcomes replace expensive advisor shadow-replay scoring.
-  // Limit Reach-specific D1 learning sync retired; all strategies use the shared paper-experience engine.
-  const trendEntryMarketSet = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"]);
-  const liveOverride = await readTradingControl(env, "ciel:control:live-enabled", null).catch(() => null);
-  const liveMode = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
-  const monUsdPrice2 = Number(prices.MON) > 0 ? Number(prices.MON) : 0;
   if (now - lastTickAt > MAX_AGE) return;
   const slot = Math.floor(now / CYCLE), key = "ciel:advisor:last-slot";
   const previous = await env.CIEL_STATE.get(key);
@@ -35353,6 +35347,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }
   if (previousSlot === slot) return;
   await env.CIEL_STATE.put(key, String(slot), { expirationTtl: 86400 });
+  const strategyShadowStats = {}; // Real paper outcomes replace expensive advisor shadow-replay scoring.
+  // Limit Reach-specific D1 learning sync retired; all strategies use the shared paper-experience engine.
+  const trendEntryMarketSet = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"]);
+  const liveOverride = await readTradingControl(env, "ciel:control:live-enabled", null).catch(() => null);
+  const liveMode = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
+  const monUsdPrice2 = Number(prices.MON) > 0 ? Number(prices.MON) : 0;
   const expirySweepKey = "ciel:advisor:proposal-expiry:last-run";
   const expirySweepAt = Number(await env.CIEL_STATE.get(expirySweepKey).catch(() => 0));
   if (now - expirySweepAt >= 5 * 6e4) {
@@ -37498,6 +37498,8 @@ var HyperliquidFeed = class {
   lastAdvisorPositionReadAt = 0;
   hasAdvisorPositionRows = false;
   lastAdvisorManagerAt = 0;
+  dailyTrendCandlesCache = null;
+  lastDailyTrendCacheReadAt = 0;
   lastTickAt = 0;
   lastSampleAt = 0;
   lastError = null;
@@ -38469,6 +38471,7 @@ var HyperliquidFeed = class {
   }
 
   async refreshDailyTrendCandles(now) {
+    if (this.dailyTrendCandlesCache && now - this.lastDailyTrendCacheReadAt < 5 * 6e4) return this.dailyTrendCandlesCache;
     const symbols=["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL","MON"];
     const nextAt=Number(await this.state.storage.get("dailyTrendNextRefreshAt")||0);
     const monDailyRows=await this.state.storage.get("dailyTrendCandles:MON").catch(()=>null);
@@ -38498,7 +38501,10 @@ var HyperliquidFeed = class {
       await this.state.storage.put("dailyTrendRefreshStatus",status);
       await this.env.CIEL_STATE.put("ciel:feed:daily-trend-refresh-health:v1",JSON.stringify(status),{expirationTtl:3*86400}).catch(()=>void 0);
     }
-    const result={};for(const symbol of symbols){const rows=await this.state.storage.get("dailyTrendCandles:"+symbol).catch(()=>null);if(Array.isArray(rows)&&rows.length)result[symbol]=rows;}return result;
+    const result={};for(const symbol of symbols){const rows=await this.state.storage.get("dailyTrendCandles:"+symbol).catch(()=>null);if(Array.isArray(rows)&&rows.length)result[symbol]=rows;}
+    this.dailyTrendCandlesCache = result;
+    this.lastDailyTrendCacheReadAt = now;
+    return result;
   }
 
   async writeCandleSnapshots(now) {
