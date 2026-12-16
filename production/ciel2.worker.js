@@ -33458,37 +33458,51 @@ function adaptiveCandidateMultiplier(profile,snapshot,limitReachOutcomeProfile=n
     const n=Number(limitReachStats.measuredTrades),averageNetR=Number(limitReachStats.averageNetR),reliability=Math.min(1,n/24),delta=Math.max(-.06,Math.min(.06,Math.tanh(averageNetR*.65)*.06*reliability));
     pairPrior={multiplier:Math.max(.94,Math.min(1.06,1+delta)),source:"LIMIT_REACH_PAPER_SYMBOL_SIDE_PRIOR",matchedSamples:n,effectiveSamples:Number((n*reliability).toFixed(2)),averageNetR:Number(averageNetR.toFixed(3)),weightedWinRate:Number.isFinite(Number(limitReachStats.winRate))?Number((Number(limitReachStats.winRate)*100).toFixed(1)):null,confidenceDelta:Number(delta.toFixed(4)),similarityThreshold:null};
   }
+  let breadth15mPrior=null;
+  const breadth15mValue=adaptiveFinite(f.breadthUp15Pct);
+  const breadth15mBand=breadth15mValue===null?null:breadth15mValue>=60?"BULLISH":breadth15mValue<=40?"BEARISH":"MIXED";
+  const breadth15mStats=current.strategy.includes("LIMIT_REACH")&&breadth15mBand?limitReachOutcomeProfile?.bySideBreadth15m?.[current.side+"|"+breadth15mBand]:null;
+  if(breadth15mStats&&Number(breadth15mStats.measuredTrades)>=12&&Number.isFinite(Number(breadth15mStats.averageNetR))){
+    const n=Number(breadth15mStats.measuredTrades),averageNetR=Number(breadth15mStats.averageNetR),reliability=Math.min(1,n/36),delta=Math.max(-.06,Math.min(.06,Math.tanh(averageNetR*.65)*.06*reliability));
+    breadth15mPrior={multiplier:Math.max(.94,Math.min(1.06,1+delta)),source:"LIMIT_REACH_PAPER_15M_BREADTH_PRIOR",matchedSamples:n,effectiveSamples:Number((n*reliability).toFixed(2)),averageNetR:Number(averageNetR.toFixed(3)),weightedWinRate:Number.isFinite(Number(breadth15mStats.winRate))?Number((Number(breadth15mStats.winRate)*100).toFixed(1)):null,confidenceDelta:Number(delta.toFixed(4)),breadth15mBand};
+  }
   const symStrat=profile?.bySymbolStrategy?.[current.symbol+"|"+current.strategy],symFamily=profile?.bySymbolFamily?.[current.symbol+"|"+current.strategyFamily],sym=profile?.bySymbol?.[current.symbol],ss=profile?.byStrategy?.[current.strategy],ms=profile?.byMode?.[current.mode],sides=profile?.bySide?.[current.side],rs=profile?.byRegime?.[current.regime],selected=symStrat?.netRTrades>=8?symStrat:symFamily?.netRTrades>=10?symFamily:ss?.netRTrades>=8?ss:sym?.netRTrades>=12?sym:ms?.netRTrades>=10?ms:sides?.netRTrades>=12?sides:rs?.netRTrades>=12?rs:null;
   const cohortPrior=selected?{multiplier:Math.max(.95,Math.min(1.05,Number(selected.multiplier)||1)),source:"COARSE_NET_R_EXPECTANCY_PRIOR",matchedSamples:Number(selected.netRTrades)||0,effectiveSamples:0,averageNetR:Number.isFinite(Number(selected.averageNetR))?Number(selected.averageNetR):null,weightedWinRate:Number.isFinite(Number(selected.winRate))?Number((selected.winRate*100).toFixed(1)):null,confidenceDelta:Number((Number(selected.multiplier)-1).toFixed(4)),similarityThreshold:.57}:null;
-  const secondaryPrior=pairPrior||cohortPrior;
+  const secondaryPriorBase=pairPrior||cohortPrior;
+  let secondaryPrior=secondaryPriorBase;
+  if(breadth15mPrior&&secondaryPriorBase){
+    const delta=Number(breadth15mPrior.confidenceDelta)*0.65+Number(secondaryPriorBase.confidenceDelta)*0.35;
+    secondaryPrior={...secondaryPriorBase,multiplier:Math.max(.88,Math.min(1.12,1+delta)),source:"BLENDED_15M_BREADTH_AND_EXISTING_PAPER_PRIORS",confidenceDelta:Number(delta.toFixed(4)),breadth15mSamples:breadth15mPrior.matchedSamples,breadth15mAverageNetR:breadth15mPrior.averageNetR,breadth15mBand:breadth15mPrior.breadth15mBand};
+  } else if(breadth15mPrior) secondaryPrior=breadth15mPrior;
   if(similarPrior&&secondaryPrior){
-    const secondaryWeight=pairPrior?0.65:0.35,delta=(Number(similarPrior.confidenceDelta)+Number(secondaryPrior.confidenceDelta)*secondaryWeight)/(1+secondaryWeight);
-    return{multiplier:Math.max(.88,Math.min(1.12,1+delta)),source:pairPrior?"BLENDED_SIMILAR_EXPERIENCE_AND_LIMIT_REACH_PRIOR":"BLENDED_SIMILAR_EXPERIENCE_AND_COHORT_PRIOR",matchedSamples:similarPrior.matchedSamples,effectiveSamples:similarPrior.effectiveSamples,averageNetR:similarPrior.averageNetR,weightedWinRate:similarPrior.weightedWinRate,confidenceDelta:Number(delta.toFixed(4)),similarityThreshold:.57,pairPriorSamples:pairPrior?.matchedSamples??null,pairAverageNetR:pairPrior?.averageNetR??null,pairConfidenceDelta:pairPrior?.confidenceDelta??null,cohortPriorSamples:pairPrior?null:cohortPrior?.matchedSamples??null,cohortConfidenceDelta:pairPrior?null:cohortPrior?.confidenceDelta??null};
+    const secondaryWeight=breadth15mPrior?0.85:pairPrior?0.65:0.35,delta=(Number(similarPrior.confidenceDelta)+Number(secondaryPrior.confidenceDelta)*secondaryWeight)/(1+secondaryWeight);
+    const source=breadth15mPrior?"BLENDED_SIMILAR_EXPERIENCE_AND_15M_BREADTH_PRIOR":pairPrior?"BLENDED_SIMILAR_EXPERIENCE_AND_LIMIT_REACH_PRIOR":"BLENDED_SIMILAR_EXPERIENCE_AND_COHORT_PRIOR";
+    return{multiplier:Math.max(.88,Math.min(1.12,1+delta)),source,matchedSamples:similarPrior.matchedSamples,effectiveSamples:similarPrior.effectiveSamples,averageNetR:similarPrior.averageNetR,weightedWinRate:similarPrior.weightedWinRate,confidenceDelta:Number(delta.toFixed(4)),similarityThreshold:.57,pairPriorSamples:pairPrior?.matchedSamples??null,pairAverageNetR:pairPrior?.averageNetR??null,pairConfidenceDelta:pairPrior?.confidenceDelta??null,breadth15mSamples:breadth15mPrior?.matchedSamples??null,breadth15mAverageNetR:breadth15mPrior?.averageNetR??null,breadth15mBand:breadth15mPrior?.breadth15mBand??null,cohortPriorSamples:pairPrior?null:cohortPrior?.matchedSamples??null,cohortConfidenceDelta:pairPrior?null:cohortPrior?.confidenceDelta??null};
   }
   if(similarPrior)return similarPrior;
-  if(pairPrior)return pairPrior;
-  if(cohortPrior)return cohortPrior;
+  if(secondaryPrior)return secondaryPrior;
   return{multiplier:1,source:"INSUFFICIENT_SIMILAR_EXPERIENCE",matchedSamples:matches.length,effectiveSamples:0,averageNetR:null,weightedWinRate:null,confidenceDelta:0,similarityThreshold:.57};
 }
 
 async function loadLimitReachPaperOutcomeProfile(env, storage, now = Date.now()) {
   if (!storage?.get || !storage?.put || !env?.DB?.prepare) return null;
-  const cacheKey = "ciel:limit-reach-paper-outcome-profile:v1";
+  const cacheKey = "ciel:limit-reach-paper-outcome-profile:v2";
   const refreshMs = 12 * 60 * 60 * 1e3;
   const cached = await storage.get(cacheKey).catch(() => null);
-  if (cached && Number(cached.version) === 1 && Number(cached.updatedAtMs) > 0 && now - Number(cached.updatedAtMs) < refreshMs) return cached;
+  if (cached && Number(cached.version) === 2 && Number(cached.updatedAtMs) > 0 && now - Number(cached.updatedAtMs) < refreshMs) return cached;
   const paused = await d1BackgroundReadsPaused(env, now).catch(() => false);
-  if (paused) return cached && Number(cached.version) === 1 ? cached : null;
+  if (paused) return cached && Number(cached.version) === 2 ? cached : null;
   try {
-    const result = await env.DB.prepare("SELECT symbol,side,COUNT(*) AS trades,COUNT(actual_net_r) AS measuredTrades,SUM(CASE WHEN actual_net_r>0 THEN 1 ELSE 0 END) AS wins,AVG(actual_net_r) AS averageNetR,MAX(closed_at_ms) AS latestClosedAtMs FROM limit_reach_learning WHERE source='PAPER' AND closed_at_ms>=? AND actual_net_r IS NOT NULL GROUP BY symbol,side").bind(now - 90 * 864e5).all();
-    const bySymbolSide = {};
+    const result = await env.DB.prepare("SELECT 'SYMBOL' AS profileType,symbol AS profileKey,side,COUNT(*) AS trades,COUNT(actual_net_r) AS measuredTrades,SUM(CASE WHEN actual_net_r>0 THEN 1 ELSE 0 END) AS wins,AVG(actual_net_r) AS averageNetR,MAX(closed_at_ms) AS latestClosedAtMs FROM limit_reach_learning WHERE source='PAPER' AND closed_at_ms>=? AND actual_net_r IS NOT NULL GROUP BY symbol,side UNION ALL SELECT 'BREADTH15M' AS profileType,CASE WHEN CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL)>=60 THEN 'BULLISH' WHEN CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL)<=40 THEN 'BEARISH' ELSE 'MIXED' END AS profileKey,side,COUNT(*) AS trades,COUNT(actual_net_r) AS measuredTrades,SUM(CASE WHEN actual_net_r>0 THEN 1 ELSE 0 END) AS wins,AVG(actual_net_r) AS averageNetR,MAX(closed_at_ms) AS latestClosedAtMs FROM limit_reach_learning WHERE source='PAPER' AND closed_at_ms>=? AND actual_net_r IS NOT NULL AND json_extract(features_json,'$.features.breadthUp15Pct') IS NOT NULL GROUP BY side,profileKey").bind(now - 90 * 864e5, now - 90 * 864e5).all();
+    const bySymbolSide = {}, bySideBreadth15m = {};
     for (const row of result.results || []) {
-      const symbol = String(row.symbol || "").toUpperCase();
       const side = String(row.side || "").toUpperCase();
+      const profileType = String(row.profileType || "").toUpperCase();
+      const profileKey = String(row.profileKey || "").toUpperCase();
       const measuredTrades = Math.max(0, Number(row.measuredTrades) || 0);
       const averageNetR = row.averageNetR == null ? null : Number(row.averageNetR);
-      if (!symbol || !["LONG", "SHORT"].includes(side) || !Number.isFinite(averageNetR)) continue;
-      bySymbolSide[symbol + "|" + side] = {
+      if (!["LONG", "SHORT"].includes(side) || !Number.isFinite(averageNetR)) continue;
+      const stats = {
         trades: Math.max(0, Number(row.trades) || 0),
         measuredTrades,
         wins: Math.max(0, Number(row.wins) || 0),
@@ -33496,13 +33510,15 @@ async function loadLimitReachPaperOutcomeProfile(env, storage, now = Date.now())
         averageNetR,
         latestClosedAtMs: Number(row.latestClosedAtMs) || null
       };
+      if (profileType === "SYMBOL" && profileKey) bySymbolSide[profileKey + "|" + side] = stats;
+      else if (profileType === "BREADTH15M" && ["BULLISH", "BEARISH", "MIXED"].includes(profileKey)) bySideBreadth15m[side + "|" + profileKey] = stats;
     }
-    const profile = { version: 1, updatedAtMs: now, sampleWindowDays: 90, bySymbolSide };
+    const profile = { version: 2, updatedAtMs: now, sampleWindowDays: 90, bySymbolSide, bySideBreadth15m };
     await storage.put(cacheKey, profile).catch((error) => console.warn("Limit Reach paper-learning cache write failed: " + String(error?.message || error).slice(0, 140)));
     return profile;
   } catch (error) {
     console.warn("Limit Reach paper-outcome aggregation deferred: " + String(error?.message || error).slice(0, 180));
-    return cached && Number(cached.version) === 1 ? cached : null;
+    return cached && Number(cached.version) === 2 ? cached : null;
   }
 }
 
