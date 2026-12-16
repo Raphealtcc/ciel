@@ -11659,7 +11659,6 @@ var LOSS_EXIT_REASONS = /* @__PURE__ */ new Set([
   "MARKET_REVERSAL_EXIT",
   "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT",
   "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT",
-  "PROFIT_TRAIL_STOP_BREACHED",
   "STOP_LOSS"
 ]);
 var clamp = /* @__PURE__ */ __name2((value, min, max) => Math.max(min, Math.min(max, value)), "clamp");
@@ -31662,14 +31661,6 @@ function evaluateAdaptiveMarketPosition2({
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
       profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
   }
-  // A price-based profit stop is an execution boundary, not a suggestion.
-  // If price gaps through it, close even when fees/slippage make realised net
-  // PnL slightly negative; otherwise a protected winner can fall back to its
-  // original hard stop.
-  if (trailingStopBreached === true || profitProtectionArmed && savedDynamicStopBreached) {
-    return { action: "CLOSE", reason: "PROFIT_TRAIL_STOP_BREACHED", reverseConfirmed: false,
-      profitProtectionTriggered: true, ...metrics, profitTrailSignal: true, state: nextState };
-  }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
@@ -32066,7 +32057,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           changed = true;
         } else if (decision.action === "CLOSE") {
           const isProfitFloorDecision = decision.reason === "DYNAMIC_NET_PROFIT_FLOOR_EXIT" || decision.reason === "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT";
-          reason = decision.reason === "PROFIT_TRAIL_STOP_BREACHED" ? "PROFIT_TRAIL_STOP_BREACHED" : isProfitFloorDecision ? (decision.profitProtectionTriggered === true ? "PROFIT_LOCKED_TRAILING_STOP" : "ADAPTIVE_ADVERSE_CUT") : decision.reason === "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" ? "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" : decision.reason === "BROAD_MARKET_EARLY_REVERSAL_EXIT" ? "BROAD_MARKET_EARLY_REVERSAL_EXIT" : decision.reason === "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" ? "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" : decision.reason === "CONFIRMED_PROFIT_REVERSAL_EXIT" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_PROFIT_REVERSAL" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_EARLY_ADVERSE_CUT" ? "ADAPTIVE_EARLY_ADVERSE_CUT" : decision.reason === "ADAPTIVE_ADVERSE_CUT" ? "ADAPTIVE_ADVERSE_CUT" : decision.reason === "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "SCALP_PROFIT_CAPTURE" ? "SCALP_PROFIT_CAPTURE" : decision.reason === "SCALP_CONTINUATION_FAILED" ? "SCALP_CONTINUATION_FAILED" : decision.reason === "SCALP_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "SCALP_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "HARD_STOP_TRIGGERED" ? "STOP_LOSS" : "TAKE_PROFIT";
+          reason = isProfitFloorDecision ? (decision.profitProtectionTriggered === true ? "PROFIT_LOCKED_TRAILING_STOP" : "ADAPTIVE_ADVERSE_CUT") : decision.reason === "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" ? "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT" : decision.reason === "BROAD_MARKET_EARLY_REVERSAL_EXIT" ? "BROAD_MARKET_EARLY_REVERSAL_EXIT" : decision.reason === "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" ? "GEMINI_PAPER_POSITION_CLOSE_CONFIRMED" : decision.reason === "CONFIRMED_PROFIT_REVERSAL_EXIT" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_PROFIT_REVERSAL" ? "MARKET_REVERSAL_EXIT" : decision.reason === "ADAPTIVE_EARLY_ADVERSE_CUT" ? "ADAPTIVE_EARLY_ADVERSE_CUT" : decision.reason === "ADAPTIVE_ADVERSE_CUT" ? "ADAPTIVE_ADVERSE_CUT" : decision.reason === "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_PROFIT_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" ? "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT" : decision.reason === "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "LIMIT_REACH_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "SCALP_PROFIT_CAPTURE" ? "SCALP_PROFIT_CAPTURE" : decision.reason === "SCALP_CONTINUATION_FAILED" ? "SCALP_CONTINUATION_FAILED" : decision.reason === "SCALP_FEE_AWARE_PROFIT_FLOOR_BREACHED" ? "SCALP_FEE_AWARE_PROFIT_FLOOR" : decision.reason === "HARD_STOP_TRIGGERED" ? "STOP_LOSS" : "TAKE_PROFIT";
         }
         if (!reason && now >= Number(t.expiresAtMs)) {
           if (managementProfile === "SCALP") {
