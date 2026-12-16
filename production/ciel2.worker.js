@@ -30432,7 +30432,7 @@ function forecastWithCloudflareStats(symbol, rows, now) {
 __name(forecastWithCloudflareStats, "forecastWithCloudflareStats");
 __name2(forecastWithCloudflareStats, "forecastWithCloudflareStats");
 var MAX_AGE = 12e4;
-var CYCLE = 1 * 6e4;
+var CYCLE = 5 * 6e4;
 var MIN_SAMPLES = 180;
 var WORDS = ["Discipline", "Patience", "Focus", "Resilience", "Clarity", "Consistency", "Courage", "Precision", "Composure", "Steadiness"];
 var enc = /* @__PURE__ */ __name22((s) => encodeURIComponent(s), "enc");
@@ -31576,7 +31576,7 @@ function evaluateAdaptiveMarketPosition2({
   const last = history[history.length - 1];
   if (!last || Number(now) - Number(last.at) >= sampleIntervalMs) history.push({ at: Number(now), price });
   if (history.length > sampleLimit) history.splice(0, history.length - sampleLimit);
-  const values = history.map((x) => Number(x.price)), recent = values.slice(-8);
+  const values = history.map((x) => Number(x.price)), recent = values.slice(-(structureProfile ? 24 : 8));
   const highWaterPrice = Math.max(Number(state.highWaterPrice) || price, price);
   const lowWaterPrice = Math.min(Number(state.lowWaterPrice) > 0 ? Number(state.lowWaterPrice) : price, price);
   const stepReturns = [];
@@ -31908,8 +31908,8 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
       targetPrice: Number(trade.targetPrice) || 0, trailProfile: profile,
       state: trade.marketManagerState || {}, now,
       liquidityImbalance: profile === "LIMIT_REACH" ? false : imbalance,
-      sampleLimit: profile === "LIMIT_REACH" ? 24 : profile === "SCALP" ? 12 : 16,
-      sampleIntervalMs: profile === "LIMIT_REACH" ? 2e4 : profile === "SCALP" ? 3e4 : 45e3
+      sampleLimit: profile === "LIMIT_REACH" ? 24 : profile === "SCALP" ? 12 : profile === "STRUCTURE" ? 24 : 16,
+      sampleIntervalMs: profile === "LIMIT_REACH" ? 2e4 : profile === "SCALP" ? 3e4 : profile === "STRUCTURE" ? 180e3 : 45e3
     });
     const broadBias = evaluateBroadMarketPositionBias({
       side, symbol: trade.symbol, entryPrice: entry, currentPrice: current, adaptive,
@@ -31932,6 +31932,8 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
     const holdExpired = profile !== "STRUCTURE" && Number(trade.expiresAtMs) > 0 && now >= Number(trade.expiresAtMs) && move < 0 && Number(adaptive.closeScore || 0) >= 3 && signedTrend < 0;
     if (!(regimeAgainst || adaptiveAgainst || holdExpired)) continue;
     const identity = String(trade.signalId || [trade.symbol, side, Number(trade.openedAtMs) || 0].join(":"));
+    const lastAIReviewAtMs = Number(trade.lastAIReviewAtMs) || 0;
+    if (lastAIReviewAtMs > 0 && now - lastAIReviewAtMs < 5 * 60e3) continue;
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("CIEL2-PAPER-POSITION:" + identity));
     const hash = "0x" + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const openedAt = Number(trade.openedAtMs || trade.createdAtMs || trade.timestamp || 0);
@@ -31975,6 +31977,7 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
     }));
     reviews.set(identity, {
       ...aiReview,
+      lastAIReviewAtMs: now,
       paperExitEvidence: true,
       paperAdverseThresholdPct: adverseThresholdPct,
       paperRegimeAgainst: regimeAgainst,
@@ -32040,14 +32043,18 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           state: t.marketManagerState || {},
           now,
           liquidityImbalance: managementProfile === "LIMIT_REACH" ? false : imbalance,
-          sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : 16,
-          sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : 45e3
+          sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? 24 : 16,
+          sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? 180e3 : 45e3
         });
         const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now });
         if (broadBias?.action === "CLOSE") decision = { ...decision, action: "CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
         else if (broadBias?.action === "HOLD" && decision.action === "CLOSE") decision = { ...decision, action: "HOLD", reason: broadBias.reason, broadMarketBias: broadBias };
         const paperReviewIdentity = String(t.signalId || [t.symbol, t.side, Number(t.openedAtMs) || 0].join(":"));
         const paperReview = paperAiReviews.get(paperReviewIdentity);
+        if (Number(paperReview?.lastAIReviewAtMs) > Number(t.lastAIReviewAtMs || 0)) {
+          t.lastAIReviewAtMs = Number(paperReview.lastAIReviewAtMs);
+          changed = true;
+        }
         const paperReviewAction = String(paperReview?.action || "").toUpperCase();
         const paperReviewThreshold = Math.max(85, Math.min(100, Number(env?.GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE) || 85));
         const paperReviewClose = paperReview?.status === "REVIEWED" && paperReview.paperExitEvidence === true &&
@@ -35314,11 +35321,11 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   const touched=recent.some((bar,i)=>{const prior=recent[Math.max(0,i-1)];const pullback=side==="LONG"?(bar.c<bar.o||bar.c<prior.c):(bar.c>bar.o||bar.c>prior.c);const near=side==="LONG"?bar.l<=fast5+atr*0.65&&bar.l>=fast5-atr*1.1:bar.h>=fast5-atr*0.65&&bar.h<=fast5+atr*1.1;return pullback&&near;});
   const volumeBase=rows.slice(-21,-1).reduce((sum,x)=>sum+x.v,0)/20,volumeRatio=volumeBase>0?last.v/volumeBase:null;
   const bodyAtr=Math.abs(last.c-last.o)/atr,closeLocation=(last.c-last.l)/Math.max(last.h-last.l,1e-12);
-  const pullbackReclaim=side==="LONG"?touched&&last.c>last.o&&last.c>previous.c&&last.c>fast5&&bodyAtr>=0.06:touched&&last.c<last.o&&last.c<previous.c&&last.c<fast5&&bodyAtr>=0.06;
+  const pullbackReclaim=side==="LONG"?touched&&last.c>last.o&&last.c>previous.c&&last.c>fast5&&bodyAtr>=0.06&&volumeRatio!==null&&volumeRatio>=0.75:touched&&last.c<last.o&&last.c<previous.c&&last.c<fast5&&bodyAtr>=0.06&&volumeRatio!==null&&volumeRatio>=0.75;
   const swingBreakout=side==="LONG"?fast5>slow5&&last.c>fast5&&last.c>rangeHigh+atr*0.03&&last.c>last.o&&bodyAtr>=0.04&&closeLocation>=0.58&&volumeRatio!==null&&volumeRatio>=0.75:fast5<slow5&&last.c<fast5&&last.c<rangeLow-atr*0.03&&last.c<last.o&&bodyAtr>=0.04&&closeLocation<=0.42&&volumeRatio!==null&&volumeRatio>=0.75;
   if(!pullbackReclaim&&!swingBreakout)return reject("MULTIDAY_5M_ENTRY_TRIGGER_NOT_CONFIRMED",{side,macroDirection,trendTransitionConfirmed,ema9:fast5,ema21:slow5,atr,rangeHigh,rangeLow,lastClose:last.c,previousClose:previous.c,bodyAtr,closeLocation,volumeRatio,pullbackTouched:touched,pullbackReclaim,swingBreakout});
   const hourSwings=hourly.slice(-7),hourlyPivot=side==="LONG"?Math.min(...hourSwings.map(x=>x.l)):Math.max(...hourSwings.map(x=>x.h)),fiveMinutePivot=side==="LONG"?Math.min(...recent.map(x=>x.l),last.l):Math.max(...recent.map(x=>x.h),last.h);
-  const pivot=side==="LONG"?Math.max(hourlyPivot,fiveMinutePivot):Math.min(hourlyPivot,fiveMinutePivot);
+  const pivot=side==="LONG"?Math.min(hourlyPivot,fiveMinutePivot):Math.max(hourlyPivot,fiveMinutePivot);
   const rawStop=side==="LONG"?(last.c-pivot)/last.c*100:(pivot-last.c)/last.c*100,stopPct=Math.max(0.22,rawStop+0.07);
   if(!(stopPct<=0.85))return reject("MULTIDAY_STOP_DISTANCE_TOO_WIDE",{stopPct,rawStopPct:rawStop,maximumPct:0.85,stopSource:"1H_SWING_AND_5M_PIVOT"});
   const targetPct=Math.max(0.8,stopPct*2.5),confidence=Math.min(0.91,0.76+Math.min(0.08,Math.abs(Number(macroTrend.score)||0)*0.08)+(volumeRatio!==null&&volumeRatio>=0.8?0.025:0)+(trendTransitionConfirmed?0.02:0));
@@ -35334,7 +35341,6 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const liveMode = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
   const monUsdPrice2 = Number(prices.MON) > 0 ? Number(prices.MON) : 0;
   if (now - lastTickAt > MAX_AGE) return;
-  await manageOpenPositions(env, prices, now, lastTickAt, env.CIEL_STATE);
   const slot = Math.floor(now / CYCLE), key = "ciel:advisor:last-slot";
   const previous = await env.CIEL_STATE.get(key);
   let previousSlot = Number(previous);
@@ -35931,7 +35937,21 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     const priorLearning = await paperStorage.get("ciel:adaptive-experience:v2").catch(() => null);
     if (priorLearning?.fingerprint !== adaptiveLearning.fingerprint) await paperStorage.put("ciel:adaptive-experience:v2", adaptiveLearning).catch((error) => console.error("Adaptive paper-learning persistence failed: " + String(error).slice(0, 160)));
   }
-  const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "5M_TREND+1M_PULLBACK+RECLAIM", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"];
+  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const candidate = candidates[index];
+    const strategy = String(candidate?.strategy || "").toUpperCase();
+    if (actionableTrendStrategies.has(strategy)) continue;
+    scanDiagnostics.push({
+      symbol: candidate?.symbol || null,
+      side: candidate?.side || null,
+      strategy: strategy || "UNKNOWN",
+      reason: "TREND_FOLLOWING_ONLY_SHADOW",
+      originalMode: candidate?.mode || null
+    });
+    candidates.splice(index, 1);
+  }
+  const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];
   const primaryStrategyOffset = Math.floor(now / (5 * 6e4)) % primaryStrategyOrder.length;
   const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset).concat(primaryStrategyOrder.slice(0, primaryStrategyOffset));
   const strategyCandidateQueues = /* @__PURE__ */ new Map();
@@ -37421,6 +37441,7 @@ var HYPERLIQUID_WS = "wss://api.hyperliquid.xyz/ws";
 var HYPERLIQUID_INFO = "https://api.hyperliquid.xyz/info";
 var SAMPLE_INTERVAL_MS = 6e4;
 var POSITION_CHECK_INTERVAL_MS = 5e3;
+var PAPER_POSITION_CHECK_INTERVAL_MS = 15e3;
 var PRICE_STALE_MS = 15e3;
 var HEARTBEAT_INTERVAL_MS = 25e3;
 var HEARTBEAT_TIMEOUT_MS = 5e4;
@@ -37474,6 +37495,9 @@ var HyperliquidFeed = class {
   lastPingAt = 0;
   lastMessageAt = 0;
   lastPositionCheckAt = 0;
+  lastAdvisorPositionReadAt = 0;
+  hasAdvisorPositionRows = false;
+  lastAdvisorManagerAt = 0;
   lastTickAt = 0;
   lastSampleAt = 0;
   lastError = null;
@@ -37799,12 +37823,17 @@ var HyperliquidFeed = class {
   async scheduleNextAlarm() {
     let delay = this.socket && this.socket.readyState === WebSocket.CONNECTING ? 5e3 : this.connected ? HEARTBEAT_INTERVAL_MS : 60e3;
     try {
-      const active = await this.env.DB.prepare(
-        "SELECT 1 AS active FROM advisor_positions WHERE status='OPEN' LIMIT 1"
-      ).first();
-      if (active) delay = POSITION_CHECK_INTERVAL_MS;
+      const now = Date.now();
+      if (!this.lastAdvisorPositionReadAt || now - this.lastAdvisorPositionReadAt >= 60e3) {
+        const active = await this.env.DB.prepare(
+          "SELECT 1 AS active FROM advisor_positions WHERE status IN ('OPEN','EXIT_ALERTED') LIMIT 1"
+        ).first();
+        this.hasAdvisorPositionRows = Boolean(active);
+        this.lastAdvisorPositionReadAt = now;
+      }
+      if (this.hasAdvisorPositionRows) delay = Math.min(delay, 60e3);
       const paperState = await this.state.storage.get(USDC_PAPER_ACCOUNT_KEY);
-      if ((paperState?.trades || []).some((trade) => trade.status === "OPEN")) delay = POSITION_CHECK_INTERVAL_MS;
+      if ((paperState?.trades || []).some((trade) => trade.status === "OPEN")) delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS);
       const reconnectRemainingMs = Number(this.nextReconnectAt || 0) - Date.now();
       if (reconnectRemainingMs > 0 && delay > POSITION_CHECK_INTERVAL_MS) delay = Math.min(delay, reconnectRemainingMs);
     } catch (error) {
@@ -37940,14 +37969,17 @@ var HyperliquidFeed = class {
     }
   }
   async checkOpenPositions(now) {
-    if (now - this.lastPositionCheckAt < POSITION_CHECK_INTERVAL_MS) return;
+    if (now - this.lastPositionCheckAt < PAPER_POSITION_CHECK_INTERVAL_MS) return;
     this.lastPositionCheckAt = now;
     const latestAdvisorScan = await this.env?.CIEL_STATE?.get?.("ciel:advisor:last-scan", "json").catch(() => null);
     const marketBreadthContext = latestAdvisorScan?.marketBreadthContext || null;
-    try {
-      await manageOpenPositions(this.env, this.latest, now, this.lastTickAt, this.state.storage);
-    } catch (error) {
-      console.error("Ciel position check failed: " + String(error).slice(0, 350));
+    if (now - this.lastAdvisorManagerAt >= 60e3) {
+      this.lastAdvisorManagerAt = now;
+      try {
+        await manageOpenPositions(this.env, this.latest, now, this.lastTickAt, this.state.storage);
+      } catch (error) {
+        console.error("Ciel position check failed: " + String(error).slice(0, 350));
+      }
     }
     try {
       await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext);
@@ -39005,9 +39037,6 @@ async function ensureTelegramWebhook(env) {
   const marker = "ciel:telegram:webhook:auto-registration";
   const expectedBotId = (env.TELEGRAM_STAGING_BOT_ID || "").trim();
   if (!expectedBotId) return;
-  const identityResponse = await fetch("https://api.telegram.org/bot" + token + "/getMe", { signal: AbortSignal.timeout(8e3) });
-  const identityPayload = await identityResponse.json().catch(() => ({}));
-  if (!identityResponse.ok || identityPayload.ok !== true || String(identityPayload.result?.id || "") !== expectedBotId) throw new Error("Configured Telegram token does not match TELEGRAM_STAGING_BOT_ID; webhook registration refused.");
   let webhookUrl;
   try {
     const target = new URL(env.TELEGRAM_WEBHOOK_URL || "");
@@ -39017,11 +39046,21 @@ async function ensureTelegramWebhook(env) {
     return;
   }
   try {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
-    const fingerprint = Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, "0")).join("");
-    const markerValue = webhookUrl + ":" + fingerprint;
-    if (await env.CIEL_STATE.get(marker) === markerValue) return;
-    await env.CIEL_STATE.put(marker, "attempt:" + fingerprint, { expirationTtl: 300 }).catch(() => void 0);
+    const digestHex = async (value) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+      return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    };
+    const tokenFingerprint = await digestHex(token);
+    const secretFingerprint = await digestHex(secret);
+    const markerValue = [webhookUrl, expectedBotId, tokenFingerprint, secretFingerprint].join(":");
+    const previous = await env.CIEL_STATE.get(marker).catch(() => null);
+    if (previous === markerValue || previous === "attempt:" + tokenFingerprint + ":" + secretFingerprint) return;
+    await env.CIEL_STATE.put(marker, "attempt:" + tokenFingerprint + ":" + secretFingerprint, { expirationTtl: 300 }).catch(() => void 0);
+    const identityResponse = await fetch("https://api.telegram.org/bot" + token + "/getMe", { signal: AbortSignal.timeout(8e3) });
+    const identityPayload = await identityResponse.json().catch(() => ({}));
+    if (!identityResponse.ok || identityPayload.ok !== true || String(identityPayload.result?.id || "") !== expectedBotId) {
+      throw new Error("Configured Telegram token does not match TELEGRAM_STAGING_BOT_ID; webhook registration refused.");
+    }
     const response = await fetch("https://api.telegram.org/bot" + token + "/setWebhook", {
       method: "POST",
       headers: { "content-type": "application/json" },
