@@ -33493,26 +33493,40 @@ async function loadLimitReachPaperOutcomeProfile(env, storage, now = Date.now())
   const paused = await d1BackgroundReadsPaused(env, now).catch(() => false);
   if (paused) return cached && Number(cached.version) === 2 ? cached : null;
   try {
-    const result = await env.DB.prepare("SELECT 'SYMBOL' AS profileType,symbol AS profileKey,side,COUNT(*) AS trades,COUNT(actual_net_r) AS measuredTrades,SUM(CASE WHEN actual_net_r>0 THEN 1 ELSE 0 END) AS wins,AVG(actual_net_r) AS averageNetR,MAX(closed_at_ms) AS latestClosedAtMs FROM limit_reach_learning WHERE source='PAPER' AND closed_at_ms>=? AND actual_net_r IS NOT NULL GROUP BY symbol,side UNION ALL SELECT 'BREADTH15M' AS profileType,CASE WHEN CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL)>=60 THEN 'BULLISH' WHEN CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL)<=40 THEN 'BEARISH' ELSE 'MIXED' END AS profileKey,side,COUNT(*) AS trades,COUNT(actual_net_r) AS measuredTrades,SUM(CASE WHEN actual_net_r>0 THEN 1 ELSE 0 END) AS wins,AVG(actual_net_r) AS averageNetR,MAX(closed_at_ms) AS latestClosedAtMs FROM limit_reach_learning WHERE source='PAPER' AND closed_at_ms>=? AND actual_net_r IS NOT NULL AND json_extract(features_json,'$.features.breadthUp15Pct') IS NOT NULL GROUP BY side,profileKey").bind(now - 90 * 864e5, now - 90 * 864e5).all();
+    // One bounded 90-day scan feeds both symbol/side and 15m breadth cohorts.
+    // Aggregation happens in memory so the learner does not scan the D1 table twice.
+    const result = await env.DB.prepare("SELECT symbol,side,actual_net_r,closed_at_ms,CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL) AS breadthUp15Pct FROM limit_reach_learning WHERE source='PAPER' AND closed_at_ms>=? AND actual_net_r IS NOT NULL").bind(now - 90 * 864e5).all();
     const bySymbolSide = {}, bySideBreadth15m = {};
+    const accumulate = (target, key, netR, closedAtMs) => {
+      const stats = target[key] || (target[key] = { trades: 0, measuredTrades: 0, wins: 0, netRSum: 0, latestClosedAtMs: null });
+      stats.trades += 1;
+      stats.measuredTrades += 1;
+      if (netR > 0) stats.wins += 1;
+      stats.netRSum += netR;
+      stats.latestClosedAtMs = Math.max(Number(stats.latestClosedAtMs) || 0, closedAtMs || 0) || null;
+    };
     for (const row of result.results || []) {
+      const symbol = String(row.symbol || "").toUpperCase();
       const side = String(row.side || "").toUpperCase();
-      const profileType = String(row.profileType || "").toUpperCase();
-      const profileKey = String(row.profileKey || "").toUpperCase();
-      const measuredTrades = Math.max(0, Number(row.measuredTrades) || 0);
-      const averageNetR = row.averageNetR == null ? null : Number(row.averageNetR);
-      if (!["LONG", "SHORT"].includes(side) || !Number.isFinite(averageNetR)) continue;
-      const stats = {
-        trades: Math.max(0, Number(row.trades) || 0),
-        measuredTrades,
-        wins: Math.max(0, Number(row.wins) || 0),
-        winRate: measuredTrades > 0 ? Math.max(0, Number(row.wins) || 0) / measuredTrades : null,
-        averageNetR,
-        latestClosedAtMs: Number(row.latestClosedAtMs) || null
-      };
-      if (profileType === "SYMBOL" && profileKey) bySymbolSide[profileKey + "|" + side] = stats;
-      else if (profileType === "BREADTH15M" && ["BULLISH", "BEARISH", "MIXED"].includes(profileKey)) bySideBreadth15m[side + "|" + profileKey] = stats;
+      const netR = Number(row.actual_net_r);
+      const closedAtMs = Number(row.closed_at_ms) || 0;
+      if (!symbol || !["LONG", "SHORT"].includes(side) || !Number.isFinite(netR)) continue;
+      accumulate(bySymbolSide, symbol + "|" + side, netR, closedAtMs);
+      const breadth15m = row.breadthUp15Pct == null ? null : Number(row.breadthUp15Pct);
+      if (Number.isFinite(breadth15m)) {
+        const band = breadth15m >= 60 ? "BULLISH" : breadth15m <= 40 ? "BEARISH" : "MIXED";
+        accumulate(bySideBreadth15m, side + "|" + band, netR, closedAtMs);
+      }
     }
+    const finalize = (target) => {
+      for (const stats of Object.values(target)) {
+        stats.winRate = stats.measuredTrades > 0 ? stats.wins / stats.measuredTrades : null;
+        stats.averageNetR = stats.measuredTrades > 0 ? stats.netRSum / stats.measuredTrades : null;
+        delete stats.netRSum;
+      }
+    };
+    finalize(bySymbolSide);
+    finalize(bySideBreadth15m);
     const profile = { version: 2, updatedAtMs: now, sampleWindowDays: 90, bySymbolSide, bySideBreadth15m };
     await storage.put(cacheKey, profile).catch((error) => console.warn("Limit Reach paper-learning cache write failed: " + String(error?.message || error).slice(0, 140)));
     return profile;
