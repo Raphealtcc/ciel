@@ -31913,7 +31913,7 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
     });
     const broadBias = evaluateBroadMarketPositionBias({
       side, symbol: trade.symbol, entryPrice: entry, currentPrice: current, adaptive,
-      context: marketBreadthContext, now
+      context: marketBreadthContext, now, maxAgeMs: 360000
     });
     if (adaptive.action === "CLOSE" || broadBias?.action === "CLOSE" || broadBias?.action === "HOLD") continue;
     const atrProxyPct = Number(adaptive.atrProxyPct) || 0;
@@ -32046,7 +32046,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? 24 : 16,
           sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? 180e3 : 45e3
         });
-        const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now });
+        const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now, maxAgeMs: 360000 });
         if (broadBias?.action === "CLOSE") decision = { ...decision, action: "CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
         else if (broadBias?.action === "HOLD" && decision.action === "CLOSE") decision = { ...decision, action: "HOLD", reason: broadBias.reason, broadMarketBias: broadBias };
         const paperReviewIdentity = String(t.signalId || [t.symbol, t.side, Number(t.openedAtMs) || 0].join(":"));
@@ -34858,9 +34858,9 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
     reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure and relative-volume participation. Entry uses the freshest closed 1m price when it remains on the valid side of the 5m structural anchor; an optional 1m pullback/reclaim improves timing confidence but is not required."
   };
 }
-function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now() } = {}) {
+function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now(), maxAgeMs = 180000 } = {}) {
   const positionSide = String(side || "").toUpperCase();
-  if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > 360000) return null;
+  if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > Math.max(180000, Number(maxAgeMs) || 180000)) return null;
   const breadth = context.marketBreadth || {}, regime = context.regime || {};
   const symbolKey=String(symbol || "").toUpperCase();
   const peer = breadth.bySymbol?.[symbolKey] || null;
