@@ -18,7 +18,7 @@ assert.ok(selection.includes("selectedRiskCandidates.push(feasible[0].candidate)
   "the learner should rank candidates, not add a new entry veto");
 assert.equal(worker.split("const adaptiveLearning = buildAdaptiveLearningProfile").length - 1, 1,
   "the profile should be built once per advisor cycle, before candidate selection");
-assert.ok(worker.includes("const paperSide = researchSide"), "paper trades must preserve the strategy's research direction");
+assert.ok(worker.includes("resolvePaperResearchDirection(researchSide, broadMarketRegime)"), "paper direction must follow regime-aware inversion");
 assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "the one-minute scan cadence must remain unchanged");
 
 // The position manager must not force-close a breached profit trail solely
