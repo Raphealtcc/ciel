@@ -31268,7 +31268,7 @@ async function openPaperTrade(storage, params) {
       if (!(lowerLimit > 0 && upperLimit > lowerLimit)) return { opened: false, reason: "LIMIT_REACH_FINAL_GATE_INVALID_BOUNDARIES" };
       const positionInRange = (entryCheck - lowerLimit) / (upperLimit - lowerLimit);
       const requiredSide = positionInRange <= 0.2 ? "LONG" : positionInRange >= 0.8 ? "SHORT" : null;
-      if (!requiredSide || !params.inverseResearchTest && side !== requiredSide) return { opened: false, reason: "LIMIT_REACH_FINAL_GATE_DIRECTION_MISMATCH: " + side + " rejected; required " + (requiredSide || "WAIT") + " at range position " + positionInRange.toFixed(4) + ".", requiredSide: requiredSide || "WAIT", positionInRange, lowerLimit, upperLimit };
+      if (!requiredSide || side !== requiredSide) return { opened: false, reason: "LIMIT_REACH_FINAL_GATE_DIRECTION_MISMATCH: " + side + " rejected; required " + (requiredSide || "WAIT") + " at range position " + positionInRange.toFixed(4) + ".", requiredSide: requiredSide || "WAIT", positionInRange, lowerLimit, upperLimit };
     }
   }
   const now = Number(params.now) || Date.now();
@@ -31367,10 +31367,6 @@ async function openPaperTrade(storage, params) {
       targetPct: Number(params.targetPct),
       confidence: Number(params.confidence) || null,
       strategy: String(params.strategy || ""),
-      inverseResearchTest: params.inverseResearchTest === true,
-      researchSide: params.inverseResearchTest === true ? String(params.researchSide || "").toUpperCase() : null,
-      inversionApplied: params.inverseResearchTest === true ? params.inversionApplied === true : null,
-      inversionBypassReason: params.inverseResearchTest === true ? String(params.inversionBypassReason || "") || null : null,
       pullbackReclaimType: String(params.pullbackReclaimType || "") || null,
       pullbackVariant: String(params.pullbackReclaimType || "").toUpperCase() === "EMA9_RECOVERY" ? "EARLY_EMA9_RECOVERY" : String(params.pullbackReclaimType || "").toUpperCase() === "PREVIOUS_CANDLE_BREAK" ? "STRICT_PREVIOUS_CANDLE_BREAK" : null,
       learningSnapshot: params.learningSnapshot && typeof params.learningSnapshot === "object" ? params.learningSnapshot : null,
@@ -31721,7 +31717,7 @@ function evaluateAdaptiveMarketPosition2({
   const earlyLossCutThreshold = structureProfile
     ? Math.max(stopDistancePct * 0.35, atrProxyPct * 2.5, 0.12)
     : Math.max(stopDistancePct * 0.40, atrProxyPct * 2.5, 0.12);
-  const earlyLossCut = !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
+  const earlyLossCut = !structureProfile && !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
     history.length >= 8 && closeScore >= 3 && adverseMovePct >= earlyLossCutThreshold &&
     adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 3;
   if (earlyLossCut) return { action: "CLOSE", reason: "ADAPTIVE_EARLY_ADVERSE_CUT", reverseConfirmed: false, ...metrics, stopDistancePct, state: nextState };
@@ -31913,7 +31909,7 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
     });
     const broadBias = evaluateBroadMarketPositionBias({
       side, symbol: trade.symbol, entryPrice: entry, currentPrice: current, adaptive,
-      context: marketBreadthContext, now, maxAgeMs: 360000
+      context: marketBreadthContext, now
     });
     if (adaptive.action === "CLOSE" || broadBias?.action === "CLOSE" || broadBias?.action === "HOLD") continue;
     const atrProxyPct = Number(adaptive.atrProxyPct) || 0;
@@ -32046,7 +32042,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? 24 : 16,
           sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? 180e3 : 45e3
         });
-        const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now, maxAgeMs: 360000 });
+        const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now });
         if (broadBias?.action === "CLOSE") decision = { ...decision, action: "CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
         else if (broadBias?.action === "HOLD" && decision.action === "CLOSE") decision = { ...decision, action: "HOLD", reason: broadBias.reason, broadMarketBias: broadBias };
         const paperReviewIdentity = String(t.signalId || [t.symbol, t.side, Number(t.openedAtMs) || 0].join(":"));
@@ -34858,9 +34854,9 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
     reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure and relative-volume participation. Entry uses the freshest closed 1m price when it remains on the valid side of the 5m structural anchor; an optional 1m pullback/reclaim improves timing confidence but is not required."
   };
 }
-function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now(), maxAgeMs = 180000 } = {}) {
+function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now() } = {}) {
   const positionSide = String(side || "").toUpperCase();
-  if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > Math.max(180000, Number(maxAgeMs) || 180000)) return null;
+  if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > 180000) return null;
   const breadth = context.marketBreadth || {}, regime = context.regime || {};
   const symbolKey=String(symbol || "").toUpperCase();
   const peer = breadth.bySymbol?.[symbolKey] || null;
@@ -34874,21 +34870,8 @@ function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPric
   const fifteenMinuteConflict = regime.fifteenMinuteConflict === true;
   const strongConflictEvidence = favourablePct <= -0.20 && Number(adaptive.closeScore || 0) >= 3 &&
     peer?.oneMinuteDirection === opposite && peer?.direction === opposite;
-  const fifteenMinute = regime.fifteenMinute || {};
-  const structureFifteenMinuteOpposition = regime.fifteenMinuteConflict !== true &&
-    String(fifteenMinute.direction || "").toUpperCase() === opposite &&
-    Number(fifteenMinute.marketCount || 0) >= 8 &&
-    Number(fifteenMinute.breadthPct || 0) >= 65 &&
-    Number.isFinite(Number(symbolReturns["15m"])) &&
-    (positionSide === "LONG" ? Number(symbolReturns["15m"]) <= -0.07 : Number(symbolReturns["15m"]) >= 0.07);
-  const structureLocalReversal = favourablePct <= -0.12 &&
-    Number(adaptive.closeScore || 0) >= 3 &&
-    Number(adaptive.adverseStreak || 0) >= 2 &&
-    (positionSide === "LONG" ? Number(adaptive.trendPct || 0) < 0 && Number(adaptive.momentumPct || 0) < 0
-      : Number(adaptive.trendPct || 0) > 0 && Number(adaptive.momentumPct || 0) > 0);
   const confirmedAgainst = adaptive?.trailProfile === "STRUCTURE"
-    ? (structuralAgainst && favourablePct <= 0 && Number(adaptive.closeScore || 0) >= 2) ||
-      (structureFifteenMinuteOpposition && structureLocalReversal)
+    ? structuralAgainst && favourablePct <= 0 && Number(adaptive.closeScore || 0) >= 2
     : regime.confirmed === true && String(regime.direction || "") === opposite && favourablePct <= 0 && (!fifteenMinuteConflict || strongConflictEvidence);
   const earlyAgainst = adaptive?.trailProfile !== "STRUCTURE" && regime.earlyConfirmed === true && String(regime.earlyDirection || "") === opposite &&
     peer?.oneMinuteDirection === opposite && peer?.direction === opposite && favourablePct <= -0.12 &&
@@ -34902,7 +34885,7 @@ function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPric
       direction: opposite, fifteenMinuteDirection: regime.fifteenMinute?.direction || null,
       breadthPct: Number(regime.fastBreadthPct) || 0, favourablePct, closeScore: Number(adaptive.closeScore) || 0 };
   }
-  if (confirmedAgainst) return { action: "CLOSE", reason: structureFifteenMinuteOpposition && structureLocalReversal && !structuralAgainst ? "BROAD_MARKET_EARLY_REVERSAL_EXIT" : "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
+  if (confirmedAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
   if (earlyAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_EARLY_REVERSAL_EXIT", direction: opposite, breadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
   const broadSupports = regime.confirmed === true && String(regime.direction || "") === positionSide &&
     String(oneMinute.direction || "") === positionSide && peer?.oneMinuteDirection === positionSide;
@@ -35084,22 +35067,7 @@ function classifyBroadDirectionalRegime(breadth = {}) {
   };
 }
 __name(classifyBroadDirectionalRegime, "classifyBroadDirectionalRegime");
-function resolvePaperResearchDirection(researchSide, regime = {}) {
-  const side = String(researchSide || "").toUpperCase();
-  if (side !== "LONG" && side !== "SHORT") {
-    return { researchSide: side || null, paperSide: null, inversionApplied: false, inversionBypassReason: "INVALID_RESEARCH_DIRECTION", regimeDirection: "MIXED" };
-  }
-  const direction = String(regime.direction || "").toUpperCase();
-  const clearRegime = regime.confirmed === true && regime.multiTimeframeConfirmed === true &&
-    ["LONG", "SHORT"].includes(direction);
-  const paperSide = clearRegime ? side : side === "LONG" ? "SHORT" : "LONG";
-  return {
-    researchSide: side, paperSide, inversionApplied: paperSide !== side,
-    inversionBypassReason: clearRegime ? "CONFIRMED_BROAD_" + direction : "REGIME_NOT_CONFIRMED_INVERTED",
-    regimeDirection: clearRegime ? direction : "MIXED"
-  };
-}
-__name(resolvePaperResearchDirection, "resolvePaperResearchDirection");
+
 function shouldVetoAgainstBroadRegime(candidate, regime) {
   const side = String(candidate?.side || "").toUpperCase();
   if (side !== "LONG" && side !== "SHORT") return false;
@@ -36462,19 +36430,10 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       let paperResult = null;
       if (paperTradingEnabled && usdcPaperLimits.feasible) {
         try {
-          const researchSide = String(candidate.side || "").toUpperCase();
-          const paperDirection = resolvePaperResearchDirection(researchSide, broadMarketRegime);
-          const paperSide = paperDirection.paperSide;
-          const inversionBypassReason = paperDirection.inversionBypassReason;
-          scanDiagnostics.push({
-            symbol: candidate.symbol, strategy: candidate.strategy,
-            reason: paperDirection.inversionApplied ? "PAPER_SIGNAL_INVERTED_UNCONFIRMED_REGIME" : "PAPER_SIGNAL_PRESERVED_CONFIRMED_REGIME",
-            researchSide, paperSide, regimeDirection: paperDirection.regimeDirection,
-            inversionApplied: paperDirection.inversionApplied, inversionBypassReason
-          });
+          const paperSide = String(candidate.side || "").toUpperCase();
           const paperStop = paperSide === "SHORT" ? candidate.entry * (1 + Number(candidate.stopPct) / 100) : candidate.entry * (1 - Number(candidate.stopPct) / 100);
           const paperTarget = paperSide === "SHORT" ? candidate.entry * (1 - Number(candidate.targetPct) / 100) : candidate.entry * (1 + Number(candidate.targetPct) / 100);
-          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: paperSide, entryPrice: candidate.entry, stopPrice: paperStop, targetPrice: paperTarget, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: 1, marginMon: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, currency: "USDC", inverseResearchTest: true, researchSide, inversionApplied: paperDirection.inversionApplied, inversionBypassReason, rejectionAtMs: candidate.rejectionAtMs, entryTimeframe: candidate.entryTimeframe || "1m", edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true, rangeBottom: candidate.rangeBottom, rangePeak: candidate.rangePeak, limitReachBuildId: candidate.limitReachBuildId || null, limitReachUniverseVariant: candidate.limitReachUniverseVariant || null, limitReachEntryVariant: candidate.entryVariant || "OUTER_RANGE_BASELINE", limitReachEntryWindow: candidate.entryWindow || null, intradayLevelScore: candidate.intradayLevelScore ?? null, learningSnapshot: buildAdaptiveExperienceSnapshot(candidate, reviewerMarket, forecast, signalQuality, now), holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, pullbackReclaimType: candidate.chartEvidence?.reclaimType || null, now });
+          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: paperSide, entryPrice: candidate.entry, stopPrice: paperStop, targetPrice: paperTarget, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: 1, marginMon: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, currency: "USDC", inverseResearchTest: false, rejectionAtMs: candidate.rejectionAtMs, entryTimeframe: candidate.entryTimeframe || "1m", edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true, rangeBottom: candidate.rangeBottom, rangePeak: candidate.rangePeak, limitReachBuildId: candidate.limitReachBuildId || null, limitReachUniverseVariant: candidate.limitReachUniverseVariant || null, limitReachEntryVariant: candidate.entryVariant || "OUTER_RANGE_BASELINE", limitReachEntryWindow: candidate.entryWindow || null, intradayLevelScore: candidate.intradayLevelScore ?? null, learningSnapshot: buildAdaptiveExperienceSnapshot(candidate, reviewerMarket, forecast, signalQuality, now), holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, pullbackReclaimType: candidate.chartEvidence?.reclaimType || null, now });
           scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null, availableBalanceUSDC: paperResult?.availableBalanceUSDC ?? null });
           if (paperResult?.opened) (liveMode ? openPaperSymbols : usdcOpenPaperSymbols).add(String(candidate.symbol || "").toUpperCase());
           if (paperResult?.opened && String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION") {
@@ -36493,7 +36452,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
         scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason });
       }
       if (!paperTradingEnabled) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRIES_DISABLED" });
-      const paperLine = !paperTradingEnabled ? "\\n\\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + (paperResult.trade.inversionApplied === true ? "INVERTED RESEARCH · NO CONFIRMED BROAD REGIME" : "CONFIRMED BULL/BEAR · RESEARCH DIRECTION FOLLOWED") + " · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperResult.trade.marginUSDC + " USDC · " + Number(paperResult.availableBalanceUSDC).toFixed(2) + " USDC free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
+      const paperLine = !paperTradingEnabled ? "\\n\\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperResult.trade.marginUSDC + " USDC · " + Number(paperResult.availableBalanceUSDC).toFixed(2) + " USDC free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
       if (candidate.reversalRequestId && paperResult?.opened && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source !== "LIVE") await updateCielPositionReversalQueue(env, candidate.reversalRequestId, { status: "COMPLETED", paperOpenedAt: now, paperSignalId: id }, now);
       const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);
       await notify(env, compactCielSetupMessage(position, candidate, reviewed, monUsdPrice2, forecast, leverUpPlan) + paperLine + "\n\n" + leverUpLine, [
