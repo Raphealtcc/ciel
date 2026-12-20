@@ -35072,6 +35072,38 @@ function shouldVetoAgainstBroadRegime(candidate, regime) {
   return Boolean(direction && side !== direction);
 }
 __name(shouldVetoAgainstBroadRegime, "shouldVetoAgainstBroadRegime");
+
+function hasHourlyStrictBroadRegimeOverride(candidate) {
+  const hourlyEvidence = candidate?.chartEvidence || {};
+  const hourlySide = String(candidate?.side || "").toUpperCase();
+  return String(candidate?.strategy || "").toUpperCase() === "1H_TREND+5M_PULLBACK+RECLAIM" &&
+    ((hourlySide === "LONG" &&
+      Number(hourlyEvidence.hourlyEma9) > Number(hourlyEvidence.hourlyEma21) &&
+      Number(hourlyEvidence.hourlyReturn6hPct) > 0.15 &&
+      Number(hourlyEvidence.ema9m5) > Number(hourlyEvidence.ema21m5)) ||
+     (hourlySide === "SHORT" &&
+      Number(hourlyEvidence.hourlyEma9) < Number(hourlyEvidence.hourlyEma21) &&
+      Number(hourlyEvidence.hourlyReturn6hPct) < -0.15 &&
+      Number(hourlyEvidence.ema9m5) < Number(hourlyEvidence.ema21m5))) &&
+    hourlyEvidence.reclaimType === "PREVIOUS_CANDLE_BREAK" &&
+    Number(hourlyEvidence.volumeRatio) >= 0.85 &&
+    Number(hourlyEvidence.touchVolumeRatio) >= 1.1;
+}
+__name(hasHourlyStrictBroadRegimeOverride, "hasHourlyStrictBroadRegimeOverride");
+
+function preferBroadRegimeCompatibleFeasibleCandidates(sized, regime) {
+  const feasible = (Array.isArray(sized) ? sized : []).filter((item) => item?.limits?.feasible === true);
+  if (feasible.length < 2) return feasible;
+  const compatible = feasible.filter((item) =>
+    !shouldVetoAgainstBroadRegime(item.candidate, regime) ||
+    hasHourlyStrictBroadRegimeOverride(item.candidate)
+  );
+  // Prefer a qualified setup that survives the existing final review.
+  // If none does, keep the old set and let that review decide.
+  return compatible.length ? compatible : feasible;
+}
+__name(preferBroadRegimeCompatibleFeasibleCandidates, "preferBroadRegimeCompatibleFeasibleCandidates");
+
 function getPullbackBreadthVeto(candidate, breadth, fallbackBreadth, now = Date.now()) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
   const side = String(candidate?.side || "").toUpperCase();
@@ -35758,11 +35790,28 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   });
   await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify({ at: now, marketBreadthContext: { at: now, marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct, marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol, multiTimeframeComparison: multiTimeframeComparison.summary }, regime: broadMarketRegime }, watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, marketRegimePriority: x.marketRegimePriority ?? null, rsi: x.rsi, cci: x.cci })) }), { expirationTtl: 86400 }).catch(() => void 0);
   const trendCooldownMs = Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30) * 6e4);
+  // Keep shadow/diagnostic strategies out of actionable paper-entry ranking.
+  // They previously could win a symbol's selection and then be discarded,
+  // hiding a valid trend candidate for the same symbol.
+  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const candidate = candidates[index];
+    const strategy = String(candidate?.strategy || "").toUpperCase();
+    if (actionableTrendStrategies.has(strategy)) continue;
+    scanDiagnostics.push({
+      symbol: candidate?.symbol || null,
+      side: candidate?.side || null,
+      strategy: strategy || "UNKNOWN",
+      reason: "TREND_FOLLOWING_ONLY_SHADOW",
+      originalMode: candidate?.mode || null
+    });
+    candidates.splice(index, 1);
+  }
   const initialRiskCandidates = candidates.slice();
-  // Load the same recent-paper experience before choosing between competing
-  // sides/strategies for a symbol. Previously this happened after the choice.
+  // Global learning still uses actual closed paper trades. Limit Reach is not
+  // actionable, so skip its separate D1 outcome-ledger scan.
   const adaptiveLearning = buildAdaptiveLearningProfile(paperLedgerTrades || [], now, Number((liveMode ? paperState : usdcPaperState)?.resetAtMs) || 0);
-  const limitReachOutcomeProfile = await loadLimitReachPaperOutcomeProfile(env, paperStorage, now);
+  const limitReachOutcomeProfile = null;
   const adaptiveSelectionForecastBySymbol = new Map();
   const adaptiveSelectionForecastFor = (symbol) => {
     const key = String(symbol || "").toUpperCase();
@@ -35854,7 +35903,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       return score(b) - score(a);
     });
     const sized = ranked.map((candidate) => ({ candidate, ...sizeForCandidate(candidate) }));
-    const feasible = sized.filter((item) => item.limits.feasible);
+    const feasible = preferBroadRegimeCompatibleFeasibleCandidates(sized, broadMarketRegime);
     if (preferredExpansion && !feasible.some((item) => item.candidate === preferredExpansion)) {
       const blockedExpansion = sized.find((item) => item.candidate === preferredExpansion);
       scanDiagnostics.push({ symbol, side: preferredExpansion.side, strategy: preferredExpansion.strategy, reason: "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED", requiredStopRiskMon: blockedExpansion?.requiredStopRiskMon == null ? null : Number(blockedExpansion.requiredStopRiskMon.toFixed(4)), perTradeAllowanceMon: Number(blockedExpansion?.limits?.tradeRiskBudgetMon || 0), remainingPortfolioAllowanceMon: Number(blockedExpansion?.limits?.remainingPortfolioRiskMon || 0) });
@@ -35937,7 +35986,6 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     const priorLearning = await paperStorage.get("ciel:adaptive-experience:v2").catch(() => null);
     if (priorLearning?.fingerprint !== adaptiveLearning.fingerprint) await paperStorage.put("ciel:adaptive-experience:v2", adaptiveLearning).catch((error) => console.error("Adaptive paper-learning persistence failed: " + String(error).slice(0, 160)));
   }
-  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);
   for (let index = candidates.length - 1; index >= 0; index--) {
     const candidate = candidates[index];
     const strategy = String(candidate?.strategy || "").toUpperCase();
@@ -36172,21 +36220,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     reviewerMarket.marketRegimePriority = Number(candidate.marketRegimePriority) || 0;
     candidate.marketBreadth = reviewerMarket.marketBreadth;
     candidate.orderFlow = reviewerMarket.orderFlow;
-    const hourlyEvidence = candidate.chartEvidence || {};
-    const hourlySide = String(candidate.side || "").toUpperCase();
-    const hourlyStrictBroadRegimeOverride =
-      String(candidate.strategy || "").toUpperCase() === "1H_TREND+5M_PULLBACK+RECLAIM" &&
-      ((hourlySide === "LONG" &&
-        Number(hourlyEvidence.hourlyEma9) > Number(hourlyEvidence.hourlyEma21) &&
-        Number(hourlyEvidence.hourlyReturn6hPct) > 0.15 &&
-        Number(hourlyEvidence.ema9m5) > Number(hourlyEvidence.ema21m5)) ||
-       (hourlySide === "SHORT" &&
-        Number(hourlyEvidence.hourlyEma9) < Number(hourlyEvidence.hourlyEma21) &&
-        Number(hourlyEvidence.hourlyReturn6hPct) < -0.15 &&
-        Number(hourlyEvidence.ema9m5) < Number(hourlyEvidence.ema21m5))) &&
-      hourlyEvidence.reclaimType === "PREVIOUS_CANDLE_BREAK" &&
-      Number(hourlyEvidence.volumeRatio) >= 0.85 &&
-      Number(hourlyEvidence.touchVolumeRatio) >= 1.1;
+    const hourlyStrictBroadRegimeOverride = hasHourlyStrictBroadRegimeOverride(candidate);
     const broadRegimeVeto = shouldVetoAgainstBroadRegime(candidate, broadMarketRegime);
     if (broadRegimeVeto && hourlyStrictBroadRegimeOverride) {
       scanDiagnostics.push({ symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, reason: "HOURLY_STRICT_RECLAIM_PASSED_AGAINST_BROAD_BREADTH" });
@@ -38301,7 +38335,6 @@ var HyperliquidFeed = class {
       const statements = [];
       const updatedContextSymbols = [];
       const bookBackoffUntil = Number(await this.state.storage.get("hyperliquidBookBackoffUntil") || 0);
-      const persistContextSnapshots = !this.lastContextSnapshotPersistAt || now - this.lastContextSnapshotPersistAt >= 15 * 60 * 1e3;
       const perpAssets = universe.map((asset) => ({ symbol: String(asset?.name || "").trim().toUpperCase(), coin: String(asset?.name || "").trim() })).filter(({ symbol }) => watch.has(symbol) && Number(this.latest[symbol]) > 0);
       const missingBooks = now < bookBackoffUntil ? [] : perpAssets.filter(({ symbol }) => now - (this.bookLastWrite[symbol] || 0) > 9e4);
       let bookRateLimited = false;
@@ -38391,22 +38424,6 @@ var HyperliquidFeed = class {
         const cutoff = now - 25 * 60 * 1e3;
         this.contextHistory[symbol] = history.filter((row) => row.ts_ms >= cutoff).slice(-16);
         updatedContextSymbols.push(symbol);
-        if (persistContextSnapshots) {
-          statements.push(this.env.DB.prepare(
-            "INSERT OR REPLACE INTO market_context_snapshots (symbol, ts_ms, mid_px, mark_px, oracle_px, funding_rate, open_interest, day_ntl_volume, previous_day_px, premium) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-          ).bind(
-            symbol,
-            now,
-            Number.isFinite(values.mid) ? values.mid : null,
-            Number.isFinite(values.mark) ? values.mark : null,
-            Number.isFinite(values.oracle) ? values.oracle : null,
-            Number.isFinite(values.funding) ? values.funding : null,
-            Number.isFinite(values.oi) ? values.oi : null,
-            Number.isFinite(values.volume) ? values.volume : null,
-            Number.isFinite(values.previous) ? values.previous : null,
-            Number.isFinite(values.premium) ? values.premium : null
-          ));
-        }
       }
       if (orderFlowFallbackUpdated && now - Number(this.orderFlowLastPersistAt || 0) >= 1e4) {
         this.orderFlowLastPersistAt = now;
@@ -38421,7 +38438,7 @@ var HyperliquidFeed = class {
         this.lastContextSnapshotPersistAt = now;
         await this.state.storage.put("lastContextSnapshotPersistAt", now).catch(() => void 0);
       }
-      await this.env.CIEL_STATE.put("ciel:feed:market-context-refresh:v1", JSON.stringify({ at: now, status: "SUCCEEDED", source: "HYPERLIQUID_META_AND_ASSET_CONTEXTS", updatedCount: updatedContextSymbols.length, updatedSymbols: updatedContextSymbols, missingSymbols: [...watch].filter((symbol) => !updatedContextSymbols.includes(symbol)), d1SnapshotPersisted: statements.length > 0, bookFallbackBackoffUntil: bookBackoffUntil || null }), { expirationTtl: 86400 }).catch(() => void 0);
+      await this.env.CIEL_STATE.put("ciel:feed:market-context-refresh:v1", JSON.stringify({ at: now, status: "SUCCEEDED", source: "HYPERLIQUID_META_AND_ASSET_CONTEXTS", updatedCount: updatedContextSymbols.length, updatedSymbols: updatedContextSymbols, missingSymbols: [...watch].filter((symbol) => !updatedContextSymbols.includes(symbol)), d1SnapshotPersisted: false, bookFallbackBackoffUntil: bookBackoffUntil || null }), { expirationTtl: 86400 }).catch(() => void 0);
     } catch (error) {
       const detail = String(error?.message || error).slice(0, 300);
       await this.env.CIEL_STATE.put("ciel:feed:market-context-refresh:v1", JSON.stringify({ at: now, status: "FAILED", source: "HYPERLIQUID_META_AND_ASSET_CONTEXTS", error: detail, previousContextAgeMs: this.contextHistory[this.watchlist()[0]]?.length ? now - Number(this.contextHistory[this.watchlist()[0]].at(-1)?.ts_ms) : null }), { expirationTtl: 86400 }).catch(() => void 0);
@@ -38968,7 +38985,6 @@ var HyperliquidFeed = class {
           this.env.DB.prepare("DELETE FROM market_candles WHERE symbol IN (" + symbolParams + ") AND interval='1m' AND open_ts_ms<?").bind(...symbols, cutoff),
           this.env.DB.prepare("DELETE FROM market_candles WHERE symbol IN (" + symbolParams + ") AND interval='5m' AND open_ts_ms<?").bind(...symbols, cutoff),
           // market_book_snapshots is no longer persisted; no high-volume cleanup DELETE is needed.
-          this.env.DB.prepare("DELETE FROM market_context_snapshots WHERE symbol IN (" + symbolParams + ") AND ts_ms<?").bind(...symbols, cutoff),
           this.env.DB.prepare("DELETE FROM market_candle_hourly_stats WHERE symbol IN (" + symbolParams + ") AND bucket_ms<?").bind(...symbols, cutoff)
         );
         await this.env.DB.batch(retention);
@@ -39747,10 +39763,6 @@ var index_default = {
   },
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(ensureTelegramWebhook(env));
-    ctx.waitUntil((async () => {
-      const result = await syncLimitReachLearningMemory(env, Date.now(), 6, false, false);
-      if (result?.recorded) console.info("CIEL Limit Reach learning sync: " + JSON.stringify(result));
-    })().catch((error) => console.warn("CIEL Limit Reach learning sync deferred: " + String(error?.message || error).slice(0, 180))));
     ctx.waitUntil((async () => {
       const now = Date.now();
       let marketSnapshot = null;

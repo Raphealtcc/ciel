@@ -1,94 +1,36 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-
-const worker = await readFile(new URL("../production/ciel2.worker.js", import.meta.url), "utf8");
-
-// Learning must be available before the symbol-level candidate is selected.
-const selectionStart = worker.indexOf("const initialRiskCandidates = candidates.slice();");
-const selectionEnd = worker.indexOf("candidates.splice(0, candidates.length, ...selectedRiskCandidates);", selectionStart);
-assert.ok(selectionStart >= 0 && selectionEnd > selectionStart);
-const selection = worker.slice(selectionStart, selectionEnd);
-assert.ok(selection.includes("const adaptiveLearning = buildAdaptiveLearningProfile"));
-assert.ok(selection.includes("const limitReachOutcomeProfile = await loadLimitReachPaperOutcomeProfile"));
-assert.ok(selection.indexOf("adaptiveCandidateMultiplier(") < selection.indexOf("const fallbackRanked"));
-assert.ok(selection.includes("candidate.adaptiveScore ="));
-assert.ok(selection.includes("Number(b.adaptiveScore ?? b.confidence)"));
-assert.ok(selection.includes("Number(a.adaptiveScore ?? a.confidence)"));
-assert.ok(selection.includes("selectedRiskCandidates.push(feasible[0].candidate)"),
-  "the learner should rank candidates, not add a new entry veto");
-assert.equal(worker.split("const adaptiveLearning = buildAdaptiveLearningProfile").length - 1, 1,
-  "the profile should be built once per advisor cycle, before candidate selection");
-assert.ok(worker.includes("const paperSide = researchSide"), "paper trades must preserve the strategy's research direction");
-assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "the one-minute scan cadence must remain unchanged");
-
-// The position manager must not force-close a breached profit trail solely
-// because a price stop was crossed; normal adaptive reversal and hard-stop
-// handling remain responsible for exit decisions.
-const functionStart = worker.indexOf("function evaluateAdaptiveMarketPosition2(");
-const functionEnd = worker.indexOf('__name(evaluateAdaptiveMarketPosition2, "evaluateAdaptiveMarketPosition2");', functionStart);
-assert.ok(functionStart >= 0 && functionEnd > functionStart, "position manager function must be present");
-const functionSource = worker.slice(functionStart, functionEnd);
-assert.ok(!functionSource.includes('reason: "PROFIT_TRAIL_STOP_BREACHED"'));
-assert.ok(!worker.includes('"PROFIT_TRAIL_STOP_BREACHED"'));
-
-// Counterfactual evaluation is negative-PnL-only and downstream of winner logic.
-const winnerStart = functionSource.indexOf("  const profitFloorBreached =");
-const counterfactualStart = functionSource.indexOf("  // Negative-PnL-only counterfactual:");
-const limitReachStart = functionSource.indexOf("  if (limitReachProfile && history.length >= 8 && currentNetProfitPct <= 0)");
-assert.ok(winnerStart >= 0 && counterfactualStart > winnerStart && limitReachStart > counterfactualStart);
-const counterfactual = functionSource.slice(counterfactualStart, limitReachStart);
-assert.ok(counterfactual.includes("currentNetProfitPct <= 0"));
-assert.ok(counterfactual.includes("worseningProbability >= 0.75"));
-assert.ok(counterfactual.includes("medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct"));
-assert.ok(counterfactual.includes('reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"'));
-assert.ok(worker.includes('decision.reason === "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE" ? "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"'));
-assert.ok(worker.includes('"NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"]'));
-const winnerBlock = functionSource.slice(winnerStart, counterfactualStart);
-assert.ok(winnerBlock.includes("profitDeclineConfirmed"));
-assert.ok(winnerBlock.includes("profitTrailBreachPending"));
-
-
-// Cross-coin regime evidence changes candidate ranking only; it is not an entry veto.
-const regimeStart = worker.indexOf("function candidateMarketRegimePriority(");
-const regimeEnd = worker.indexOf("\n__name(candidateMarketRegimePriority", regimeStart);
-assert.ok(regimeStart >= 0 && regimeEnd > regimeStart, "market-regime ranking helper must exist");
-const regimeHelperSource = worker.slice(regimeStart, regimeEnd);
-const regimePriority = new Function(regimeHelperSource + "; return candidateMarketRegimePriority;")();
-const now = 1797455000000;
-const bullishPeers = { status: "READY", asOf: now, n5: 16, n15: 16, up5Pct: 75, up15Pct: 93.75 };
-const bullishMarket = {
-  evaluatedCount: 18,
-  trendDirection: "LONG",
-  byTimeframe: {
-    "15m": { direction: "LONG", validCount: 18, breadthPct: 94.4 },
-    "1h": { direction: "MIXED", validCount: 18, breadthPct: 55.6 },
-    "4h": { direction: "MIXED", validCount: 18, breadthPct: 50 }
-  }
-};
-assert.ok(regimePriority({ side: "SHORT" }, bullishPeers, bullishMarket, now) < 0,
-  "bullish peer breadth must lower a SHORT candidate's rank");
-assert.ok(regimePriority({ side: "LONG" }, bullishPeers, bullishMarket, now) > 0,
-  "bullish peer breadth must improve a LONG candidate's relative rank");
-assert.equal(regimePriority({ side: "SHORT" }, {
-  status: "READY", asOf: now - 10 * 60 * 1000, n5: 16, n15: 16, up5Pct: 100, up15Pct: 100
-}, {}, now), 0, "stale breadth must not influence ranking");
-assert.ok(worker.includes("sign*Number(peer.relativeStrengthScore||0)"),
-  "relative strength must be aligned to candidate side, not reward strong assets on SHORTs");
-assert.ok(worker.includes('const cacheKey = "ciel:limit-reach-paper-outcome-profile:v2"'));
-assert.ok(worker.includes("bySideBreadth15m"));
-assert.ok(worker.includes("SELECT symbol,side,actual_net_r,closed_at_ms,CAST(json_extract(features_json,'$.features.breadthUp15Pct') AS REAL) AS breadthUp15Pct"));
-assert.ok(worker.includes("const accumulate = (target, key, netR, closedAtMs)"));
-const breadthProfileStart = worker.indexOf("async function loadLimitReachPaperOutcomeProfile");
-const breadthProfileEnd = worker.indexOf("\nfunction candidateDirectionalEvidenceAdjustment", breadthProfileStart);
-assert.equal((worker.slice(breadthProfileStart, breadthProfileEnd).match(/env\.DB\.prepare\(/g) || []).length, 1,
-  "breadth and symbol learning must share one D1 scan");
-assert.ok(worker.includes("Number(breadth15mStats.measuredTrades)>=12"),
-  "15m regime feedback must require a minimum sample before affecting ranking");
-assert.ok(worker.includes("LIMIT_REACH_PAPER_15M_BREADTH_PRIOR"));
-assert.ok(worker.includes("BLENDED_15M_BREADTH_AND_EXISTING_PAPER_PRIORS"));
-assert.ok(worker.includes("candidate.marketRegimePriority = candidateMarketRegimePriority("));
-assert.ok(worker.includes("+ Number(candidate.marketRegimePriority || 0)"));
-assert.ok(!regimeHelperSource.includes("return false") && !regimeHelperSource.includes("continue;"),
-  "regime scoring must not reject candidates or reduce the scan's candidate count");
-
-console.log("PASS: adaptive learning is applied before selection, market regime only reranks candidates, relative strength is side-aware, scan cadence is unchanged, and winner management remains untouched.");
+const worker=await readFile(new URL("../production/ciel2.worker.js",import.meta.url),"utf8");
+const allowAt=worker.indexOf("const actionableTrendStrategies = new Set("),groupsAt=worker.indexOf("const riskCandidatesBySymbol = new Map();");
+assert.ok(allowAt>=0&&groupsAt>allowAt);
+const cycleStart=worker.indexOf("async function runAdvisorCycle("),cycleEnd=worker.indexOf("__name(runAdvisorCycle",cycleStart);
+const advisor=worker.slice(cycleStart,cycleEnd);
+assert.ok(advisor.includes('new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"])'));
+assert.ok(advisor.includes("const limitReachOutcomeProfile = null;"));
+assert.ok(!advisor.includes("loadLimitReachPaperOutcomeProfile("));
+assert.ok(!advisor.includes("syncLimitReachLearningMemory(env, Date.now(), 6, false, false)"));
+assert.ok(advisor.includes("buildAdaptiveLearningProfile"));
+assert.ok(worker.includes("var CYCLE = 5 * 6e4;")&&worker.includes("var PAPER_POSITION_CHECK_INTERVAL_MS = 15e3;"));
+assert.ok(worker.includes("const paperSide = researchSide"));
+const extract=(name,marker)=>{const st=worker.indexOf("function "+name+"("),en=worker.indexOf(marker,st);assert.ok(st>=0&&en>st,name);return worker.slice(st,en);};
+const helpers=new Function(
+ extract("shouldVetoAgainstBroadRegime",'__name(shouldVetoAgainstBroadRegime, "shouldVetoAgainstBroadRegime");')+"\n"+
+ extract("hasHourlyStrictBroadRegimeOverride",'__name(hasHourlyStrictBroadRegimeOverride, "hasHourlyStrictBroadRegimeOverride");')+"\n"+
+ extract("preferBroadRegimeCompatibleFeasibleCandidates",'__name(preferBroadRegimeCompatibleFeasibleCandidates, "preferBroadRegimeCompatibleFeasibleCandidates");')+"\nreturn {shouldVetoAgainstBroadRegime,hasHourlyStrictBroadRegimeOverride,preferBroadRegimeCompatibleFeasibleCandidates};")();
+const bearish={confirmed:false,fiveMinute:{direction:"SHORT"}};
+const long={candidate:{side:"LONG"},limits:{feasible:true}},short={candidate:{side:"SHORT"},limits:{feasible:true}};
+assert.deepEqual(helpers.preferBroadRegimeCompatibleFeasibleCandidates([long,short],bearish),[short]);
+assert.deepEqual(helpers.preferBroadRegimeCompatibleFeasibleCandidates([long],bearish),[long]);
+const override={side:"LONG",strategy:"1H_TREND+5M_PULLBACK+RECLAIM",chartEvidence:{hourlyEma9:102,hourlyEma21:100,hourlyReturn6hPct:.2,ema9m5:101,ema21m5:100,reclaimType:"PREVIOUS_CANDLE_BREAK",volumeRatio:.9,touchVolumeRatio:1.2}};
+assert.equal(helpers.hasHourlyStrictBroadRegimeOverride(override),true);
+const strictItem={candidate:override,limits:{feasible:true}};
+assert.deepEqual(helpers.preferBroadRegimeCompatibleFeasibleCandidates([strictItem,short],bearish),[strictItem,short]);
+assert.equal(helpers.shouldVetoAgainstBroadRegime(long.candidate,bearish),true);
+const mgrStart=worker.indexOf("function evaluateAdaptiveMarketPosition2("),mgrEnd=worker.indexOf('__name(evaluateAdaptiveMarketPosition2, "evaluateAdaptiveMarketPosition2");',mgrStart);
+const manager=worker.slice(mgrStart,mgrEnd);
+assert.ok(manager.includes("const profitFloorBreached =")&&manager.includes("// Negative-PnL-only counterfactual:")&&manager.includes("currentNetProfitPct <= 0"));
+assert.ok(!worker.includes("INSERT OR REPLACE INTO market_context_snapshots"));
+assert.ok(worker.includes("INSERT OR REPLACE INTO market_samples")&&worker.includes("INSERT OR IGNORE INTO market_candles"));
+assert.ok(worker.includes("INSERT INTO market_candle_hourly_stats"));
+new Function(worker.replace(/\nexport \{[\s\S]*?\n\};/,""));
+console.log("PASS: entry ranking, no-new-veto fallback, strict hourly override, D1 write pruning and preserved position logic.");

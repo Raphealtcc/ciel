@@ -6,6 +6,13 @@ const source = await readFile("production/ciel2.worker.js", "utf8");
 // Expensive full-market analysis is deliberately slower; the minute cron and
 // independent position-protection paths are still present.
 assert.ok(source.includes("var CYCLE = 5 * 6e4;"), "full advisor scan must be five-minute cadence");
+const earlyAllowlistAt=source.indexOf("const actionableTrendStrategies = new Set("),symbolGroupsAt=source.indexOf("const riskCandidatesBySymbol = new Map();");
+assert.ok(earlyAllowlistAt>=0&&symbolGroupsAt>earlyAllowlistAt);
+assert.ok(source.includes("preferBroadRegimeCompatibleFeasibleCandidates(sized, broadMarketRegime)"));
+assert.ok(!source.includes("syncLimitReachLearningMemory(env, Date.now(), 6, false, false)"));
+assert.ok(!source.includes("INSERT OR REPLACE INTO market_context_snapshots"));
+assert.ok(source.includes("INSERT OR REPLACE INTO market_samples")&&source.includes("INSERT OR IGNORE INTO market_candles"));
+assert.ok(source.includes("INSERT INTO market_candle_hourly_stats"), "diagnostics aggregate remains active");
 assert.ok(source.includes("var POSITION_CHECK_INTERVAL_MS = 5e3;"), "existing fast connection/reconnect cadence must remain");
 assert.ok(source.includes("var PAPER_POSITION_CHECK_INTERVAL_MS = 15e3;"), "paper positions must use a 15s check cadence");
 assert.ok(source.includes("now - this.lastAdvisorPositionReadAt >= 60e3"), "D1 active-position status must be cached for 60 seconds");
