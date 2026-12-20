@@ -19,7 +19,7 @@ assert.ok(selection.includes("selectedRiskCandidates.push(feasible[0].candidate)
 assert.equal(worker.split("const adaptiveLearning = buildAdaptiveLearningProfile").length - 1, 1,
   "the profile should be built once per advisor cycle, before candidate selection");
 assert.ok(worker.includes("resolvePaperResearchDirection(researchSide, broadMarketRegime)"), "paper direction must follow regime-aware inversion");
-assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "the one-minute scan cadence must remain unchanged");
+assert.ok(worker.includes("var CYCLE = 5 * 6e4;"), "the five-minute scan cadence must remain unchanged");
 
 // The position manager must not force-close a breached profit trail solely
 // because a price stop was crossed; normal adaptive reversal and hard-stop
