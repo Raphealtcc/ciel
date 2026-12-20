@@ -1,18 +1,19 @@
 # CIEL
 
-## Current production sync (2026-12-14)
+## Current production sync (2026-12-20)
 
 The authoritative Ciel2 Worker snapshot is stored at `production/ciel2.worker.js` and was read back from the active Cloudflare Worker after deployment. The file in this repository is synced to the deployed module.
 
 - Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
-- Production build marker: `ciel2-limitreach-intraday-repeated-level-v2`
-- Cloudflare deployment: `1cc90a20-4fe2-4b90-884a-36b14708b03c`
-- Worker version: `659`
-- Cloudflare version ID: `c1834699-c248-406a-a748-fc6664a35dee`
-- Bundle bytes: `1860554`
+- Production build marker: `paper-research-inversion-thesis-profit-v1`
+- Cloudflare deployment: `3a599860-6092-4ad1-bfe9-45d27d60ba4f`
+- Worker version: `680`
+- Cloudflare version ID: `0e9c593e-7043-4469-91f6-1342398eb059`
+- Bundle bytes: `1891406`
 - Paper trading: enabled. Live trading: disabled. Kill switch: enabled.
-- Paper inversion rules: Limit Reach paper trades are SHORT-only; other strategies invert research direction except when confirmed broad 5m/15m breadth is at least 65% bullish and the symbol's 15m/60m returns are each at least +0.1%, in which case a research LONG remains LONG.
-- Telegram trade cards distinguish normal inversion from the bullish-regime fallback.
+- Paper inversion rules: all paper-entry signals are inverted unless the broad regime is both confirmed and multi-timeframe confirmed as bullish or bearish; in those clear regimes, the original research direction is used. This applies to all paper strategies, including Limit Reach.
+- STRUCTURE paper positions take fee-adjusted positive profit once the profit protection threshold is armed unless 1h/4h evidence still supports the position thesis. Unknown or invalid thesis evidence takes the protected profit; original hard stops retain priority.
+- Telegram trade cards distinguish inverted paper entries from signals preserved during confirmed broad regimes.
 - Runtime secrets are not stored in this repository.
 
 The snapshot above is the current Ciel2 production baseline. The recovery, staging and original `ciel.leno3z4rrrri.workers.dev` notes below are historical context; do not treat their version numbers, bindings, or deployment identifiers as current Ciel2 production state.
