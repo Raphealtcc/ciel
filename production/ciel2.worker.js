@@ -34902,7 +34902,7 @@ function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPric
       direction: opposite, fifteenMinuteDirection: regime.fifteenMinute?.direction || null,
       breadthPct: Number(regime.fastBreadthPct) || 0, favourablePct, closeScore: Number(adaptive.closeScore) || 0 };
   }
-  if (confirmedAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
+  if (confirmedAgainst) return { action: "CLOSE", reason: structureFifteenMinuteOpposition && structureLocalReversal && !structuralAgainst ? "BROAD_MARKET_EARLY_REVERSAL_EXIT" : "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
   if (earlyAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_EARLY_REVERSAL_EXIT", direction: opposite, breadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
   const broadSupports = regime.confirmed === true && String(regime.direction || "") === positionSide &&
     String(oneMinute.direction || "") === positionSide && peer?.oneMinuteDirection === positionSide;
