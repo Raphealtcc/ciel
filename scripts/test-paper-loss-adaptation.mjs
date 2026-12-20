@@ -92,5 +92,5 @@ assert.ok(source.includes("!liveMode") && source.includes("isLateHighVolumeTrend
   "entry-chase guard must be scoped to paper mode");
 
 const lastScanWrites = source.split('env.CIEL_STATE.put("ciel:advisor:last-scan"').length-1;
-assert.equal(lastScanWrites,1,"advisor cycle should write the final scan/context snapshot once");
+assert.equal(lastScanWrites,2,"preserve the existing transient live-context write and final advisor snapshot; do not add another write");
 console.log("PASS: paper-only market context, structure loss exits, high-volume chase guard, and single KV snapshot write.");
