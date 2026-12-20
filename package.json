@@ -101,12 +101,13 @@
     "test:feed-integrity": "node scripts/test-feed-integrity-recovery.mjs",
     "patch:limit-reach-history": "node scripts/apply-limit-reach-history.mjs",
     "test:limit-reach-history": "node scripts/test-limit-reach-history.mjs",
-    "check:production": "node --check production/ciel2.worker.js && node scripts/test-paper-normal-direction.mjs && npm run test:dynamic-net-profit-floor && npm run test:strategy-risk-improvements && node scripts/test-websocket-reconnect-backoff.mjs production/ciel2.worker.js",
+    "check:production": "node --check production/ciel2.worker.js && node scripts/test-paper-normal-direction.mjs && npm run test:dynamic-net-profit-floor && npm run test:strategy-risk-improvements && node scripts/test-websocket-reconnect-backoff.mjs production/ciel2.worker.js && npm run test:paper-loss-adaptation",
     "test:limit-reach-empirical-gates": "node scripts/test-limit-reach-empirical-gates.mjs",
     "test:dynamic-net-profit-floor": "node scripts/test-dynamic-net-profit-floor.mjs",
     "test:strategy-risk-improvements": "node scripts/test-strategy-risk-improvements.mjs",
     "patch:ws-backoff": "node scripts/apply-websocket-reconnect-backoff.mjs reconstructed/patched-worker.js",
-    "test:ws-backoff": "node scripts/test-websocket-reconnect-backoff.mjs reconstructed/patched-worker.js"
+    "test:ws-backoff": "node scripts/test-websocket-reconnect-backoff.mjs reconstructed/patched-worker.js",
+    "test:paper-loss-adaptation": "node scripts/test-paper-loss-adaptation.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.135.0"
