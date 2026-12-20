@@ -2,19 +2,18 @@
 
 ## Current production sync (2026-12-20)
 
-The authoritative Ciel2 Worker snapshot is stored at `production/ciel2.worker.js` and was read back from the active Cloudflare Worker after deployment. The file in this repository is synced to the deployed module.
+The authoritative Ciel2 Worker source is stored at `production/ciel2.worker.js` and synced to the active Cloudflare Worker.
 
 - Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
-- Production build marker: `paper-research-inversion-position-manager-reverted-v1`
-- Cloudflare deployment: `46dc170e-231c-43b1-8371-88bd9c1c998a`
-- Worker version: `682`
-- Cloudflare version ID: `ca972ca9-6fcb-464f-9cce-27ea44f2722b`
-- Bundle bytes: `1887814`
+- Production source commit: `dd0dd06dc5f0a937c24450cf01f6801e43524123`
+- Cloudflare deployment: `df3fe37a-8eb5-4310-9dc9-a835b58401c4`
+- Cloudflare version ID: `c2af485d-7c46-4164-8c8a-8ba8be9c8cc0`
+- Bundle bytes: `1884371`
+- Paper entries follow the original strategy LONG/SHORT direction; the signal-inversion experiment is removed.
+- Paper negative position management is restored to the pre-v679 adaptive loss and broad-market reversal rules. The positive manager remains on the original behaviour restored in v682.
 - Paper trading: enabled. Live trading: disabled. Kill switch: enabled.
-- Paper inversion rules: all paper-entry signals are inverted unless the broad regime is both confirmed and multi-timeframe confirmed as bullish or bearish; in those clear regimes, the original research direction is used. This applies to all paper strategies, including Limit Reach.
-- Paper position management remains on the prior adaptive manager logic; the latest thesis-aware profit-taking experiment has been reverted. The paper signal-inversion experiment remains enabled.
-- Telegram trade cards distinguish inverted paper entries from signals preserved during confirmed broad regimes.
-- Runtime secrets are not stored in this repository.
+- Existing Worker bindings retained; runtime secrets are not stored in this repository.
+
 
 The snapshot above is the current Ciel2 production baseline. The recovery, staging and original `ciel.leno3z4rrrri.workers.dev` notes below are historical context; do not treat their version numbers, bindings, or deployment identifiers as current Ciel2 production state.
 
