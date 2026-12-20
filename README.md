@@ -5,14 +5,14 @@
 The authoritative Ciel2 Worker snapshot is stored at `production/ciel2.worker.js` and was read back from the active Cloudflare Worker after deployment. The file in this repository is synced to the deployed module.
 
 - Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
-- Production build marker: `paper-research-inversion-thesis-profit-v1`
-- Cloudflare deployment: `3a599860-6092-4ad1-bfe9-45d27d60ba4f`
-- Worker version: `680`
-- Cloudflare version ID: `0e9c593e-7043-4469-91f6-1342398eb059`
+- Production build marker: `paper-research-inversion-thesis-profit-v2`
+- Cloudflare deployment: `6cc003e6-cb0d-4177-b1ae-cb5a4aad08f3`
+- Worker version: `681`
+- Cloudflare version ID: `3337d7fc-56f5-47d2-8cfe-c1e0fc962511`
 - Bundle bytes: `1891406`
 - Paper trading: enabled. Live trading: disabled. Kill switch: enabled.
 - Paper inversion rules: all paper-entry signals are inverted unless the broad regime is both confirmed and multi-timeframe confirmed as bullish or bearish; in those clear regimes, the original research direction is used. This applies to all paper strategies, including Limit Reach.
-- STRUCTURE paper positions take fee-adjusted positive profit once the profit protection threshold is armed unless 1h/4h evidence still supports the position thesis. Unknown or invalid thesis evidence takes the protected profit; original hard stops retain priority.
+- STRUCTURE paper positions take any fee-adjusted positive profit when the 1h/4h thesis is invalid or unknown; positions remain open through shorter pullbacks only while the higher-timeframe thesis is supported. Original hard stops retain priority.
 - Telegram trade cards distinguish inverted paper entries from signals preserved during confirmed broad regimes.
 - Runtime secrets are not stored in this repository.
 
