@@ -31268,7 +31268,7 @@ async function openPaperTrade(storage, params) {
       if (!(lowerLimit > 0 && upperLimit > lowerLimit)) return { opened: false, reason: "LIMIT_REACH_FINAL_GATE_INVALID_BOUNDARIES" };
       const positionInRange = (entryCheck - lowerLimit) / (upperLimit - lowerLimit);
       const requiredSide = positionInRange <= 0.2 ? "LONG" : positionInRange >= 0.8 ? "SHORT" : null;
-      if (!requiredSide || side !== requiredSide) return { opened: false, reason: "LIMIT_REACH_FINAL_GATE_DIRECTION_MISMATCH: " + side + " rejected; required " + (requiredSide || "WAIT") + " at range position " + positionInRange.toFixed(4) + ".", requiredSide: requiredSide || "WAIT", positionInRange, lowerLimit, upperLimit };
+      if (!requiredSide || !params.inverseResearchTest && side !== requiredSide) return { opened: false, reason: "LIMIT_REACH_FINAL_GATE_DIRECTION_MISMATCH: " + side + " rejected; required " + (requiredSide || "WAIT") + " at range position " + positionInRange.toFixed(4) + ".", requiredSide: requiredSide || "WAIT", positionInRange, lowerLimit, upperLimit };
     }
   }
   const now = Number(params.now) || Date.now();
@@ -31535,7 +31535,7 @@ __name2(resolveAdaptivePositionProfile2, "resolveAdaptivePositionProfile");
 function evaluateAdaptiveMarketPosition2({
   side, entryPrice, currentPrice, stopPrice = 0, targetPrice = 0, state = {},
   now = Date.now(), liquidityImbalance = false, sampleIntervalMs = 45e3,
-  sampleLimit = 16, trailProfile = "DEFAULT", trailingStopBreached = false
+  sampleLimit = 16, trailProfile = "DEFAULT", trailingStopBreached = false, paperThesisStatus = null
 } = {}) {
   const direction = String(side || "LONG").toUpperCase() === "SHORT" ? -1 : 1;
   const profile = String(trailProfile || "DEFAULT").toUpperCase();
@@ -31652,17 +31652,25 @@ function evaluateAdaptiveMarketPosition2({
     : signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
   // Winners are treated separately: protect the original stop, but require persistent
   // deterioration across multiple samples before surrendering an open profit.
-  const profitDeclineConfirmed = currentNetProfitPct > 0 && recent.length >= 6 &&
+  const profitDeclineConfirmed = !(structureProfile && paperThesisStatus === "VALID") && currentNetProfitPct > 0 && recent.length >= 6 &&
     closeScore >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
     adverseStreak >= 3 && givebackPct >= Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
+  const paperProfitTake = structureProfile &&
+    ["INVALID", "UNKNOWN"].includes(String(paperThesisStatus || "").toUpperCase()) &&
+    profitProtectionArmed && currentNetProfitPct > 0;
+  if (paperProfitTake) {
+    return { action: "CLOSE", reason: "DYNAMIC_NET_PROFIT_FLOOR_EXIT", reverseConfirmed: false,
+      profitProtectionTriggered: true, paperThesisStatus, ...metrics, profitTrailSignal,
+      profitDeclineConfirmed: false, state: nextState };
+  }
   if (profitDeclineConfirmed) {
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
       profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
   }
-  if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
-  if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
+  if (targetHit && !(structureProfile && paperThesisStatus === "VALID") && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
+  if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && (trendStillHealthy || structureProfile && paperThesisStatus === "VALID") && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
     if (adaptiveMarketFinitePositive(extendedTarget) && extendedTarget !== target) {
       nextState.targetExtended = true;
@@ -32032,6 +32040,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
         const book = books?.[t.symbol], fresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 18e4);
         const bid = fresh ? Number(book.bid_size) || 0 : 0, ask = fresh ? Number(book.ask_size) || 0 : 0;
         const imbalance = bid > 0 && ask > 0 && (t.side === "LONG" ? bid / ask < 0.35 : ask / bid < 0.35);
+        const paperThesis = resolvePaperThesisStatus({ side: t.side, symbol: t.symbol, context: marketBreadthContext, now, maxAgeMs: 360000 });
         decision = evaluateAdaptiveMarketPosition2({
           side: t.side,
           entryPrice: entry,
@@ -32040,6 +32049,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           trailingStopBreached: trailingStopHit,
           targetPrice: Number(t.targetPrice) || 0,
           trailProfile: managementProfile,
+          paperThesisStatus: managementProfile === "STRUCTURE" ? paperThesis.status : null,
           state: t.marketManagerState || {},
           now,
           liquidityImbalance: managementProfile === "LIMIT_REACH" ? false : imbalance,
@@ -32078,7 +32088,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
             currentNetProfitPct: Number.isFinite(Number(decision.currentNetProfitPct)) ? Number(decision.currentNetProfitPct) : null,
             closeScore: Number(decision.closeScore) || 0, adverseStreak: Number(decision.adverseStreak) || 0,
             maxAdversePct: Number(decision.maxAdversePct) || 0, givebackPct: Number(decision.givebackPct) || 0,
-            broadMarketBias: broadBias?.reason || null,
+            broadMarketBias: broadBias?.reason || null, paperThesisStatus: paperThesis.status, paperThesisReason: paperThesis.reason,
             aiReview: paperReview ? { status: paperReview.status || null, action: paperReview.action || null, confidence: Number(paperReview.confidence) || 0 } : null,
             regime: { direction: reviewRegime.direction || null, confirmed: reviewRegime.confirmed === true,
               fifteenMinuteDirection: reviewRegime.fifteenMinute?.direction || null,
@@ -34858,6 +34868,52 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
     reason: "Sustained 5m and 15m directional momentum with aligned 5m EMA structure and relative-volume participation. Entry uses the freshest closed 1m price when it remains on the valid side of the 5m structural anchor; an optional 1m pullback/reclaim improves timing confidence but is not required."
   };
 }
+function resolvePaperThesisStatus({ side, symbol, context = null, now = Date.now(), maxAgeMs = 360000 } = {}) {
+  const positionSide = String(side || "").toUpperCase();
+  const symbolKey = String(symbol || "").toUpperCase();
+  const unknown = (reason, details = {}) => ({ status: "UNKNOWN", reason, ...details });
+  if (!["LONG", "SHORT"].includes(positionSide) || !symbolKey || !context || !Number.isFinite(Number(context.at))) {
+    return unknown("PAPER_THESIS_CONTEXT_MISSING");
+  }
+  const contextAgeMs = now - Number(context.at);
+  if (contextAgeMs < -15000 || contextAgeMs > Math.max(60000, Number(maxAgeMs) || 360000)) {
+    return unknown("PAPER_THESIS_CONTEXT_STALE", { contextAgeMs });
+  }
+  const regime = context.regime || {};
+  const regimeDirection = String(regime.direction || "").toUpperCase();
+  const regimeConfirmed = regime.confirmed === true && regime.multiTimeframeConfirmed === true &&
+    ["LONG", "SHORT"].includes(regimeDirection);
+  if (regimeConfirmed && regimeDirection !== positionSide) {
+    return { status: "INVALID", reason: "CONFIRMED_MULTI_TIMEFRAME_REGIME_OPPOSES_POSITION", contextAgeMs, regimeDirection };
+  }
+  const returns = context.marketBreadth?.multiTimeframeComparison?.bySymbol?.[symbolKey]?.returns || {};
+  const return1h = Number(returns["1h"]);
+  const return4h = Number(returns["4h"]);
+  if (!Number.isFinite(return1h) || !Number.isFinite(return4h)) {
+    return unknown("PAPER_THESIS_HIGHER_TIMEFRAME_DATA_INCOMPLETE", {
+      contextAgeMs, return1h: Number.isFinite(return1h) ? return1h : null,
+      return4h: Number.isFinite(return4h) ? return4h : null
+    });
+  }
+  const sign = positionSide === "LONG" ? 1 : -1;
+  const opposed1h = sign * return1h <= -0.12;
+  const opposed4h = sign * return4h <= -0.22;
+  if (opposed1h && opposed4h) {
+    return { status: "INVALID", reason: "BOTH_1H_AND_4H_TRENDS_OPPOSE_POSITION", contextAgeMs, return1h, return4h, regimeDirection };
+  }
+  const supports1h = sign * return1h >= 0.12;
+  const supports4h = sign * return4h >= 0.22;
+  const regimeSupports = regimeConfirmed && regimeDirection === positionSide;
+  if (!opposed1h && !opposed4h && (supports1h || supports4h || regimeSupports)) {
+    return {
+      status: "VALID",
+      reason: regimeSupports ? "CONFIRMED_MULTI_TIMEFRAME_REGIME_SUPPORTS_POSITION" : supports4h ? "4H_THESIS_SUPPORTS_POSITION" : "1H_THESIS_SUPPORTS_POSITION",
+      contextAgeMs, return1h, return4h, regimeDirection
+    };
+  }
+  return unknown("HIGHER_TIMEFRAME_THESIS_NOT_CONFIRMED", { contextAgeMs, return1h, return4h, regimeDirection });
+}
+__name(resolvePaperThesisStatus, "resolvePaperThesisStatus");
 function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now(), maxAgeMs = 180000 } = {}) {
   const positionSide = String(side || "").toUpperCase();
   if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > Math.max(180000, Number(maxAgeMs) || 180000)) return null;
@@ -35084,6 +35140,22 @@ function classifyBroadDirectionalRegime(breadth = {}) {
   };
 }
 __name(classifyBroadDirectionalRegime, "classifyBroadDirectionalRegime");
+function resolvePaperResearchDirection(researchSide, regime = {}) {
+  const side = String(researchSide || "").toUpperCase();
+  if (side !== "LONG" && side !== "SHORT") {
+    return { researchSide: side || null, paperSide: null, inversionApplied: false, inversionBypassReason: "INVALID_RESEARCH_DIRECTION", regimeDirection: "MIXED" };
+  }
+  const direction = String(regime.direction || "").toUpperCase();
+  const clearRegime = regime.confirmed === true && regime.multiTimeframeConfirmed === true &&
+    ["LONG", "SHORT"].includes(direction);
+  const paperSide = clearRegime ? side : side === "LONG" ? "SHORT" : "LONG";
+  return {
+    researchSide: side, paperSide, inversionApplied: paperSide !== side,
+    inversionBypassReason: clearRegime ? "CONFIRMED_BROAD_" + direction : "REGIME_NOT_CONFIRMED_INVERTED",
+    regimeDirection: clearRegime ? direction : "MIXED"
+  };
+}
+__name(resolvePaperResearchDirection, "resolvePaperResearchDirection");
 function shouldVetoAgainstBroadRegime(candidate, regime) {
   const side = String(candidate?.side || "").toUpperCase();
   if (side !== "LONG" && side !== "SHORT") return false;
@@ -36447,10 +36519,18 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       if (paperTradingEnabled && usdcPaperLimits.feasible) {
         try {
           const researchSide = String(candidate.side || "").toUpperCase();
-          const paperSide = researchSide;
+          const paperDirection = resolvePaperResearchDirection(researchSide, broadMarketRegime);
+          const paperSide = paperDirection.paperSide;
+          const inversionBypassReason = paperDirection.inversionBypassReason;
+          scanDiagnostics.push({
+            symbol: candidate.symbol, strategy: candidate.strategy,
+            reason: paperDirection.inversionApplied ? "PAPER_SIGNAL_INVERTED_UNCONFIRMED_REGIME" : "PAPER_SIGNAL_PRESERVED_CONFIRMED_REGIME",
+            researchSide, paperSide, regimeDirection: paperDirection.regimeDirection,
+            inversionApplied: paperDirection.inversionApplied, inversionBypassReason
+          });
           const paperStop = paperSide === "SHORT" ? candidate.entry * (1 + Number(candidate.stopPct) / 100) : candidate.entry * (1 - Number(candidate.stopPct) / 100);
           const paperTarget = paperSide === "SHORT" ? candidate.entry * (1 - Number(candidate.targetPct) / 100) : candidate.entry * (1 + Number(candidate.targetPct) / 100);
-          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: paperSide, entryPrice: candidate.entry, stopPrice: paperStop, targetPrice: paperTarget, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: 1, marginMon: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, currency: "USDC", inverseResearchTest: false, rejectionAtMs: candidate.rejectionAtMs, entryTimeframe: candidate.entryTimeframe || "1m", edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true, rangeBottom: candidate.rangeBottom, rangePeak: candidate.rangePeak, limitReachBuildId: candidate.limitReachBuildId || null, limitReachUniverseVariant: candidate.limitReachUniverseVariant || null, limitReachEntryVariant: candidate.entryVariant || "OUTER_RANGE_BASELINE", limitReachEntryWindow: candidate.entryWindow || null, intradayLevelScore: candidate.intradayLevelScore ?? null, learningSnapshot: buildAdaptiveExperienceSnapshot(candidate, reviewerMarket, forecast, signalQuality, now), holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, pullbackReclaimType: candidate.chartEvidence?.reclaimType || null, now });
+          paperResult = await openPaperTrade(paperStorage, { signalId: id, symbol: candidate.symbol, side: paperSide, entryPrice: candidate.entry, stopPrice: paperStop, targetPrice: paperTarget, stopPct: candidate.stopPct, targetPct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, entryMonUsd: 1, marginMon: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, currency: "USDC", inverseResearchTest: true, researchSide, inversionApplied: paperDirection.inversionApplied, inversionBypassReason, rejectionAtMs: candidate.rejectionAtMs, entryTimeframe: candidate.entryTimeframe || "1m", edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true, rangeBottom: candidate.rangeBottom, rangePeak: candidate.rangePeak, limitReachBuildId: candidate.limitReachBuildId || null, limitReachUniverseVariant: candidate.limitReachUniverseVariant || null, limitReachEntryVariant: candidate.entryVariant || "OUTER_RANGE_BASELINE", limitReachEntryWindow: candidate.entryWindow || null, intradayLevelScore: candidate.intradayLevelScore ?? null, learningSnapshot: buildAdaptiveExperienceSnapshot(candidate, reviewerMarket, forecast, signalQuality, now), holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime, pullbackReclaimType: candidate.chartEvidence?.reclaimType || null, now });
           scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null, availableBalanceUSDC: paperResult?.availableBalanceUSDC ?? null });
           if (paperResult?.opened) (liveMode ? openPaperSymbols : usdcOpenPaperSymbols).add(String(candidate.symbol || "").toUpperCase());
           if (paperResult?.opened && String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION") {
@@ -36469,7 +36549,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
         scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason });
       }
       if (!paperTradingEnabled) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRIES_DISABLED" });
-      const paperLine = !paperTradingEnabled ? "\n\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + "RESEARCH DIRECTION" + " · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperResult.trade.marginUSDC + " USDC · " + Number(paperResult.availableBalanceUSDC).toFixed(2) + " USDC free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
+      const paperLine = !paperTradingEnabled ? "\\n\\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + (paperResult.trade.inversionApplied === true ? "INVERTED RESEARCH · NO CONFIRMED BROAD REGIME" : "CONFIRMED BULL/BEAR · RESEARCH DIRECTION FOLLOWED") + " · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperResult.trade.marginUSDC + " USDC · " + Number(paperResult.availableBalanceUSDC).toFixed(2) + " USDC free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
       if (candidate.reversalRequestId && paperResult?.opened && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source !== "LIVE") await updateCielPositionReversalQueue(env, candidate.reversalRequestId, { status: "COMPLETED", paperOpenedAt: now, paperSignalId: id }, now);
       const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);
       await notify(env, compactCielSetupMessage(position, candidate, reviewed, monUsdPrice2, forecast, leverUpPlan) + paperLine + "\n\n" + leverUpLine, [
