@@ -6,10 +6,10 @@ The authoritative Ciel2 Worker snapshot is stored at `production/ciel2.worker.js
 
 - Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
 - Production build marker: `paper-research-inversion-position-manager-reverted-v1`
-- Cloudflare deployment: `6cc003e6-cb0d-4177-b1ae-cb5a4aad08f3`
-- Worker version: `681`
-- Cloudflare version ID: `3337d7fc-56f5-47d2-8cfe-c1e0fc962511`
-- Bundle bytes: `1891406`
+- Cloudflare deployment: `46dc170e-231c-43b1-8371-88bd9c1c998a`
+- Worker version: `682`
+- Cloudflare version ID: `ca972ca9-6fcb-464f-9cce-27ea44f2722b`
+- Bundle bytes: `1887814`
 - Paper trading: enabled. Live trading: disabled. Kill switch: enabled.
 - Paper inversion rules: all paper-entry signals are inverted unless the broad regime is both confirmed and multi-timeframe confirmed as bullish or bearish; in those clear regimes, the original research direction is used. This applies to all paper strategies, including Limit Reach.
 - Paper position management remains on the prior adaptive manager logic; the latest thesis-aware profit-taking experiment has been reverted. The paper signal-inversion experiment remains enabled.
