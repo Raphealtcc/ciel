@@ -31659,7 +31659,7 @@ function evaluateAdaptiveMarketPosition2({
   nextState.profitTrailBreachPending = profitTrailBreachPending;
   const paperProfitTake = structureProfile &&
     ["INVALID", "UNKNOWN"].includes(String(paperThesisStatus || "").toUpperCase()) &&
-    profitProtectionArmed && currentNetProfitPct > 0;
+    currentNetProfitPct > 0;
   if (paperProfitTake) {
     return { action: "CLOSE", reason: "DYNAMIC_NET_PROFIT_FLOOR_EXIT", reverseConfirmed: false,
       profitProtectionTriggered: true, paperThesisStatus, ...metrics, profitTrailSignal,
