@@ -36,7 +36,18 @@ assert.equal(invalid.profitProtectionTriggered,true);
 const unknown = context.evaluate({ ...base, paperThesisStatus:"UNKNOWN" });
 assert.equal(unknown.action,"CLOSE");
 assert.equal(unknown.reason,"DYNAMIC_NET_PROFIT_FLOOR_EXIT",
-  "an armed positive winner must be taken when current higher-timeframe thesis evidence is unavailable");
+  "a positive winner must be taken when current higher-timeframe thesis evidence is unavailable");
+
+// Even a small fee-adjusted winner is taken when its STRUCTURE thesis cannot be verified.
+const smallPositive = context.evaluate({
+  ...base,
+  currentPrice:100.08,
+  state:{ history, highWaterPrice:100.08, lowWaterPrice:100.1, peakFavourablePct:0.08 }
+});
+assert.ok(smallPositive.currentNetProfitPct > 0);
+assert.equal(smallPositive.dynamicNetProfitProtectionArmed,false);
+assert.equal(smallPositive.reason,"DYNAMIC_NET_PROFIT_FLOOR_EXIT",
+  "positive net PnL must not require the former 0.25% profit-protection arming threshold");
 
 const valid = context.evaluate({ ...base, paperThesisStatus:"VALID" });
 assert.notEqual(valid.action,"CLOSE",
