@@ -35,7 +35,7 @@ const now=1_800_000_000_000;
 const decliningHistory=[103,102.8,102.5,102.2,101.9,101.6,101.3,100.5]
   .map((price,index)=>({at:now-8*180_000+index*180_000,price}));
 const profitReversal=context.evaluate({
-  side:"LONG",entryPrice:100,currentPrice:100.5,stopPrice:98,targetPrice:110,
+  side:"LONG",entryPrice:100,currentPrice:100.4,stopPrice:98,targetPrice:110,
   trailProfile:"STRUCTURE",sampleLimit:24,sampleIntervalMs:180_000,now,
   state:{history:decliningHistory,highWaterPrice:103,lowWaterPrice:100.5,peakFavourablePct:3}
 });
