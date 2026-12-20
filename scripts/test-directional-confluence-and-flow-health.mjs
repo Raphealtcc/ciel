@@ -123,7 +123,7 @@ assert.ok(!worker.includes("preferredExpansion ? [preferredExpansion, ...fallbac
   "confirmed range expansion must not bypass adaptive candidate ranking");
 assert.ok(worker.includes("websocketDiagnostics: { channelCounts: { ...this.wsChannelCounts }"));
 assert.ok(worker.includes("var CYCLE = 1 * 6e4;"), "one-minute advisor cadence must remain unchanged");
-assert.ok(worker.includes("const paperSide = researchSide"), "research direction must not be inverted");
+assert.ok(worker.includes("resolvePaperResearchDirection(researchSide, broadMarketRegime)"), "paper inversion must be controlled by the confirmed broad regime");
 assert.ok(worker.includes("const initialRiskCandidates = candidates.slice()"));
 assert.ok(worker.includes("candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0)"));
 
