@@ -5,10 +5,10 @@
 The authoritative Ciel2 Worker source is stored at `production/ciel2.worker.js` and synced to the active Cloudflare Worker.
 
 - Worker: `ciel2` at `https://ciel2.gatakehanami.workers.dev`
-- Production source commit: `dd0dd06dc5f0a937c24450cf01f6801e43524123`
-- Cloudflare deployment: `df3fe37a-8eb5-4310-9dc9-a835b58401c4`
-- Cloudflare version ID: `c2af485d-7c46-4164-8c8a-8ba8be9c8cc0`
-- Bundle bytes: `1884371`
+- Production source commit: `919a6549080f1e9601e362fe079303ad10913476`
+- Cloudflare deployment: `d17ecd08-86c7-4b8f-8e06-7e244a509750`
+- Cloudflare version ID: `1fc1c52c-ab47-4636-bf8e-8c1586b38d6a`
+- Bundle bytes: `1884343`
 - Paper entries follow the original strategy LONG/SHORT direction; the signal-inversion experiment is removed.
 - Paper negative position management is restored to the pre-v679 adaptive loss and broad-market reversal rules. The positive manager remains on the original behaviour restored in v682.
 - Paper trading: enabled. Live trading: disabled. Kill switch: enabled.
