@@ -17,7 +17,7 @@ const evaluator = extract("function evaluateAdaptiveMarketPosition2(", "__name(e
 vm.runInContext(evaluator + "\nglobalThis.evaluate = evaluateAdaptiveMarketPosition2;", context);
 
 const now = 1_800_000_000_000;
-const falling = [100,99.9,99.8,99.7,99.6,99.5,99.4,99.3]
+const falling = [100,99.9,100.1,99.9,100,99.8,99.7,99.6]
   .map((price, index) => ({ at: now - 8*180_000 + index*180_000, price }));
 const earlyCut = context.evaluate({
   side:"LONG", entryPrice:100, currentPrice:99.2, stopPrice:98, targetPrice:105,
@@ -82,6 +82,15 @@ assert.equal(context.isLateChase({side:"LONG",entryPrice:112,emaPrice:100,atr:10
 const checkStart=source.indexOf("async checkOpenPositions(now)");
 const checkEnd=source.indexOf("\n  watchlist()",checkStart);
 const paperCheck=source.slice(checkStart,checkEnd);
+const liveManagerStart=source.indexOf("async function runLeverUpPositionManager(");
+const paperManagerStart=source.indexOf("async function managePaperTrades(");
+const liveManagerSource=source.slice(liveManagerStart,paperManagerStart);
+assert.ok(liveManagerSource.includes("context: marketBreadthContext, now })"),
+  "live manager retains its original context freshness default");
+assert.ok(!liveManagerSource.includes("maxAgeMs: 360000"),
+  "the longer context freshness must not alter live manager behaviour");
+assert.ok(source.includes("maxAgeMs = 180000"),
+  "the shared broad-bias helper keeps the original three-minute default");
 assert.ok(paperCheck.includes("latestAdvisorScan?.paperMarketBreadthContext"),
   "paper manager must consume the preserved paper-only context");
 assert.ok(source.includes("paperMarketBreadthContext: { at: now"),
@@ -93,4 +102,4 @@ assert.ok(source.includes("!liveMode") && source.includes("isLateHighVolumeTrend
 
 const lastScanWrites = source.split('env.CIEL_STATE.put("ciel:advisor:last-scan"').length-1;
 assert.equal(lastScanWrites,2,"preserve the existing transient live-context write and final advisor snapshot; do not add another write");
-console.log("PASS: paper-only market context, structure loss exits, high-volume chase guard, and single KV snapshot write.");
+console.log("PASS: paper-only market context, structure loss exits, high-volume chase guard, and preserved live context handling.");
