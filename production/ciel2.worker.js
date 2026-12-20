@@ -31721,7 +31721,7 @@ function evaluateAdaptiveMarketPosition2({
   const earlyLossCutThreshold = structureProfile
     ? Math.max(stopDistancePct * 0.35, atrProxyPct * 2.5, 0.12)
     : Math.max(stopDistancePct * 0.40, atrProxyPct * 2.5, 0.12);
-  const earlyLossCut = !structureProfile && !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
+  const earlyLossCut = !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
     history.length >= 8 && closeScore >= 3 && adverseMovePct >= earlyLossCutThreshold &&
     adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 3;
   if (earlyLossCut) return { action: "CLOSE", reason: "ADAPTIVE_EARLY_ADVERSE_CUT", reverseConfirmed: false, ...metrics, stopDistancePct, state: nextState };
@@ -34652,7 +34652,21 @@ function buildMultiTimeframeMarketComparison(coreScalpData,symbols,now=Date.now(
 }
 
 
-function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMinuteRows, now, comparison, diagnostics = null) {
+function isLateHighVolumeTrendEntry({ side, entryPrice, emaPrice, atr, relativeVolume, pullbackReclaim, market15m, paperOnly = true } = {}) {
+  if (!paperOnly || pullbackReclaim === true) return false;
+  const direction = String(side || "").toUpperCase();
+  if (direction !== "LONG" && direction !== "SHORT") return false;
+  const sign = direction === "LONG" ? 1 : -1;
+  const entry = Number(entryPrice), ema = Number(emaPrice), range = Number(atr), volume = Number(relativeVolume);
+  const breadthDirection = String(market15m?.direction || "").toUpperCase();
+  const breadthPct = Number(market15m?.breadthPct);
+  const validCount = Number(market15m?.validCount);
+  if (![entry, ema, range, volume, breadthPct, validCount].every(Number.isFinite) || entry <= 0 || range <= 0) return false;
+  const extensionAtr = sign * (entry - ema) / range;
+  return extensionAtr >= 1.25 && volume >= 3.5 &&
+    breadthDirection === direction && validCount >= 12 && breadthPct >= 80;
+}
+function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMinuteRows, now, comparison, diagnostics = null, paperOnly = true) {
   const reject = (reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({ symbol, strategy: "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION", reason, ...details });
     return null;
@@ -34802,6 +34816,10 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
     ? last1.c >= ema9_1m && last1.o <= ema9_1m
     : last1.c <= ema9_1m && last1.o >= ema9_1m;
   const pullbackReclaim = pullbackSeen && reclaimedOneMinuteEma && latestOneMinuteAligned;
+  const market15m = comparison?.byTimeframe?.["15m"] || null;
+  if (isLateHighVolumeTrendEntry({ side, entryPrice: last5.c, emaPrice: ema9_5m, atr: atr5m, relativeVolume, pullbackReclaim, market15m, paperOnly })) {
+    return reject("MTF_CONTINUATION_LATE_HIGH_VOLUME_BROAD_CHASE", { extensionAtr: Number(extensionAtr.toFixed(3)), relativeVolume: Number(relativeVolume.toFixed(3)), market15mBreadthPct: Number(market15m?.breadthPct) || 0 });
+  }
   const timingQuality = pullbackReclaim ? "PULLBACK_RECLAIM" : microAligned ? "MOMENTUM_CONTINUATION" : "EARLY_CONTINUATION";
   const timingConfidenceAdjustment = pullbackReclaim ? 0.020 : microAligned ? 0.005 : -0.005;
   const volumeConfidenceAdjustment = relativeVolume >= 1 && relativeVolume <= 2.5 ? 0.020 : 0;
@@ -34842,7 +34860,7 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
 }
 function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now() } = {}) {
   const positionSide = String(side || "").toUpperCase();
-  if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > 180000) return null;
+  if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > 360000) return null;
   const breadth = context.marketBreadth || {}, regime = context.regime || {};
   const symbolKey=String(symbol || "").toUpperCase();
   const peer = breadth.bySymbol?.[symbolKey] || null;
@@ -34856,8 +34874,21 @@ function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPric
   const fifteenMinuteConflict = regime.fifteenMinuteConflict === true;
   const strongConflictEvidence = favourablePct <= -0.20 && Number(adaptive.closeScore || 0) >= 3 &&
     peer?.oneMinuteDirection === opposite && peer?.direction === opposite;
+  const fifteenMinute = regime.fifteenMinute || {};
+  const structureFifteenMinuteOpposition = regime.fifteenMinuteConflict !== true &&
+    String(fifteenMinute.direction || "").toUpperCase() === opposite &&
+    Number(fifteenMinute.marketCount || 0) >= 8 &&
+    Number(fifteenMinute.breadthPct || 0) >= 65 &&
+    Number.isFinite(Number(symbolReturns["15m"])) &&
+    (positionSide === "LONG" ? Number(symbolReturns["15m"]) <= -0.07 : Number(symbolReturns["15m"]) >= 0.07);
+  const structureLocalReversal = favourablePct <= -0.12 &&
+    Number(adaptive.closeScore || 0) >= 3 &&
+    Number(adaptive.adverseStreak || 0) >= 2 &&
+    (positionSide === "LONG" ? Number(adaptive.trendPct || 0) < 0 && Number(adaptive.momentumPct || 0) < 0
+      : Number(adaptive.trendPct || 0) > 0 && Number(adaptive.momentumPct || 0) > 0);
   const confirmedAgainst = adaptive?.trailProfile === "STRUCTURE"
-    ? structuralAgainst && favourablePct <= 0 && Number(adaptive.closeScore || 0) >= 2
+    ? (structuralAgainst && favourablePct <= 0 && Number(adaptive.closeScore || 0) >= 2) ||
+      (structureFifteenMinuteOpposition && structureLocalReversal)
     : regime.confirmed === true && String(regime.direction || "") === opposite && favourablePct <= 0 && (!fifteenMinuteConflict || strongConflictEvidence);
   const earlyAgainst = adaptive?.trailProfile !== "STRUCTURE" && regime.earlyConfirmed === true && String(regime.earlyDirection || "") === opposite &&
     peer?.oneMinuteDirection === opposite && peer?.direction === opposite && favourablePct <= -0.12 &&
@@ -35287,7 +35318,7 @@ function buildMultiDayTrendContext(dailyCandlesBySymbol, now) {
 }
 
 
-function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, diagnostics = null, marketComparison = null) {
+function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, diagnostics = null, marketComparison = null, broadComparison = null, paperOnly = true) {
   const reject = (reason, details = {}) => { if (Array.isArray(diagnostics)) diagnostics.push({symbol,strategy:"MULTIDAY_TREND_FOLLOWING",reason,...details}); return null; };
   if (!macroTrend || Number(macroTrend.availableHorizons) < 5) return reject("MULTIDAY_DIRECTION_CONTEXT_INSUFFICIENT",{availableHorizons:macroTrend?.availableHorizons||0,score:macroTrend?.score??null});
   const rows=(Array.isArray(fiveMinuteRows)?fiveMinuteRows:[]).map(r=>({openAt:Number(r.open_ts_ms),closeAt:Number(r.close_ts_ms),o:Number(r.open_price),h:Number(r.high_price),l:Number(r.low_price),c:Number(r.close_price),v:Number(r.volume)||0})).filter(x=>x.openAt>0&&x.closeAt>0&&x.closeAt<=now&&[x.o,x.h,x.l,x.c].every(Number.isFinite)&&x.o>0&&x.h>=x.l&&x.l>0&&x.c>0).sort((a,b)=>a.openAt-b.openAt).slice(-360);
@@ -35322,6 +35353,11 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   const volumeBase=rows.slice(-21,-1).reduce((sum,x)=>sum+x.v,0)/20,volumeRatio=volumeBase>0?last.v/volumeBase:null;
   const bodyAtr=Math.abs(last.c-last.o)/atr,closeLocation=(last.c-last.l)/Math.max(last.h-last.l,1e-12);
   const pullbackReclaim=side==="LONG"?touched&&last.c>last.o&&last.c>previous.c&&last.c>fast5&&bodyAtr>=0.06&&volumeRatio!==null&&volumeRatio>=0.75:touched&&last.c<last.o&&last.c<previous.c&&last.c<fast5&&bodyAtr>=0.06&&volumeRatio!==null&&volumeRatio>=0.75;
+  const market15m = broadComparison?.byTimeframe?.["15m"] || null;
+  const extensionAtr = side === "LONG" ? (last.c - fast5) / atr : (fast5 - last.c) / atr;
+  if (isLateHighVolumeTrendEntry({ side, entryPrice: last.c, emaPrice: fast5, atr, relativeVolume: volumeRatio, pullbackReclaim, market15m, paperOnly })) {
+    return reject("MULTIDAY_LATE_HIGH_VOLUME_BROAD_CHASE", { extensionAtr: Number(extensionAtr.toFixed(3)), relativeVolume: Number(volumeRatio.toFixed(3)), market15mBreadthPct: Number(market15m?.breadthPct) || 0 });
+  }
   const swingBreakout=side==="LONG"?fast5>slow5&&last.c>fast5&&last.c>rangeHigh+atr*0.03&&last.c>last.o&&bodyAtr>=0.04&&closeLocation>=0.58&&volumeRatio!==null&&volumeRatio>=0.75:fast5<slow5&&last.c<fast5&&last.c<rangeLow-atr*0.03&&last.c<last.o&&bodyAtr>=0.04&&closeLocation<=0.42&&volumeRatio!==null&&volumeRatio>=0.75;
   if(!pullbackReclaim&&!swingBreakout)return reject("MULTIDAY_5M_ENTRY_TRIGGER_NOT_CONFIRMED",{side,macroDirection,trendTransitionConfirmed,ema9:fast5,ema21:slow5,atr,rangeHigh,rangeLow,lastClose:last.c,previousClose:previous.c,bodyAtr,closeLocation,volumeRatio,pullbackTouched:touched,pullbackReclaim,swingBreakout});
   const hourSwings=hourly.slice(-7),hourlyPivot=side==="LONG"?Math.min(...hourSwings.map(x=>x.l)):Math.max(...hourSwings.map(x=>x.h)),fiveMinutePivot=side==="LONG"?Math.min(...recent.map(x=>x.l),last.l):Math.max(...recent.map(x=>x.h),last.h);
@@ -35588,7 +35624,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const candles = coreScalpData.get(sym);
       for (const impulseSide of ["LONG", "SHORT"]) {
         const impulse = analyzeMarketBreadthImpulse(sym, candles?.one || [], candles?.five || [], now, impulseSide, marketBreadth, scanDiagnostics);
-      if(impulseSide==="LONG"){const continuation=analyzeMultiTimeframeMomentumContinuation(sym,candles?.one||[],candles?.five||[],now,multiTimeframeComparison,scanDiagnostics);if(continuation&&continuation.confidence>=confidenceFloor)candidates.push(continuation);}
+      if(impulseSide==="LONG"){const continuation=analyzeMultiTimeframeMomentumContinuation(sym,candles?.one||[],candles?.five||[],now,multiTimeframeComparison,scanDiagnostics,!liveMode);if(continuation&&continuation.confidence>=confidenceFloor)candidates.push(continuation);}
         if (impulse && impulse.confidence >= confidenceFloor) candidates.push(impulse);
       }
       if (!candles || candles.one.length < 25 || candles.five.length < 40) {
@@ -35651,7 +35687,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         const hourlyPullback = analyzeHourlyTrendPullback(sym, candles.five, now, scanDiagnostics);
         if (hourlyPullback) candidates.push(hourlyPullback);
         else if (scanDiagnostics.length === hourlyDiagnosticStart) scanDiagnostics.push({ symbol: sym, strategy: "HOURLY_TREND_PULLBACK", reason: "HOURLY_PULLBACK_REJECTED_WITHOUT_DETAIL" });
-        const multiDayPullback = analyzeMultiDayTrendPullback(sym, candles.five, now, multiDayTrendBySymbol.get(sym), scanDiagnostics, multiTimeframeComparison.bySymbol?.[sym] || null);
+        const multiDayPullback = analyzeMultiDayTrendPullback(sym, candles.five, now, multiDayTrendBySymbol.get(sym), scanDiagnostics, multiTimeframeComparison.bySymbol?.[sym] || null, multiTimeframeComparison, !liveMode);
         if (multiDayPullback) candidates.push(multiDayPullback);
         const expansion = analyzeRangeExpansionContinuation(sym, candles.five, now, scanDiagnostics);
         if (expansion && expansion.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) {
@@ -35756,7 +35792,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     return (Number(y.confidence)||0) + boost(y) + (Number(y.crossAssetPriority)||0)
       - ((Number(x.confidence)||0) + boost(x) + (Number(x.crossAssetPriority)||0));
   });
-  await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify({ at: now, marketBreadthContext: { at: now, marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct, marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol, multiTimeframeComparison: multiTimeframeComparison.summary }, regime: broadMarketRegime }, watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, marketRegimePriority: x.marketRegimePriority ?? null, rsi: x.rsi, cci: x.cci })) }), { expirationTtl: 86400 }).catch(() => void 0);
+  
   const trendCooldownMs = Math.min(30 * 6e4, setting(env.ADVISORY_TREND_REVIEW_COOLDOWN_MINUTES, 30, 10, 30) * 6e4);
   const initialRiskCandidates = candidates.slice();
   // Load the same recent-paper experience before choosing between competing
@@ -36068,7 +36104,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     },
     rolling24h: rollingFunnel
   };
-  const scanSnapshot = { at: now, marketBreadth: marketBreadthSummary, reviewQueue: { carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount }, scanStatus: candidates.length ? "CANDIDATES_FOUND" : "NO_TECHNICAL_SETUP", watchCount: symbols.length, scannedSymbols: symbols, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, trendEntryMarkets: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"], marketOrderOffset: symbolRotationOffset, strategyReviewOrder, rangeExpansion: { activeSignals: [...confirmedExpansionBySymbol.values()].map((x) => ({ symbol: x.symbol, side: x.side, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null })), candidateCount: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").length, candidates: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").map((x) => ({ symbol: x.symbol, side: x.side, confidence: x.confidence, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null, breakoutVolumeRatio: x.chartEvidence?.breakoutVolumeRatio ?? null, recentAtrRatio: x.chartEvidence?.recentAtrRatio ?? null, breakoutType: x.chartEvidence?.breakoutType ?? null })), diagnostics: scanDiagnostics.filter((item) => item.strategy === "RANGE_EXPANSION_CONTINUATION" || String(item.reason || "").startsWith("EXPANSION_") || String(item.reason || "").includes("RANGE_EXPANSION_COORDINATOR")).slice(0, 120) }, limitReachFunnel: limitReachFunnelSummary, rangeExpansionCoordinator: { limitReachSuppressed: scanDiagnostics.filter((item) => item.reason === "SUPPRESSED_BY_RANGE_EXPANSION_COORDINATOR").length, riskBlocked: scanDiagnostics.filter((item) => item.reason === "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED").length }, adaptiveLearning: { version: adaptiveLearning.version, closedTradeCount: adaptiveLearning.closedTradeCount, experienceCount: adaptiveLearning.experienceCount, legacyOnlyCount: adaptiveLearning.legacyOnlyCount, byStrategy: adaptiveLearning.byStrategy, bySymbolStrategy: adaptiveLearning.bySymbolStrategy, bySymbolFamily: adaptiveLearning.bySymbolFamily }, candidateCountsByStrategy: candidates.reduce((counts, candidate) => { const strategy = String(candidate.strategy || "UNKNOWN"); counts[strategy] = (counts[strategy] || 0) + 1; return counts; }, {}), candidateCount: candidates.length, noSetupSymbols, scanDiagnostics: scanDiagnostics.slice(-120), candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, adaptiveScore: x.adaptiveScore, adaptiveMultiplier: x.adaptiveMultiplier, learningSource: x.adaptivePreliminary?.source || null, learningMatchedSamples: x.adaptivePreliminary?.matchedSamples || 0, learningEffectiveSamples: x.adaptivePreliminary?.effectiveSamples || 0, strategyPriority: x.strategyPriority, rsi: x.rsi, cci: x.cci })) };
+  const scanSnapshot = { at: now, marketBreadth: marketBreadthSummary, paperMarketBreadthContext: { at: now, marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct, marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol, multiTimeframeComparison }, regime: broadMarketRegime }, reviewQueue: { carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount }, scanStatus: candidates.length ? "CANDIDATES_FOUND" : "NO_TECHNICAL_SETUP", watchCount: symbols.length, scannedSymbols: symbols, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, trendEntryMarkets: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"], marketOrderOffset: symbolRotationOffset, strategyReviewOrder, rangeExpansion: { activeSignals: [...confirmedExpansionBySymbol.values()].map((x) => ({ symbol: x.symbol, side: x.side, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null })), candidateCount: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").length, candidates: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").map((x) => ({ symbol: x.symbol, side: x.side, confidence: x.confidence, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null, breakoutVolumeRatio: x.chartEvidence?.breakoutVolumeRatio ?? null, recentAtrRatio: x.chartEvidence?.recentAtrRatio ?? null, breakoutType: x.chartEvidence?.breakoutType ?? null })), diagnostics: scanDiagnostics.filter((item) => item.strategy === "RANGE_EXPANSION_CONTINUATION" || String(item.reason || "").startsWith("EXPANSION_") || String(item.reason || "").includes("RANGE_EXPANSION_COORDINATOR")).slice(0, 120) }, limitReachFunnel: limitReachFunnelSummary, rangeExpansionCoordinator: { limitReachSuppressed: scanDiagnostics.filter((item) => item.reason === "SUPPRESSED_BY_RANGE_EXPANSION_COORDINATOR").length, riskBlocked: scanDiagnostics.filter((item) => item.reason === "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED").length }, adaptiveLearning: { version: adaptiveLearning.version, closedTradeCount: adaptiveLearning.closedTradeCount, experienceCount: adaptiveLearning.experienceCount, legacyOnlyCount: adaptiveLearning.legacyOnlyCount, byStrategy: adaptiveLearning.byStrategy, bySymbolStrategy: adaptiveLearning.bySymbolStrategy, bySymbolFamily: adaptiveLearning.bySymbolFamily }, candidateCountsByStrategy: candidates.reduce((counts, candidate) => { const strategy = String(candidate.strategy || "UNKNOWN"); counts[strategy] = (counts[strategy] || 0) + 1; return counts; }, {}), candidateCount: candidates.length, noSetupSymbols, scanDiagnostics: scanDiagnostics.slice(-120), candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, adaptiveScore: x.adaptiveScore, adaptiveMultiplier: x.adaptiveMultiplier, learningSource: x.adaptivePreliminary?.source || null, learningMatchedSamples: x.adaptivePreliminary?.matchedSamples || 0, learningEffectiveSamples: x.adaptivePreliminary?.effectiveSamples || 0, strategyPriority: x.strategyPriority, rsi: x.rsi, cci: x.cci })) };
   for (const rejection of scanDiagnostics.slice(-30)) console.info("CIEL_ADVISOR_REJECT " + JSON.stringify(rejection));
   await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify(scanSnapshot), { expirationTtl: 86400 }).catch(() => void 0);
   console.info("CIEL_ADVISOR_SCAN " + JSON.stringify({ at: now, scanStatus: scanSnapshot.scanStatus, watchCount: scanSnapshot.watchCount, candidateCount: scanSnapshot.candidateCount, noSetupSymbols: scanSnapshot.noSetupSymbols, diagnosticCount: scanDiagnostics.length, marketBreadth: marketBreadthSummary, queuedCandidates: queuedReviewCount }));
@@ -37974,7 +38010,7 @@ var HyperliquidFeed = class {
     if (now - this.lastPositionCheckAt < PAPER_POSITION_CHECK_INTERVAL_MS) return;
     this.lastPositionCheckAt = now;
     const latestAdvisorScan = await this.env?.CIEL_STATE?.get?.("ciel:advisor:last-scan", "json").catch(() => null);
-    const marketBreadthContext = latestAdvisorScan?.marketBreadthContext || null;
+    const marketBreadthContext = latestAdvisorScan?.paperMarketBreadthContext || null;
     if (now - this.lastAdvisorManagerAt >= 60e3) {
       this.lastAdvisorManagerAt = now;
       try {
