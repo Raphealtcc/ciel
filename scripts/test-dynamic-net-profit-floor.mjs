@@ -40,6 +40,14 @@ assert.equal(broadInvalidation.action, "CLOSE");
 assert.equal(broadInvalidation.reason, "PROFIT_THESIS_INVALIDATED_EXIT");
 assert.equal(broadInvalidation.broadThesisInvalidation, true);
 
+// A target hit must not close a STRUCTURE position while its thesis remains valid.
+const targetThesisIntact = context.evaluate({ ...args, currentPrice: 97,
+  state: baseState([98.0,97.9,97.8,97.7,97.6,97.5,97.4,97.3]),
+  thesisContext: { confirmedRegimeAgainst: false, higherTimeframesAgainst: false }
+});
+assert.notEqual(targetThesisIntact.reason, "TAKE_PROFIT_TRIGGERED");
+assert.notEqual(targetThesisIntact.action, "CLOSE");
+
 const hardStop = context.evaluate({ ...args, currentPrice: 103.1,
   state: baseState([99.3,99.36,99.42,99.48,99.54,99.6,99.66,99.72]) });
 assert.equal(hardStop.action, "CLOSE");

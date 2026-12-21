@@ -12,6 +12,9 @@ assert.ok(source.includes("LIMIT_REACH_NOT_CURRENTLY_RANGE_ELIGIBLE"));
 assert.ok(source.includes("!limitReachVolatilityMode.active && limitReachRangeEligibleSymbols.has(candidateSymbol)"));
 assert.ok(source.includes('limitReachRegime.regime === "RANGE"'));
 assert.ok(source.includes("trendTransitionConfirmedAtMs = now"));
+assert.ok(source.includes("const freshGeneratedCandidateKeys = new Set(currentCandidateMap.keys())"));
+assert.ok(source.includes("explicitTransition && freshGeneratedCandidateKeys.has(candidateKey(candidate))"));
+assert.ok(source.includes("thesisAwareStructureProfile ? thesisInvalidationConfirmed"));
 assert.ok(source.includes('decision.reason === "PROFIT_THESIS_INVALIDATED_EXIT" ? "PROFIT_THESIS_INVALIDATED_EXIT"'));
 
 const start = source.indexOf("function buildStrategyReviewOrder(");

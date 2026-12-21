@@ -31683,7 +31683,14 @@ function evaluateAdaptiveMarketPosition2({
       profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed,
       localThesisInvalidation, broadThesisInvalidation, thesisInvalidationConfirmed, state: nextState };
   }
-  if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
+  const thesisAwareStructureProfile = enablePositiveThesisInvalidation === true && structureProfile;
+  if (targetHit && (limitReachProfile || scalpProfile || reversalProfile ||
+      (thesisAwareStructureProfile ? thesisInvalidationConfirmed :
+        recent.length >= 4 && !trendStillHealthy))) {
+    return { action: "CLOSE",
+      reason: thesisAwareStructureProfile ? "PROFIT_THESIS_INVALIDATED_EXIT" : "TAKE_PROFIT_TRIGGERED",
+      reverseConfirmed: thesisAwareStructureProfile, ...metrics, thesisInvalidationConfirmed, state: nextState };
+  }
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
     if (adaptiveMarketFinitePositive(extendedTarget) && extendedTarget !== target) {
@@ -35739,6 +35746,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const candidateKey = /* @__PURE__ */ __name((candidate) => String(candidate?.symbol || "").toUpperCase() + "|" + String(candidate?.strategy || "").toUpperCase() + "|" + String(candidate?.side || "").toUpperCase(), "candidateKey");
   const currentCandidateMap = /* @__PURE__ */ new Map();
   for (const candidate of candidates) currentCandidateMap.set(candidateKey(candidate), candidate);
+  const freshGeneratedCandidateKeys = new Set(currentCandidateMap.keys());
   let queuedReviewCount = 0, expiredReviewCount = 0, driftRejectedReviewCount = 0;
   for (const item of priorReviewItems) {
     const candidate = item?.candidate || item;
@@ -35847,8 +35855,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const confirmedLongTransition = candidate.chartEvidence?.trendTransitionConfirmed === true || Number(symbolReturns["15m"]) >= 0.07 && Number(symbolReturns["1h"]) >= 0.12 && Number(symbolReturns["4h"]) >= 0.22;
       const confirmedShortTransition = candidate.chartEvidence?.trendTransitionConfirmed === true || Number(symbolReturns["15m"]) <= -0.07 && Number(symbolReturns["1h"]) <= -0.12 && Number(symbolReturns["4h"]) <= -0.22;
       const confirmedTransition = side === "LONG" ? confirmedLongTransition : confirmedShortTransition;
-      if (confirmedTransition && side) {
+      const explicitTransition = candidate.trendTransitionConfirmed === true ||
+        candidate.chartEvidence?.trendTransitionConfirmed === true;
+      if (explicitTransition && freshGeneratedCandidateKeys.has(candidateKey(candidate))) {
         candidate.trendTransitionConfirmedAtMs = now;
+      }
+      if (confirmedTransition && side) {
         candidate.trendTransitionConfirmed = true;
         if (!candidate.chartEvidence || typeof candidate.chartEvidence !== "object") candidate.chartEvidence = {};
         candidate.chartEvidence.trendTransitionConfirmed = true;
