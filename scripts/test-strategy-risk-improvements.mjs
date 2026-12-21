@@ -1,23 +1,31 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-const source=await readFile("production/ciel2.worker.js","utf8");
+import vm from "node:vm";
+
+const source = await readFile(new URL("../production/ciel2.worker.js", import.meta.url), "utf8");
 assert.ok(source.includes('reason: "EXPANDED_10_SHADOW_ONLY"'));
 assert.ok(!source.includes("candidates.push(monLimitReach)"));
-assert.ok(source.includes('"1H_TREND+5M_PULLBACK+RECLAIM",\n    "5M_TREND+1M_PULLBACK+RECLAIM",\n    "LIMIT_REACH_RANGE_REVERSAL",\n    "MULTI_MARKET_LEVEL_SWEEP_RECLAIM"'));
 assert.ok(source.includes("BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE"));
 assert.ok(source.includes("lastManagementReviewAtMs"));
-assert.ok(source.includes("lastManagementReview: t.lastManagementReview || null"));
-console.log("PASS: expanded Limit Reach is shadow-only, sweep strategy is demoted, 15m conflict and review telemetry are active.");
+assert.ok(source.includes("limitReachRangeEligibleSymbols.add(sym)"));
+assert.ok(source.includes("LIMIT_REACH_NOT_CURRENTLY_RANGE_ELIGIBLE"));
+assert.ok(source.includes("!limitReachVolatilityMode.active && limitReachRangeEligibleSymbols.has(candidateSymbol)"));
+assert.ok(source.includes('limitReachRegime.regime === "RANGE"'));
+assert.ok(source.includes("trendTransitionConfirmedAtMs = now"));
+assert.ok(source.includes('decision.reason === "PROFIT_THESIS_INVALIDATED_EXIT" ? "PROFIT_THESIS_INVALIDATED_EXIT"'));
 
-import vm from "node:vm";
-const orderStart=source.indexOf("function buildStrategyReviewOrder(");
-const orderEnd=source.indexOf("__name(buildStrategyReviewOrder",orderStart);
-const orderContext=vm.createContext({});
-vm.runInContext(source.slice(orderStart,orderEnd)+";globalThis.buildOrder=buildStrategyReviewOrder;",orderContext);
-const strategies=["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","5M_TREND+1M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL"];
-const queues=new Map(strategies.map(x=>[x,[]]));
-for(const volatile of [false,true]){
- const result=orderContext.buildOrder(strategies,strategies,queues,volatile);
- assert.equal(result.at(-1),"MULTI_MARKET_LEVEL_SWEEP_RECLAIM","sweep strategy must be last in every regime");
- assert.equal(new Set(result).size,result.length,"strategy order must not duplicate a strategy");
-}
+const start = source.indexOf("function buildStrategyReviewOrder(");
+const end = source.indexOf("__name(buildStrategyReviewOrder", start);
+assert.ok(start >= 0 && end > start);
+const context = vm.createContext({});
+vm.runInContext(source.slice(start,end) + ";globalThis.buildOrder=buildStrategyReviewOrder;", context);
+const multiday = "MULTIDAY_TREND_FOLLOWING", hourly = "1H_TREND+5M_PULLBACK+RECLAIM", sweep = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
+const queues = new Map([[multiday,[{}]],[hourly,[{}]],[sweep,[{}]]]);
+const now = 1_800_000_000_000;
+assert.equal(context.buildOrder([hourly,multiday],[],queues,false,now)[0],hourly);
+queues.get(hourly)[0].trendTransitionConfirmedAtMs = now;
+const transitioned = context.buildOrder([hourly,multiday],[],queues,false,now);
+assert.equal(transitioned[0],multiday);
+assert.equal(transitioned.at(-1),sweep);
+assert.equal(new Set(transitioned).size,transitioned.length);
+console.log("PASS: thesis close reason is persisted, Limit Reach range gate, and fresh Multiday priority without sweep reactivation.");

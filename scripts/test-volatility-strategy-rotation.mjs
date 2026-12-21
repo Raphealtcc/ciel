@@ -1,57 +1,57 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const source = await readFile("production/ciel2.worker.js", "utf8");
-
+const source = await readFile(new URL("../production/ciel2.worker.js", import.meta.url), "utf8");
 function extractFunction(name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Missing function: ${name}`);
-  const end = source.indexOf(`\n__name(${name},`, start);
+  const end = source.indexOf("__name(" + name + ",", start);
   assert.notEqual(end, -1, `Missing end marker: ${name}`);
   return source.slice(start, end);
 }
-
 const classify = new Function(extractFunction("classifyLimitReachVolatility") + "; return classifyLimitReachVolatility;")();
 const resolve = new Function(extractFunction("resolveLimitReachVolatilityMode") + "; return resolveLimitReachVolatilityMode;")();
-const order = new Function(extractFunction("buildStrategyReviewOrder") + "; return buildStrategyReviewOrder;")();
+const buildOrder = new Function(extractFunction("buildStrategyReviewOrder") + "; return buildStrategyReviewOrder;")();
 
-const calm = Array.from({length:18},(_,i)=>0.75+(i%5)*0.08);
-const volatile = Array.from({length:18},(_,i)=>1.55+(i%5)*0.12);
-const mixed = Array.from({length:18},(_,i)=>i<8?1.7:1.0);
-assert.equal(classify(calm).volatile,false);
-assert.equal(classify(volatile).volatile,true);
-assert.equal(classify(volatile).sampleCount,18);
-assert.equal(classify(mixed).volatile,false);
-assert.equal(classify([1.8,1.9,1.7]).ready,false);
+const calm = Array.from({length:18}, (_,i) => 0.75 + (i%5)*0.08);
+const volatile = Array.from({length:18}, (_,i) => 1.55 + (i%5)*0.12);
+const mixed = Array.from({length:18}, (_,i) => i<8 ? 1.7 : 1.0);
+assert.equal(classify(calm).volatile, false);
+assert.equal(classify(volatile).volatile, true);
+assert.equal(classify(volatile).sampleCount, 18);
+assert.equal(classify(mixed).volatile, false);
+assert.equal(classify([1.8,1.9,1.7]).ready, false);
 
-const now=1_800_000_000_000;
-const activated=resolve(classify(volatile),null,now);
-assert.equal(activated.active,true);
-assert.equal(activated.activeUntilMs,now+30*60*1000);
-assert.equal(resolve(classify(calm),activated,now+5*60*1000).active,true,
-  "volatile mode holds for its cooldown after the expansion signal fades");
-assert.equal(resolve(classify(calm),activated,now+31*60*1000).active,false);
-assert.equal(resolve(classify([1.8]),activated,now+5*60*1000).active,true,
-  "temporary missing volatility samples must not instantly re-enable Limit Reach");
+const now = 1_800_000_000_000;
+const activated = resolve(classify(volatile), null, now);
+assert.equal(activated.active, true);
+assert.equal(activated.activeUntilMs, now + 30*60*1000);
+assert.equal(resolve(classify(calm), activated, now + 5*60*1000).active, true);
+assert.equal(resolve(classify(calm), activated, now + 31*60*1000).active, false);
+assert.equal(resolve(classify([1.8]), activated, now + 5*60*1000).active, true);
 
-const primary=["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];
-const secondary=["5M_TREND_CONTINUATION+BREAKOUT_RETEST"];
-const queues=new Map([...primary,...secondary].map(k=>[k,[]]));
-const normalOrder=order(["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","MULTI_MARKET_LEVEL_SWEEP_RECLAIM"],secondary,queues,false);
-assert.deepEqual(normalOrder.slice(0,3),["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","MULTI_MARKET_LEVEL_SWEEP_RECLAIM"],
-  "normal regime follows the rotating primary order, not a Limit Reach override");
-const volatileOrder=order(primary.slice().reverse(),secondary,queues,true);
-assert.deepEqual(volatileOrder.slice(0,3),["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","5M_TREND+1M_PULLBACK+RECLAIM"],
-  "volatile regime gives multi-market sweeps and 1h trend first review slots");
-assert.ok(volatileOrder.includes("LIMIT_REACH_RANGE_REVERSAL"),
-  "Limit Reach remains in the strategy catalog but its candidate generation is separately suspended in volatility");
+const MULTIDAY = "MULTIDAY_TREND_FOLLOWING";
+const ONE_HOUR = "1H_TREND+5M_PULLBACK+RECLAIM";
+const LIMIT = "LIMIT_REACH_RANGE_REVERSAL";
+const SWEEP = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
+const queues = new Map([[MULTIDAY,[{strategy:MULTIDAY}]],[ONE_HOUR,[{strategy:ONE_HOUR}]],[LIMIT,[{strategy:LIMIT}]],[SWEEP,[{strategy:SWEEP}]]]);
+const normal = buildOrder([ONE_HOUR,MULTIDAY], [], queues, false, now);
+assert.equal(normal[0], ONE_HOUR);
+assert.equal(normal.at(-1), SWEEP);
+queues.get(ONE_HOUR)[0].trendTransitionConfirmedAtMs = now;
+const transition = buildOrder([ONE_HOUR,MULTIDAY], [], queues, false, now);
+assert.equal(transition[0], MULTIDAY);
+assert.equal(transition.at(-1), SWEEP);
+const stale = buildOrder([ONE_HOUR,MULTIDAY], [], queues, false, now + 6*60*1000);
+assert.equal(stale[0], ONE_HOUR);
+const volatileOrder = buildOrder([ONE_HOUR,MULTIDAY], [], queues, true, now + 6*60*1000);
+assert.equal(volatileOrder[0], MULTIDAY);
+assert.equal(volatileOrder.at(-1), SWEEP);
 
+assert.ok(source.includes("limitReachRangeEligibleSymbols.add(sym)"));
+assert.ok(source.includes('limitReachRegime.regime === "RANGE"'));
+assert.ok(source.includes("!limitReachVolatilityMode.active && limitReachRangeEligibleSymbols.has(candidateSymbol)"));
+assert.ok(source.includes("LIMIT_REACH_NOT_CURRENTLY_RANGE_ELIGIBLE"));
 assert.ok(source.includes("LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY"));
-assert.ok(source.includes("measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now)"));
 assert.ok(!source.includes("limitReachFirst"));
-assert.ok(!source.includes("preferredLimitReach"));
-assert.ok(!source.includes("SUPPRESSED_BY_LIMIT_REACH_DIRECTION_LOCK"));
-assert.ok(source.includes("group.filter(candidate=>candidate!==preferredExpansion)"),
-  "same-symbol ranking must include Limit Reach in the same confidence/adaptive-score comparison");
-
-console.log("PASS: CIEL volatility regime suspends Limit Reach; multi-market sweep and 1h trend lead volatile-mode review; normal strategy rotation has no Limit Reach priority.");
+console.log("PASS: volatility classifier, timestamped Multiday priority, preserved rotation, and guarded Limit Reach eligibility.");
