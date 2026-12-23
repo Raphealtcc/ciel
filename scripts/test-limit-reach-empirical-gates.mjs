@@ -8,7 +8,7 @@ assert.ok(source.includes("LIMIT_REACH_REQUIRES_STABLE_GLOBAL_REGIME"));
 assert.ok(source.includes("MULTIDAY_DISABLED_DURING_STABLE_REGIME"));
 assert.ok(source.includes("FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED"));
 
-const helperAliases = [...new Set([...source.matchAll(/\\b__name\\d*\\b/g)].map((match) => match[0]))];
+const helperAliases = [...new Set([...source.matchAll(/\b__name\d*\b/g)].map((match) => match[0]))];
 const noName = (target) => target;
 function extractBetween(startText, endText) {
   const start = source.indexOf(startText);
@@ -19,7 +19,7 @@ function extractBetween(startText, endText) {
 }
 function loadHelper(startText, endText, name) {
   const body = extractBetween(startText, endText);
-  return new Function(...helperAliases, body + "\\nreturn " + name + ";")(...helperAliases.map(() => noName));
+  return new Function(...helperAliases, body + "\nreturn " + name + ";")(...helperAliases.map(() => noName));
 }
 
 const classifyMarketRegime = loadHelper(
@@ -32,7 +32,7 @@ const classifyLimitReachEntryRegime = loadHelper(
   "function classifyLimitReachEntryRegime(", "function analyzeLimitReach(", "classifyLimitReachEntryRegime"
 );
 const limitReachEmpiricalGate = loadHelper(
-  "function limitReachEmpiricalGate(", "\\n\\nfunction evaluateSignalQuality(", "limitReachEmpiricalGate"
+  "function limitReachEmpiricalGate(", "\n\nfunction evaluateSignalQuality(", "limitReachEmpiricalGate"
 );
 const selectLimitReachCandidate = loadHelper(
   "function selectLimitReachCandidate(", "__name(selectLimitReachCandidate,", "selectLimitReachCandidate"
@@ -89,7 +89,7 @@ const mixed = classifyMarketRegime({
 assert.equal(stable.state, "STABLE");
 assert.equal(bullish.state, "BULLISH");
 assert.equal(bearish.state, "BEARISH");
-assert.equal(mixed.state, "MIXED", "conflicting market timeframes must not be mislabelled as bullish");
+assert.equal(mixed.state, "MIXED", "conflicting market timeframes must not be labelled bullish");
 assert.equal(classifyMarketRegime({
   breadthRegime: { direction: "MIXED" }, multiTimeframeComparison: mixedFrames,
   multiDayTrendBySymbol: dailyMixed, volatilitySnapshot: { ready: false, volatile: false },
