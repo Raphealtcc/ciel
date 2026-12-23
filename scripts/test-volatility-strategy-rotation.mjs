@@ -36,13 +36,17 @@ assert.equal(resolve(classify([1.8]),activated,now+5*60*1000).active,true,
 
 const primary=["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];
 const secondary=["5M_TREND_CONTINUATION+BREAKOUT_RETEST"];
-const queues=new Map([...primary,...secondary].map(k=>[k,[]]));
+const queues=new Map([...primary,"MULTIDAY_TREND_FOLLOWING",...secondary].map(k=>[k,[]]));
 const normalOrder=order(["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","MULTI_MARKET_LEVEL_SWEEP_RECLAIM"],secondary,queues,false);
-assert.deepEqual(normalOrder.slice(0,3),["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","MULTI_MARKET_LEVEL_SWEEP_RECLAIM"],
-  "normal regime follows the rotating primary order, not a Limit Reach override");
+assert.deepEqual(normalOrder.slice(0,3),["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND_CONTINUATION+BREAKOUT_RETEST"],
+  "stable/normal mode reviews qualified hourly and Limit Reach candidates before secondary continuation");
+assert.equal(normalOrder.at(-1),"MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
+  "the loss-making level-sweep strategy remains last");
 const volatileOrder=order(primary.slice().reverse(),secondary,queues,true);
-assert.deepEqual(volatileOrder.slice(0,3),["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","5M_TREND+1M_PULLBACK+RECLAIM"],
-  "volatile regime gives multi-market sweeps and 1h trend first review slots");
+assert.deepEqual(volatileOrder.slice(0,3),["MULTIDAY_TREND_FOLLOWING","5M_TREND+1M_PULLBACK+RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM"],
+  "volatile directional mode prioritizes Multiday, then momentum, then hourly setups");
+assert.equal(volatileOrder.at(-1),"MULTI_MARKET_LEVEL_SWEEP_RECLAIM",
+  "the loss-making level-sweep strategy remains last");
 assert.ok(volatileOrder.includes("LIMIT_REACH_RANGE_REVERSAL"),
   "Limit Reach remains in the strategy catalog but its candidate generation is separately suspended in volatility");
 
@@ -54,4 +58,4 @@ assert.ok(!source.includes("SUPPRESSED_BY_LIMIT_REACH_DIRECTION_LOCK"));
 assert.ok(source.includes("group.filter(candidate=>candidate!==preferredExpansion)"),
   "same-symbol ranking must include Limit Reach in the same confidence/adaptive-score comparison");
 
-console.log("PASS: CIEL volatility regime suspends Limit Reach; multi-market sweep and 1h trend lead volatile-mode review; normal strategy rotation has no Limit Reach priority.");
+console.log("PASS: CIEL volatility routing prioritizes Multiday in directional regimes, Limit Reach plus hourly setups in normal conditions, and keeps level sweeps last.");
