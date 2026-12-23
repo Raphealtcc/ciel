@@ -30704,7 +30704,7 @@ function classifyMarketRegime(points, r5, r15, r60, e20, e50) {
     highTouchAgeMinutes: lastHighAt ? (latest.t - lastHighAt) / 6e4 : null
   };
 }
-__name(classifyMarketRegime, "classifyMarketRegime");
+__name(classifyGlobalMarketRegime, "classifyGlobalMarketRegime");
 __name2(classifyMarketRegime, "classifyMarketRegime");
 __name22(classifyMarketRegime, "classifyMarketRegime");
 function analyse(symbol, rows, now = Date.now(), diagnostics = null) {
@@ -35112,7 +35112,7 @@ function classifyBroadDirectionalRegime(breadth = {}) {
 __name(classifyBroadDirectionalRegime, "classifyBroadDirectionalRegime");
 
 /* CIEL_MARKET_REGIME_ROUTER_V1 */
-function classifyMarketRegime({
+function classifyGlobalMarketRegime({
   breadthRegime = {}, multiTimeframeComparison = {}, multiDayTrendBySymbol = new Map(),
   volatilitySnapshot = {}, expectedMarketCount = 0, now = Date.now()
 } = {}) {
@@ -35687,7 +35687,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const marketVolatilitySnapshot = measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now);
   const priorVolatilityMode = await env.CIEL_STATE.get("ciel:market-volatility:limit-reach:v1", "json").catch(() => null);
   const limitReachVolatilityMode = resolveLimitReachVolatilityMode(marketVolatilitySnapshot, priorVolatilityMode, now);
-  const marketRegime = classifyMarketRegime({
+  const marketRegime = classifyGlobalMarketRegime({
     breadthRegime: broadMarketRegime, multiTimeframeComparison, multiDayTrendBySymbol,
     volatilitySnapshot: marketVolatilitySnapshot, expectedMarketCount: trendEntrySymbols.length, now
   });
