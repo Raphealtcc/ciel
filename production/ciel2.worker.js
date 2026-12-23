@@ -12883,7 +12883,7 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
       entryTimeframe: useOneMinute ? "1m" : "5m"
     });
   }
-  const rejectionBuffer = Math.max(entryAtr * 0.08, currentPrice * 1e-4);
+  const rejectionBuffer = Math.max(entryAtr * 0.08, currentPrice * 1e-4); /* CIEL_LIMIT_REACH_FRESH_REJECTION_V1 */
   const recentEntryCandles = entryCandles.slice(-3);
   const detectedEdgeRejection = side === "LONG" ? [...recentEntryCandles].reverse().find((c) => c.low <= support.upper + rejectionBuffer && c.close > support.upper + rejectionBuffer && c.close > c.open) : [...recentEntryCandles].reverse().find((c) => c.high >= resistance.lower - rejectionBuffer && c.close < resistance.lower - rejectionBuffer && c.close < c.open);
   const detectedRejectionAgeMs = detectedEdgeRejection ? Number(now) - Number(detectedEdgeRejection.closeAt) : Infinity;
@@ -12895,6 +12895,7 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
   const rejectionFreshAndNotChased = rejectionValidationStatus === "CONFIRMED";
   const edgeRejection = rejectionFreshAndNotChased ? detectedEdgeRejection : null;
   const edgeRejectionConfirmed = Boolean(edgeRejection);
+  /* CIEL_LIMIT_REACH_OPTIONAL_FRESH_REJECTION_V1 */
   const signalZone = side === "SHORT" ? resistance : support;
   const opposingZone = side === "SHORT" ? support : resistance;
   const entry = currentPrice;
@@ -34170,7 +34171,7 @@ async function recordLimitReachLearningEvent(env, event, source, now) {
   const targetPct = Number(event.initialTargetPct ?? event.initial_target_pct ?? (derivedInitialTargetPct > 0 ? derivedInitialTargetPct : features.targetPct ?? event.target_pct ?? event.targetPct));
   if (!(stopPct > 0 && targetPct > 0 && closedAt > createdAt)) return false;
   const rationale = String(event.rationale || event.reason || "");
-  ;
+  /* CIEL_LIMIT_REACH_INITIAL_RISK_PNL_V1 */;
   const parsed = rationale.match(/(?:at|range position)\s+([0-9]+(?:\.[0-9]+)?)%/i), rangePosition = Number(features.rangePositionPct ?? (parsed ? parsed[1] : NaN)), rangeBottom = Number(features.rangeBottom) > 0 ? Number(features.rangeBottom) : null, rangePeak = Number(features.rangePeak) > 0 ? Number(features.rangePeak) : null, holdMinutes = Number(event.holdMinutes) || (source === "SHADOW" ? limitReachLearningHoldMinutes(symbol) : Math.max(1, Math.round((closedAt - createdAt) / 6e4)));
   const horizonEnd = source === "SHADOW" ? createdAt + holdMinutes * 6e4 : closedAt;
   const q = await env.DB.prepare("SELECT ts_ms,mid_price FROM market_samples WHERE symbol=? AND ts_ms>=? AND ts_ms<=? ORDER BY ts_ms ASC LIMIT 1500").bind(symbol, createdAt, horizonEnd).all();
