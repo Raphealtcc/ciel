@@ -34865,41 +34865,75 @@ function analyzeMultiTimeframeMomentumContinuation(symbol, oneMinuteRows, fiveMi
 function evaluateBroadMarketPositionBias({ side, symbol, entryPrice, currentPrice, adaptive = {}, context = null, now = Date.now() } = {}) {
   const positionSide = String(side || "").toUpperCase();
   if (!["LONG", "SHORT"].includes(positionSide) || !context || !Number.isFinite(Number(context.at)) || now - Number(context.at) < -15000 || now - Number(context.at) > 180000) return null;
-  const breadth = context.marketBreadth || {}, regime = context.regime || {};
-  const symbolKey=String(symbol || "").toUpperCase();
+  const breadth = context.marketBreadth || {}, legacyRegime = context.regime || {};
+  const marketRegime = context.marketRegime || null;
+  const globalState = String(marketRegime?.state || "").toUpperCase();
+  const globalDirection = String(marketRegime?.direction || "").toUpperCase();
+  const hasGlobalRegime = ["BULLISH", "BEARISH", "STABLE", "MIXED"].includes(globalState);
+  const symbolKey = String(symbol || "").toUpperCase();
   const peer = breadth.bySymbol?.[symbolKey] || null;
-  const symbolReturns=breadth.multiTimeframeComparison?.bySymbol?.[symbolKey]?.returns||{};
-  const structuralAgainst=positionSide==="LONG"?Number(symbolReturns["1h"])<=-0.12&&Number(symbolReturns["4h"])<=-0.22:Number(symbolReturns["1h"])>=0.12&&Number(symbolReturns["4h"])>=0.22;
+  const symbolReturns = breadth.multiTimeframeComparison?.bySymbol?.[symbolKey]?.returns || {};
+  const structuralAgainst = positionSide === "LONG"
+    ? Number(symbolReturns["1h"]) <= -0.12 && Number(symbolReturns["4h"]) <= -0.22
+    : Number(symbolReturns["1h"]) >= 0.12 && Number(symbolReturns["4h"]) >= 0.22;
   const opposite = positionSide === "LONG" ? "SHORT" : "LONG";
   const entry = Number(entryPrice), current = Number(currentPrice);
   if (!(entry > 0 && current > 0)) return null;
   const favourablePct = (positionSide === "LONG" ? 1 : -1) * (current / entry - 1) * 100;
-  const oneMinute = regime.oneMinute || {};
-  const fifteenMinuteConflict = regime.fifteenMinuteConflict === true;
-  const strongConflictEvidence = favourablePct <= -0.20 && Number(adaptive.closeScore || 0) >= 3 &&
+  const oneMinute = legacyRegime.oneMinute || {};
+  const fifteenMinuteConflict = legacyRegime.fifteenMinuteConflict === true;
+  const closeScore = Number(adaptive.closeScore || 0);
+  const globalAgainst = hasGlobalRegime &&
+    ((globalState === "BULLISH" || globalState === "BEARISH") && globalDirection === opposite);
+  const globalSupports = hasGlobalRegime &&
+    ((globalState === "BULLISH" || globalState === "BEARISH") && globalDirection === positionSide);
+  const strongConflictEvidence = favourablePct <= -0.20 && closeScore >= 3 &&
     peer?.oneMinuteDirection === opposite && peer?.direction === opposite;
+  // With a full global regime present, do not let a transient fast-breadth
+  // label override stable/mixed 1h-4h context. Confirmed contrary regime plus
+  // a locally weakening position is the thesis invalidation signal.
   const confirmedAgainst = adaptive?.trailProfile === "STRUCTURE"
-    ? structuralAgainst && favourablePct <= 0 && Number(adaptive.closeScore || 0) >= 2
-    : regime.confirmed === true && String(regime.direction || "") === opposite && favourablePct <= 0 && (!fifteenMinuteConflict || strongConflictEvidence);
-  const earlyAgainst = adaptive?.trailProfile !== "STRUCTURE" && regime.earlyConfirmed === true && String(regime.earlyDirection || "") === opposite &&
+    ? (structuralAgainst || globalAgainst) && favourablePct <= 0 && closeScore >= 2
+    : hasGlobalRegime
+      ? globalAgainst && favourablePct <= 0 && closeScore >= 2
+      : legacyRegime.confirmed === true && String(legacyRegime.direction || "") === opposite &&
+        favourablePct <= 0 && (!fifteenMinuteConflict || strongConflictEvidence);
+  const earlyAgainst = !hasGlobalRegime && adaptive?.trailProfile !== "STRUCTURE" &&
+    legacyRegime.earlyConfirmed === true && String(legacyRegime.earlyDirection || "") === opposite &&
     peer?.oneMinuteDirection === opposite && peer?.direction === opposite && favourablePct <= -0.12 &&
-    Number(adaptive.closeScore || 0) >= 2 && (!fifteenMinuteConflict || strongConflictEvidence);
+    closeScore >= 2 && (!fifteenMinuteConflict || strongConflictEvidence);
   const adverseCloseReasons = ["ADAPTIVE_ADVERSE_CUT","ADAPTIVE_EARLY_ADVERSE_CUT","LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT","SCALP_CONTINUATION_FAILED","NEGATIVE_COUNTERFACTUAL_FAILED_TRADE"];
   const adverseClosePending = ["CLOSE","MARKET_CLOSE"].includes(String(adaptive.action || "").toUpperCase()) &&
     adverseCloseReasons.includes(String(adaptive.reason || "").toUpperCase());
-  if (fifteenMinuteConflict && regime.confirmed === true && String(regime.direction || "") === opposite &&
-      favourablePct <= 0 && !strongConflictEvidence && adverseClosePending) {
+  if (!hasGlobalRegime && fifteenMinuteConflict && legacyRegime.confirmed === true &&
+      String(legacyRegime.direction || "") === opposite && favourablePct <= 0 &&
+      !strongConflictEvidence && adverseClosePending) {
     return { action: "HOLD", reason: "BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE",
-      direction: opposite, fifteenMinuteDirection: regime.fifteenMinute?.direction || null,
-      breadthPct: Number(regime.fastBreadthPct) || 0, favourablePct, closeScore: Number(adaptive.closeScore) || 0 };
+      direction: opposite, fifteenMinuteDirection: legacyRegime.fifteenMinute?.direction || null,
+      breadthPct: Number(legacyRegime.fastBreadthPct) || 0, favourablePct, closeScore };
   }
-  if (confirmedAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
-  if (earlyAgainst) return { action: "CLOSE", reason: "BROAD_MARKET_EARLY_REVERSAL_EXIT", direction: opposite, breadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
-  const broadSupports = regime.confirmed === true && String(regime.direction || "") === positionSide &&
-    String(oneMinute.direction || "") === positionSide && peer?.oneMinuteDirection === positionSide;
+  if (confirmedAgainst) return {
+    action: "CLOSE", reason: "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", direction: opposite,
+    marketRegimeState: hasGlobalRegime ? globalState : null,
+    breadthPct: Number(legacyRegime.fastBreadthPct) || 0,
+    oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct
+  };
+  if (earlyAgainst) return {
+    action: "CLOSE", reason: "BROAD_MARKET_EARLY_REVERSAL_EXIT", direction: opposite,
+    breadthPct: Number(oneMinute.breadthPct) || 0, favourablePct
+  };
+  const broadSupports = hasGlobalRegime
+    ? globalSupports && peer?.oneMinuteDirection === positionSide && peer?.direction === positionSide
+    : legacyRegime.confirmed === true && String(legacyRegime.direction || "") === positionSide &&
+      String(oneMinute.direction || "") === positionSide && peer?.oneMinuteDirection === positionSide;
   const reversibleExit = ["ADAPTIVE_ADVERSE_CUT", "ADAPTIVE_PROFIT_REVERSAL", "CONFIRMED_PROFIT_REVERSAL_EXIT", "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT"].includes(String(adaptive.reason || ""));
   if (broadSupports && reversibleExit && (adaptive.action === "MARKET_CLOSE" || adaptive.action === "CLOSE") && favourablePct >= -0.02) {
-    return { action: "HOLD", reason: "BROAD_MARKET_SUPPORTS_POSITION", direction: positionSide, breadthPct: Number(regime.fastBreadthPct) || 0, oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct };
+    return {
+      action: "HOLD", reason: "BROAD_MARKET_SUPPORTS_POSITION", direction: positionSide,
+      marketRegimeState: hasGlobalRegime ? globalState : null,
+      breadthPct: Number(legacyRegime.fastBreadthPct) || 0,
+      oneMinuteBreadthPct: Number(oneMinute.breadthPct) || 0, favourablePct
+    };
   }
   return null;
 }
@@ -35884,7 +35918,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       marketBreadth: { direction: marketBreadth.direction, breadthPct: marketBreadth.breadthPct,
         marketCount: marketBreadth.marketCount, bySymbol: marketBreadth.bySymbol,
         multiTimeframeComparison: multiTimeframeComparison.summary },
-      regime: broadMarketRegime
+      regime: broadMarketRegime,
+      marketRegime
     },
     watchCount: symbols.length, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size,
     candidates: candidates.map((x) => ({
