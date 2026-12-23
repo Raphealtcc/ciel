@@ -28,6 +28,9 @@ const classifyMarketRegime = loadHelper(
 const marketRegimeStrategyDecision = loadHelper(
   "function marketRegimeStrategyDecision(", "function shouldVetoAgainstBroadRegime(", "marketRegimeStrategyDecision"
 );
+const evaluateBroadMarketPositionBias = loadHelper(
+  "function evaluateBroadMarketPositionBias(", "function buildContinuousMarketBreadth(", "evaluateBroadMarketPositionBias"
+);
 const classifyLimitReachEntryRegime = loadHelper(
   "function classifyLimitReachEntryRegime(", "function analyzeLimitReach(", "classifyLimitReachEntryRegime"
 );
@@ -105,6 +108,39 @@ assert.equal(marketRegimeStrategyDecision("MULTIDAY_TREND_FOLLOWING", "SHORT", b
 assert.equal(marketRegimeStrategyDecision("LIMIT_REACH_RANGE_REVERSAL", "LONG", bullish).allowed, false);
 assert.equal(marketRegimeStrategyDecision("MULTIDAY_TREND_FOLLOWING", "SHORT", bearish).allowed, true);
 assert.equal(marketRegimeStrategyDecision("MULTIDAY_TREND_FOLLOWING", "LONG", mixed).allowed, false);
+
+// The position supervisor now consumes the same global regime as entry routing.
+const staleFastBearishContext = {
+  at: now,
+  marketBreadth: { bySymbol: { BTC: { oneMinuteDirection: "SHORT", direction: "SHORT" } } },
+  regime: { confirmed: true, direction: "SHORT", earlyConfirmed: true, earlyDirection: "SHORT",
+    oneMinute: { direction: "SHORT", breadthPct: 90 }, fifteenMinuteConflict: false },
+  marketRegime: stable
+};
+assert.equal(evaluateBroadMarketPositionBias({
+  side: "LONG", symbol: "BTC", entryPrice: 100, currentPrice: 99.8,
+  adaptive: { trailProfile: "DEFAULT", action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", closeScore: 3 },
+  context: staleFastBearishContext, now
+}), null, "stable global conditions must suppress a conflicting legacy fast-breadth label");
+const confirmedBearishExit = evaluateBroadMarketPositionBias({
+  side: "LONG", symbol: "BTC", entryPrice: 100, currentPrice: 99.7,
+  adaptive: { trailProfile: "STRUCTURE", action: "HOLD", reason: "ADVERSE_MARKET_WATCH", closeScore: 2 },
+  context: { at: now, marketBreadth: {}, regime: {}, marketRegime: bearish }, now
+});
+assert.equal(confirmedBearishExit.action, "CLOSE");
+assert.equal(confirmedBearishExit.reason, "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT");
+const alignedBullishHold = evaluateBroadMarketPositionBias({
+  side: "LONG", symbol: "BTC", entryPrice: 100, currentPrice: 101,
+  adaptive: { trailProfile: "STRUCTURE", action: "CLOSE", reason: "ADAPTIVE_PROFIT_REVERSAL", closeScore: 4 },
+  context: {
+    at: now,
+    marketBreadth: { bySymbol: { BTC: { oneMinuteDirection: "LONG", direction: "LONG" } } },
+    regime: {},
+    marketRegime: bullish
+  }, now
+});
+assert.equal(alignedBullishHold.action, "HOLD");
+assert.equal(alignedBullishHold.reason, "BROAD_MARKET_SUPPORTS_POSITION");
 
 const flat = Array.from({ length: 240 }, (_, index) => 100 + Math.sin(index * Math.PI * 2 / 40) * 0.5);
 const uptrend = Array.from({ length: 240 }, (_, index) => 100 + index * 0.025);
