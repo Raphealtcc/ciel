@@ -22,8 +22,8 @@ function loadHelper(startText, endText, name) {
   return new Function(...helperAliases, body + "\nreturn " + name + ";")(...helperAliases.map(() => noName));
 }
 
-const classifyMarketRegime = loadHelper(
-  "function classifyMarketRegime(", "function marketRegimeStrategyDecision(", "classifyMarketRegime"
+const classifyGlobalMarketRegime = loadHelper(
+  "function classifyGlobalMarketRegime(", "function marketRegimeStrategyDecision(", "classifyGlobalMarketRegime"
 );
 const marketRegimeStrategyDecision = loadHelper(
   "function marketRegimeStrategyDecision(", "function shouldVetoAgainstBroadRegime(", "marketRegimeStrategyDecision"
@@ -56,7 +56,7 @@ const dailyMixed = new Map(Array.from({ length: 18 }, (_, index) => [
 const dailyDirectional = (direction) => new Map(Array.from({ length: 18 }, (_, index) => [
   "S" + index, { direction, strength: 0.7, availableHorizons: 7 },
 ]));
-const directionalRegime = (direction) => classifyMarketRegime({
+const directionalRegime = (direction) => classifyGlobalMarketRegime({
   breadthRegime: { direction, confirmed: true, earlyConfirmed: false },
   multiTimeframeComparison: {
     trendDirection: direction,
@@ -70,7 +70,7 @@ const directionalRegime = (direction) => classifyMarketRegime({
   now,
 });
 
-const stable = classifyMarketRegime({
+const stable = classifyGlobalMarketRegime({
   breadthRegime: { direction: "MIXED", confirmed: false, earlyConfirmed: false },
   multiTimeframeComparison: mixedFrames,
   multiDayTrendBySymbol: dailyMixed,
@@ -80,7 +80,7 @@ const stable = classifyMarketRegime({
 });
 const bullish = directionalRegime("LONG");
 const bearish = directionalRegime("SHORT");
-const mixed = classifyMarketRegime({
+const mixed = classifyGlobalMarketRegime({
   breadthRegime: { direction: "LONG", confirmed: true, earlyConfirmed: false },
   multiTimeframeComparison: mixedFrames,
   multiDayTrendBySymbol: dailyMixed,
@@ -93,7 +93,7 @@ assert.equal(stable.state, "STABLE");
 assert.equal(bullish.state, "BULLISH");
 assert.equal(bearish.state, "BEARISH");
 assert.equal(mixed.state, "MIXED", "conflicting market timeframes must not be labelled bullish");
-assert.equal(classifyMarketRegime({
+assert.equal(classifyGlobalMarketRegime({
   breadthRegime: { direction: "MIXED" }, multiTimeframeComparison: mixedFrames,
   multiDayTrendBySymbol: dailyMixed, volatilitySnapshot: { ready: false, volatile: false },
   expectedMarketCount: 18, now,
