@@ -11,7 +11,7 @@ assert.ok(source.includes("reconnectFailures = 0") && source.includes("nextRecon
 assert.ok(source.includes("Math.min(300e3, 15e3 * (2 ** exponent))"), "backoff must grow exponentially and cap at five minutes");
 assert.ok(source.includes("if (now < Number(this.nextReconnectAt || 0)) return;"), "connection attempts must respect persisted backoff");
 assert.ok(source.includes("this.connected ? HEARTBEAT_INTERVAL_MS : 60e3"), "idle disconnected feed alarms must be one minute");
-assert.ok(source.includes("delay = POSITION_CHECK_INTERVAL_MS"), "active-position checks must retain their faster cadence");
+assert.ok(source.includes("delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS)"), "active paper-position checks must retain their 15-second cadence");
 assert.ok(source.includes("void this.deferReconnect(this.lastError)"), "socket failures must use shared backoff");
 assert.ok(source.includes("for (let offset = 0; offset < missingBooks.length; offset += 1)"), "REST book requests must be serialized");
 assert.ok(source.includes("missingBooks.slice(offset, offset + 1)"), "only one REST book request may be in flight");
