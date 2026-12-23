@@ -55,7 +55,9 @@ assert.ok(source.includes("measureMarketAtrExpansion(coreScalpData, trendEntrySy
 assert.ok(!source.includes("limitReachFirst"));
 assert.ok(!source.includes("preferredLimitReach"));
 assert.ok(!source.includes("SUPPRESSED_BY_LIMIT_REACH_DIRECTION_LOCK"));
-assert.ok(source.includes("group.filter(candidate=>candidate!==preferredExpansion)"),
-  "same-symbol ranking must include Limit Reach in the same confidence/adaptive-score comparison");
+assert.ok(source.includes("const ranked = eligibleGroup.slice().sort((a, b) => {"),
+  "same-symbol ranking must compare all eligible strategies before selection");
+assert.ok(source.includes("(candidate === preferredExpansion ? 0.015 : 0)"),
+  "a confirmed expansion may only receive a small tie-break, not override ranking");
 
 console.log("PASS: CIEL volatility routing prioritizes Multiday in directional regimes, Limit Reach plus hourly setups in normal conditions, and keeps level sweeps last.");
