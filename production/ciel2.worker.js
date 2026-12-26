@@ -35306,11 +35306,13 @@ function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTren
     return Number(item?.availableHorizons) >= 5 && Number.isFinite(Number(item?.latestCloseAt)) && age >= -15e3 && age <= 48 * 60 * 60e3;
   });
   const minimumDailyCoverage = Math.max(6, Math.ceil(expectedCount * 0.3));
-  if (dailyRows.length < minimumDailyCoverage) return mixed("ENTRY_REGIME_DAILY_CONTEXT_INCOMPLETE", { dailyContextCount: dailyRows.length, minimumDailyCoverage });
+  const dailyContextReady = dailyRows.length >= minimumDailyCoverage;
   const dailyLong = dailyRows.filter((item) => String(item.direction || "").toUpperCase() === "LONG").length;
   const dailyShort = dailyRows.filter((item) => String(item.direction || "").toUpperCase() === "SHORT").length;
   const dailyConsensusMinimum = Math.max(3, Math.ceil(dailyRows.length * 0.6));
-  const dailyDirection = dailyLong >= dailyConsensusMinimum ? "LONG" : dailyShort >= dailyConsensusMinimum ? "SHORT" : "MIXED";
+  const dailyDirection = dailyContextReady
+    ? dailyLong >= dailyConsensusMinimum ? "LONG" : dailyShort >= dailyConsensusMinimum ? "SHORT" : "MIXED"
+    : "UNAVAILABLE";
   const breadthDirection = String(breadth?.direction || "").toUpperCase();
   const broadDirection = String(broadRegime?.direction || "").toUpperCase();
   const frameDirection = (key) => String(timeframeData[key]?.direction || "MIXED").toUpperCase();
@@ -35357,9 +35359,9 @@ function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTren
       medianAtrExpansionRatio: Number(volatilitySnapshot.medianAtrExpansionRatio),
       timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) };
   }
-  return mixed("ENTRY_REGIME_DIRECTION_OR_STABILITY_NOT_CONFIRMED", { expectedCount, breadthDirection, broadDirection,
-    dailyContextCount: dailyRows.length, dailyDirection,
-    timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) });
+  return mixed(dailyContextReady ? "ENTRY_REGIME_DIRECTION_OR_STABILITY_NOT_CONFIRMED" : "ENTRY_REGIME_DAILY_CONTEXT_INCOMPLETE",
+    { expectedCount, breadthDirection, broadDirection, dailyContextCount: dailyRows.length, minimumDailyCoverage, dailyDirection,
+      timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) });
 }
 __name(classifyEntryMarketRegime, "classifyEntryMarketRegime");
 
