@@ -18,7 +18,8 @@ assert.ok(source.includes("if (originalStopHit)"), "original hard stop must rema
 
 // New proposals and paper entries must be thesis-led. Other detectors remain in
 // diagnostics/shadow processing but cannot enter the actionable queue.
-assert.ok(source.includes('new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"])'));
+assert.ok(source.includes('new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"])'),
+  "qualified stable-regime Limit Reach must be actionable through the shared entry path");
 assert.ok(source.includes('reason: "TREND_FOLLOWING_ONLY_SHADOW"'));
 assert.ok(!source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "5M_TREND+1M_PULLBACK+RECLAIM"'), "5m/1m scalp must not be a primary actionable strategy");
 assert.ok(!source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"'), "Limit Reach must not remain in the actionable trend queue");

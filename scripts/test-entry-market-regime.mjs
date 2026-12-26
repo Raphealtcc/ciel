@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const source = await readFile(new URL("../production/ciel2.worker.js", import.meta.url), "utf8");
+function extractFunction(name) {
+  const start = source.indexOf(`function ${name}(`);
+  assert.notEqual(start, -1, `Missing function: ${name}`);
+  const end = source.indexOf(`\n__name(${name},`, start);
+  assert.notEqual(end, -1, `Missing end marker: ${name}`);
+  return source.slice(start, end);
+}
+const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; return classifyEntryMarketRegime;")();
+const decide = new Function(extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;")();
+const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
+const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
+assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
+const classifyLocalRange = new Function(source.slice(localStart, localEnd) + "; return classifyLimitReachEntryRegime;")();
+const now = 1_800_000_000_000;
+const makeDaily = (direction = "MIXED", count = 10, closeAt = now - 3_600_000) => new Map(
+  Array.from({ length: count }, (_, i) => [`S${i}`, { direction, availableHorizons: 5, strength: direction === "MIXED" ? 0.1 : 0.5, latestCloseAt: closeAt }])
+);
+const makeInput = (overrides = {}) => {
+  const timeframe = (direction = "MIXED", medianReturnPct = 0, validCount = 18) => ({ direction, medianReturnPct, validCount });
+  return {
+    now,
+    breadth: { at: now, expectedMarketCount: 18, marketCount: 18, direction: "MIXED", isConfirmed: false },
+    broadRegime: { direction: "MIXED", confirmed: false },
+    comparison: { at: now, expectedCount: 18, byTimeframe: { "15m": timeframe(), "1h": timeframe(), "4h": timeframe() } },
+    dailyTrendBySymbol: makeDaily(),
+    volatilitySnapshot: { ready: true, volatile: false, sampleCount: 16, medianAtrExpansionRatio: 0.92 },
+    volatilityMode: { active: false },
+    ...overrides
+  };
+};
+
+const stable = classify(makeInput());
+assert.equal(stable.state, "STABLE", "flat, complete, fresh evidence plus contracting volatility confirms stable conditions");
+assert.equal(classify(makeInput({ comparison: { at: now, expectedCount: 18, byTimeframe: {
+  "15m": { direction: "MIXED", medianReturnPct: 0, validCount: 18 },
+  "1h": { direction: "MIXED", medianReturnPct: 0, validCount: 18 },
+  "4h": { direction: "MIXED", medianReturnPct: null, validCount: 18 }
+} } })).state, "MIXED", "a missing HTF median return must not be coerced to a flat zero");
+assert.equal(classify(makeInput({ breadth: { at: now - 4 * 60_000, expectedMarketCount: 18, marketCount: 18, direction: "MIXED", isConfirmed: false } })).state, "MIXED",
+  "stale breadth must not be interpreted as stable");
+assert.equal(classify(makeInput({ comparison: { at: now, expectedCount: 18, byTimeframe: { "15m": { direction: "MIXED", medianReturnPct: 0, validCount: 18 }, "1h": { direction: "MIXED", medianReturnPct: 0, validCount: 18 } } } })).reason,
+  "ENTRY_REGIME_HIGHER_TIMEFRAME_CONTEXT_INCOMPLETE", "missing 4h context must fail closed");
+assert.equal(classify(makeInput({ dailyTrendBySymbol: makeDaily("MIXED", 4) })).reason,
+  "ENTRY_REGIME_DAILY_CONTEXT_INCOMPLETE", "insufficient daily context must not be treated as a range");
+assert.equal(classify(makeInput({ dailyTrendBySymbol: makeDaily("MIXED", 10, now - 60 * 60 * 60_000) })).reason,
+  "ENTRY_REGIME_DAILY_CONTEXT_INCOMPLETE", "stale daily context must fail closed");
+assert.equal(classify(makeInput({ volatilitySnapshot: { ready: false, volatile: false, sampleCount: 5, medianAtrExpansionRatio: null } })).state,
+  "MIXED", "unready volatility evidence cannot establish a stable range");
+assert.equal(classify(makeInput({ volatilitySnapshot: { ready: true, volatile: false, sampleCount: 16, medianAtrExpansionRatio: null } })).state,
+  "MIXED", "missing ATR expansion data must not be coerced to zero volatility");
+assert.equal(classify(makeInput({ volatilityMode: { active: true } })).state,
+  "MIXED", "the existing volatility cooldown must prevent stable regime admission");
+assert.equal(classify(makeInput({ volatilitySnapshot: { ready: true, volatile: false, sampleCount: 16, medianAtrExpansionRatio: 1.05 } })).state,
+  "MIXED", "stable state requires measured volatility at or below its baseline");
+
+const oscillatingOneMinuteBars = Array.from({ length: 240 }, (_, i) => {
+  const open = 100 + 0.2 * Math.sin((i - 1) * 2 * Math.PI / 40);
+  const close = 100 + 0.2 * Math.sin(i * 2 * Math.PI / 40);
+  const closeAt = now - (239 - i) * 60_000;
+  return { open_ts_ms: closeAt - 60_000, close_ts_ms: closeAt, open_price: open,
+    high_price: Math.max(open, close) + 0.01, low_price: Math.min(open, close) - 0.01, close_price: close };
+});
+const confirmedFourHourRange = classifyLocalRange(oscillatingOneMinuteBars, [], now);
+assert.equal(confirmedFourHourRange.regime, "RANGE", "a complete oscillating four-hour candle history should confirm a two-sided range");
+assert.equal(confirmedFourHourRange.observationWindowMinutes, 240);
+const oscillatingFiveMinuteBars = Array.from({ length: 48 }, (_, i) => {
+  const open = 100 + 0.2 * Math.sin((i - 1) * 2 * Math.PI / 8);
+  const close = 100 + 0.2 * Math.sin(i * 2 * Math.PI / 8);
+  const closeAt = now - (47 - i) * 5 * 60_000;
+  return { open_ts_ms: closeAt - 5 * 60_000, close_ts_ms: closeAt, open_price: open,
+    high_price: Math.max(open, close) + 0.01, low_price: Math.min(open, close) - 0.01, close_price: close };
+});
+assert.equal(classifyLocalRange([], oscillatingFiveMinuteBars, now).regime, "RANGE",
+  "a complete 48-bar 5m history must qualify when 1m history is unavailable");
+assert.equal(classifyLocalRange(oscillatingOneMinuteBars.slice(-90), [], now).regime, "NO_TRADE",
+  "a 90-minute pause alone must not qualify as a stable range");
+
+const bullishInput = makeInput({
+  breadth: { at: now, expectedMarketCount: 18, marketCount: 18, direction: "LONG", isConfirmed: true },
+  broadRegime: { direction: "LONG", confirmed: true },
+  comparison: { at: now, expectedCount: 18, byTimeframe: {
+    "15m": { direction: "LONG", medianReturnPct: 0.2, validCount: 18 },
+    "1h": { direction: "LONG", medianReturnPct: 0.4, validCount: 18 },
+    "4h": { direction: "LONG", medianReturnPct: 0.8, validCount: 18 }
+  } },
+  dailyTrendBySymbol: makeDaily("LONG", 10)
+});
+const bullish = classify(bullishInput);
+assert.equal(bullish.state, "BULLISH", "broad breadth, 15m/1h/4h, and reliable daily direction must align");
+assert.equal(classify({ ...bullishInput, dailyTrendBySymbol: makeDaily("SHORT", 10) }).state, "MIXED",
+  "daily conflict must block directional routing");
+assert.equal(classify({ ...bullishInput, comparison: { ...bullishInput.comparison, byTimeframe: { ...bullishInput.comparison.byTimeframe, "4h": { direction: "SHORT", medianReturnPct: -0.5, validCount: 18 } } } }).state,
+  "MIXED", "higher-timeframe conflict must block directional routing");
+
+const limitReach = {
+  strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG", edgeRejectionConfirmed: true,
+  rejectionValidationStatus: "CONFIRMED", rangePositionEntryConfirmed: true,
+  limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 240 }
+};
+assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable only in stable mode");
+assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, stable).allowed, false,
+  "Limit Reach needs its existing fresh edge rejection");
+assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION" } }, stable).allowed, false,
+  "Limit Reach needs a confirmed local four-hour range");
+assert.equal(decide(limitReach, bullish).allowed, false, "Limit Reach is off in a directional regime");
+
+const hourlyLong = { strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG", chartEvidence: { hourlyEma9: 101, hourlyEma21: 100, reclaimType: "PREVIOUS_CANDLE_BREAK" } };
+assert.equal(decide(hourlyLong, stable).allowed, true, "stable mode permits only a qualified 1h bias plus 5m reclaim");
+assert.equal(decide({ ...hourlyLong, chartEvidence: { ...hourlyLong.chartEvidence, reclaimType: null } }, stable).allowed, false,
+  "a stable label cannot manufacture the 5m reclaim trigger");
+assert.equal(decide(hourlyLong, bullish).allowed, true, "directional hourly entries must align with the broad direction");
+assert.equal(decide({ ...hourlyLong, side: "SHORT" }, bullish).allowed, false,
+  "opposite-side hourly candidates must be rejected in a bullish regime");
+
+const multidayLong = { strategy: "MULTIDAY_TREND_FOLLOWING", side: "LONG", multiDayTrend: { direction: "LONG", strength: 0.5, availableHorizons: 6 } };
+assert.equal(decide(multidayLong, bullish).allowed, true, "multiday requires aligned directional state and reliable daily trend");
+assert.equal(decide({ ...multidayLong, side: "SHORT" }, bullish).allowed, false,
+  "multiday must not trade against the confirmed broad direction");
+assert.equal(decide(multidayLong, stable).allowed, false, "multiday entries are disabled in stable mode");
+assert.equal(decide(hourlyLong, { state: "MIXED", direction: "MIXED" }).allowed, false,
+  "mixed or transitioning conditions must wait");
+
+const cycleStart = source.indexOf("async function runAdvisorCycle(");
+const cycleEnd = source.indexOf("__name(runAdvisorCycle", cycleStart);
+assert.ok(cycleStart >= 0 && cycleEnd > cycleStart, "shared advisor cycle must remain present");
+const cycle = source.slice(cycleStart, cycleEnd);
+assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)").length - 1, 1,
+  "one shared candidate-regime gate must run in the shared advisor cycle");
+assert.ok(cycle.indexOf("const regimeEligibleCandidates") < cycle.indexOf("const actionableTrendStrategies"),
+  "the same pre-entry candidate gate must apply before any mode-specific entry handling");
+assert.ok(source.includes('observationWindowMinutes: 240') && source.includes('const recentOne = one.slice(-240)') && source.includes('const r15 = returnOver(15), r60 = returnOver(60), r180 = returnOver(180)'),
+  "Limit Reach local regime must use a full four-hour sample, not only a 90-minute pause");
+
+console.log("PASS: entry regime evidence, stable/directional routing, fresh Limit Reach rejection, multiday alignment, and shared live/paper candidate gating.");
