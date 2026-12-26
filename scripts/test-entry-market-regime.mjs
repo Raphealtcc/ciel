@@ -110,6 +110,10 @@ const intradayBull = classify(intradayBullInput);
 assert.equal(intradayBull.state, "BULLISH", "aligned 1h and 4h direction must remain actionable when 15m and daily context are mixed");
 assert.equal(intradayBull.scope, "INTRADAY", "mixed daily consensus must not be mislabeled as a confirmed multiday regime");
 assert.equal(intradayBull.multidayEligible, false, "multiday entries need broad daily consensus");
+const intradayWithoutDaily = classify({ ...intradayBullInput, dailyTrendBySymbol: makeDaily("MIXED", 4) });
+assert.equal(intradayWithoutDaily.state, "BULLISH", "stale or incomplete daily data must not suppress a fresh aligned 1h/4h intraday regime");
+assert.equal(intradayWithoutDaily.scope, "INTRADAY", "missing daily context must never promote an intraday setup to multiday");
+assert.equal(intradayWithoutDaily.multidayEligible, false, "missing daily data must disable multiday eligibility");
 assert.equal(classify({ ...intradayBullInput, comparison: { ...intradayBullInput.comparison, byTimeframe: {
   ...intradayBullInput.comparison.byTimeframe, "15m": { direction: "SHORT", medianReturnPct: -0.2, validCount: 16 }
 } } }).state, "MIXED", "a confirmed opposing 15m direction must block an intraday trend regime");
