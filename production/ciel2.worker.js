@@ -35401,7 +35401,7 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   }
   return { allowed: true, reason: "EXISTING_SHADOW_ACTIONABILITY_FILTER" };
 }
-__name(entryMarketRegimeStrategyDecision, "entryMarketRegimeStrategyDecision");;
+__name(entryMarketRegimeStrategyDecision, "entryMarketRegimeStrategyDecision");
 
 function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, diagnostics = null, marketComparison = null) {
   const reject = (reason, details = {}) => { if (Array.isArray(diagnostics)) diagnostics.push({symbol,strategy:"MULTIDAY_TREND_FOLLOWING",reason,...details}); return null; };
