@@ -96,6 +96,26 @@ assert.equal(classify({ ...bullishInput, dailyTrendBySymbol: makeDaily("SHORT", 
 assert.equal(classify({ ...bullishInput, comparison: { ...bullishInput.comparison, byTimeframe: { ...bullishInput.comparison.byTimeframe, "4h": { direction: "SHORT", medianReturnPct: -0.5, validCount: 18 } } } }).state,
   "MIXED", "higher-timeframe conflict must block directional routing");
 
+const intradayBullInput = makeInput({
+  breadth: { at: now, expectedMarketCount: 18, marketCount: 18, direction: "MIXED", isConfirmed: false },
+  broadRegime: { direction: "MIXED", confirmed: false },
+  comparison: { at: now, expectedCount: 18, byTimeframe: {
+    "15m": { direction: "MIXED", medianReturnPct: -0.05, validCount: 16 },
+    "1h": { direction: "LONG", medianReturnPct: 0.45, validCount: 18 },
+    "4h": { direction: "LONG", medianReturnPct: 0.44, validCount: 18 }
+  } },
+  dailyTrendBySymbol: makeDaily("MIXED", 19)
+});
+const intradayBull = classify(intradayBullInput);
+assert.equal(intradayBull.state, "BULLISH", "aligned 1h and 4h direction must remain actionable when 15m and daily context are mixed");
+assert.equal(intradayBull.scope, "INTRADAY", "mixed daily consensus must not be mislabeled as a confirmed multiday regime");
+assert.equal(intradayBull.multidayEligible, false, "multiday entries need broad daily consensus");
+assert.equal(classify({ ...intradayBullInput, comparison: { ...intradayBullInput.comparison, byTimeframe: {
+  ...intradayBullInput.comparison.byTimeframe, "15m": { direction: "SHORT", medianReturnPct: -0.2, validCount: 16 }
+} } }).state, "MIXED", "a confirmed opposing 15m direction must block an intraday trend regime");
+assert.equal(classify({ ...intradayBullInput, dailyTrendBySymbol: makeDaily("SHORT", 19) }).state, "MIXED",
+  "a confirmed opposing global daily direction must block an intraday trend regime");
+
 const limitReach = {
   strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG", edgeRejectionConfirmed: true,
   rejectionValidationStatus: "CONFIRMED", rangePositionEntryConfirmed: true,
@@ -128,10 +148,14 @@ const cycleStart = source.indexOf("async function runAdvisorCycle(");
 const cycleEnd = source.indexOf("__name(runAdvisorCycle", cycleStart);
 assert.ok(cycleStart >= 0 && cycleEnd > cycleStart, "shared advisor cycle must remain present");
 const cycle = source.slice(cycleStart, cycleEnd);
-assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)").length - 1, 1,
-  "one shared candidate-regime gate must run in the shared advisor cycle");
+assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)").length - 1, 2,
+  "candidate eligibility must be checked before per-symbol ranking and again defensively before entry");
+assert.ok(cycle.indexOf("const routeDecision = entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)") < cycle.indexOf("const ranked = eligibleGroup.slice().sort"),
+  "regime-ineligible candidates must be removed before the best candidate for a symbol is selected");
+assert.ok(cycle.includes("entryMarketRegime.multidayEligible === true && side === entryMarketRegime.direction"),
+  "a locally aligned daily trend must not convert an hourly setup into a multiday setup without global daily consensus");
 assert.ok(cycle.indexOf("const regimeEligibleCandidates") < cycle.indexOf("const actionableTrendStrategies"),
-  "the same pre-entry candidate gate must apply before any mode-specific entry handling");
+  "the final shared defensive gate must remain before any mode-specific entry handling");
 assert.ok(source.includes('observationWindowMinutes: 240') && source.includes('const recentOne = one.slice(-240)') && source.includes('const r15 = returnOver(15), r60 = returnOver(60), r180 = returnOver(180)'),
   "Limit Reach local regime must use a full four-hour sample, not only a 90-minute pause");
 
