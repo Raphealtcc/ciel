@@ -35288,7 +35288,7 @@ function buildMultiDayTrendContext(dailyCandlesBySymbol, now) {
 
 
 function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTrendBySymbol, volatilitySnapshot, volatilityMode, now = Date.now() } = {}) {
-  const mixed = (reason, evidence = {}) => ({ state: "MIXED", direction: "MIXED", reason, ...evidence });
+  const mixed = (reason, evidence = {}) => ({ state: "MIXED", direction: "MIXED", scope: "TRANSITION", multidayEligible: false, reason, ...evidence });
   const freshAt = (at, maxAgeMs) => Number.isFinite(Number(at)) && now - Number(at) >= -15e3 && now - Number(at) <= maxAgeMs;
   if (!freshAt(breadth?.at, 3 * 60e3) || !freshAt(comparison?.at, 3 * 60e3)) return mixed("ENTRY_REGIME_BREADTH_OR_TIMEFRAME_DATA_STALE");
   const expectedCount = Math.max(Number(breadth?.expectedMarketCount) || 0, Number(comparison?.expectedCount) || 0);
@@ -35313,12 +35313,32 @@ function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTren
   const dailyDirection = dailyLong >= dailyConsensusMinimum ? "LONG" : dailyShort >= dailyConsensusMinimum ? "SHORT" : "MIXED";
   const breadthDirection = String(breadth?.direction || "").toUpperCase();
   const broadDirection = String(broadRegime?.direction || "").toUpperCase();
-  const directionalFrame = (side) => frames.every((frame) => String(frame.direction).toUpperCase() === side);
-  if (breadth?.isConfirmed === true && broadRegime?.confirmed === true && ["LONG", "SHORT"].includes(breadthDirection) &&
-      breadthDirection === broadDirection && directionalFrame(breadthDirection) && dailyDirection === breadthDirection) {
-    return { state: breadthDirection === "LONG" ? "BULLISH" : "BEARISH", direction: breadthDirection,
-      reason: "ENTRY_REGIME_BREADTH_15M_1H_4H_AND_DAILY_ALIGNED", expectedCount, breadthCount: Number(breadth.marketCount),
-      dailyContextCount: dailyRows.length, dailyDirection, timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) };
+  const frameDirection = (key) => String(timeframeData[key]?.direction || "MIXED").toUpperCase();
+  const direction1h = frameDirection("1h");
+  const direction4h = frameDirection("4h");
+  const direction15m = frameDirection("15m");
+  const alignedHigherTimeframes = ["LONG", "SHORT"].includes(direction1h) && direction1h === direction4h;
+  const opposing15m = ["LONG", "SHORT"].includes(direction15m) && direction15m !== direction1h;
+  const opposingDaily = ["LONG", "SHORT"].includes(dailyDirection) && dailyDirection !== direction1h;
+  const opposingConfirmedBroad = broadRegime?.confirmed === true &&
+    ["LONG", "SHORT"].includes(broadDirection) && broadDirection !== direction1h;
+  if (alignedHigherTimeframes && !opposing15m && !opposingDaily && !opposingConfirmedBroad) {
+    const multidayCoverage = Math.max(8, Math.ceil(expectedCount * 0.5));
+    const multidayEligible = dailyDirection === direction1h && dailyRows.length >= multidayCoverage;
+    return {
+      state: direction1h === "LONG" ? "BULLISH" : "BEARISH",
+      direction: direction1h,
+      scope: multidayEligible ? "MULTIDAY" : "INTRADAY",
+      multidayEligible,
+      reason: multidayEligible
+        ? "ENTRY_REGIME_1H_4H_AND_GLOBAL_DAILY_CONSENSUS_ALIGNED"
+        : "ENTRY_REGIME_1H_4H_ALIGNED_DAILY_MULTIDAY_NOT_CONFIRMED",
+      expectedCount,
+      breadthCount: Number(breadth.marketCount),
+      dailyContextCount: dailyRows.length,
+      dailyDirection,
+      timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction]))
+    };
   }
   const frameReturnsFlat = frames.every((frame) => {
     const floor = frame.key === "15m" ? 0.07 : frame.key === "1h" ? 0.12 : 0.22;
@@ -35331,13 +35351,14 @@ function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTren
     Number(volatilitySnapshot.medianAtrExpansionRatio) <= 1 && volatilityMode?.active !== true;
   const higherTimeframesFlat = frames.every((frame) => String(frame.direction).toUpperCase() === "MIXED") && frameReturnsFlat;
   if (breadthDirection === "MIXED" && broadRegime?.confirmed !== true && higherTimeframesFlat && dailyDirection === "MIXED" && volatilityContracting) {
-    return { state: "STABLE", direction: "MIXED", reason: "ENTRY_REGIME_CONFIRMED_FLAT_BREADTH_HTF_DAILY_AND_CONTRACTING_VOLATILITY",
+    return { state: "STABLE", direction: "MIXED", scope: "STABLE", multidayEligible: false,
+      reason: "ENTRY_REGIME_CONFIRMED_FLAT_BREADTH_HTF_DAILY_AND_CONTRACTING_VOLATILITY",
       expectedCount, breadthCount: Number(breadth.marketCount), dailyContextCount: dailyRows.length, dailyDirection,
       medianAtrExpansionRatio: Number(volatilitySnapshot.medianAtrExpansionRatio),
       timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) };
   }
   return mixed("ENTRY_REGIME_DIRECTION_OR_STABILITY_NOT_CONFIRMED", { expectedCount, breadthDirection, broadDirection,
-    dailyContextCount: dailyRows.length, dailyDirection, volatilityReady: volatilitySnapshot?.ready === true,
+    dailyContextCount: dailyRows.length, dailyDirection,
     timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) });
 }
 __name(classifyEntryMarketRegime, "classifyEntryMarketRegime");
@@ -35367,14 +35388,18 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   }
   if (strategy === "MULTIDAY_TREND_FOLLOWING") {
     const daily = candidate?.multiDayTrend || candidate?.chartEvidence?.multiDayTrend || null;
-    return ["BULLISH", "BEARISH"].includes(state) && side === direction && daily && Number(daily.availableHorizons) >= 5 &&
+    return marketRegime?.multidayEligible === true && ["BULLISH", "BEARISH"].includes(state) &&
+      side === direction && daily && Number(daily.availableHorizons) >= 5 &&
       Number(daily.strength) >= 0.3 && String(daily.direction || "").toUpperCase() === side
-      ? { allowed: true, reason: "DIRECTIONAL_REGIME_AND_MULTIDAY_CONTEXT_ALIGNED" }
-      : { allowed: false, reason: state === "STABLE" ? "MULTIDAY_DISABLED_IN_STABLE_REGIME" : state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" : side !== direction ? "MULTIDAY_SIDE_NOT_ALIGNED_WITH_CONFIRMED_DIRECTION" : "MULTIDAY_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" };
+      ? { allowed: true, reason: "DIRECTIONAL_REGIME_AND_GLOBAL_MULTIDAY_CONTEXT_ALIGNED" }
+      : { allowed: false, reason: state === "STABLE" ? "MULTIDAY_DISABLED_IN_STABLE_REGIME" :
+        state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" :
+          marketRegime?.multidayEligible !== true ? "MULTIDAY_GLOBAL_DAILY_CONSENSUS_NOT_CONFIRMED" :
+            side !== direction ? "MULTIDAY_SIDE_NOT_ALIGNED_WITH_CONFIRMED_DIRECTION" : "MULTIDAY_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" };
   }
   return { allowed: true, reason: "EXISTING_SHADOW_ACTIONABILITY_FILTER" };
 }
-__name(entryMarketRegimeStrategyDecision, "entryMarketRegimeStrategyDecision");
+__name(entryMarketRegimeStrategyDecision, "entryMarketRegimeStrategyDecision");;
 
 function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, diagnostics = null, marketComparison = null) {
   const reject = (reason, details = {}) => { if (Array.isArray(diagnostics)) diagnostics.push({symbol,strategy:"MULTIDAY_TREND_FOLLOWING",reason,...details}); return null; };
@@ -35894,9 +35919,16 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         if (confirmedTransition && side && side !== macroTrend.direction) { candidate.trendTransitionConfirmed=true; if(!candidate.chartEvidence||typeof candidate.chartEvidence!=="object")candidate.chartEvidence={}; candidate.chartEvidence.trendTransitionConfirmed=true; candidate.chartEvidence.macroDirection=macroTrend.direction; }
         const higherFramesAligned = side === "LONG" ? Number(symbolReturns["1h"]) >= 0.12 && Number(symbolReturns["4h"]) >= 0.22 : Number(symbolReturns["1h"]) <= -0.12 && Number(symbolReturns["4h"]) <= -0.22;
         const swingStrategy = strategy === "1H_TREND+5M_PULLBACK+RECLAIM" || strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION" || strategy === "TREND+MOMENTUM+BREAKOUT" || strategy === "TREND_BREAKOUT_RETEST" || strategy === "RANGE_EXPANSION_CONTINUATION";
-        if ((strategy === "1H_TREND+5M_PULLBACK+RECLAIM" && side === macroTrend.direction || swingStrategy && higherFramesAligned && side === macroTrend.direction || confirmedTransition && swingStrategy) && !strategy.includes("LIMIT_REACH")) { candidate.sourceStrategy=candidate.sourceStrategy||strategy; candidate.strategy="MULTIDAY_TREND_FOLLOWING"; candidate.mode="TREND_HOLD"; candidate.holdMinutes=10080; candidate.multiDayTrend=macroTrend; }
+        const promoteToMultiday = entryMarketRegime.multidayEligible === true && side === entryMarketRegime.direction;
+        if (promoteToMultiday && (strategy === "1H_TREND+5M_PULLBACK+RECLAIM" && side === macroTrend.direction || swingStrategy && higherFramesAligned && side === macroTrend.direction || confirmedTransition && swingStrategy) && !strategy.includes("LIMIT_REACH")) { candidate.sourceStrategy=candidate.sourceStrategy||strategy; candidate.strategy="MULTIDAY_TREND_FOLLOWING"; candidate.mode="TREND_HOLD"; candidate.holdMinutes=10080; candidate.multiDayTrend=macroTrend; }
       }
       if (macroTrend) { candidate.multiDayTrend=macroTrend; if(!candidate.chartEvidence||typeof candidate.chartEvidence!=="object")candidate.chartEvidence={}; candidate.chartEvidence.multiDayTrend=macroTrend; }
+      const routeDecision = entryMarketRegimeStrategyDecision(candidate, entryMarketRegime);
+      if (!routeDecision.allowed) {
+        scanDiagnostics.push({ symbol, side, strategy: candidate.strategy, reason: routeDecision.reason,
+          marketRegime: entryMarketRegime.state, marketRegimeScope: entryMarketRegime.scope });
+        return false;
+      }
       return true;
     });
     if (!eligibleGroup.length) continue;
