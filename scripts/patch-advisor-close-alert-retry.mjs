@@ -88,15 +88,18 @@ if (!source.includes(leverupMarker)) {
     source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if (!alreadyNotified && !notificationTooOld) {");
     console.log("Enabled retry of persisted LeverUp settlements; stale alerts older than 7 days are skipped.");
   } else {
-    const existingSevenDayGate = /const\\s+notificationTooOld\\s*=\\s*closeTimeMs\\s*>\\s*0\\s*&&\\s*now\\s*-\\s*closeTimeMs\\s*>\\s*7\\s*\\*\\s*(?:86400000|864e5)\\s*;\\s*if\\s*\\(\\s*!alreadyNotified\\s*&&\\s*!notificationTooOld\\s*\\)\\s*\\{/g;
-    const matches = [...source.matchAll(existingSevenDayGate)];
-    if (earlyReturnCount !== 0 || matches.length !== 1) {
-      throw new Error("Expected one legacy settlement early return or one existing seven-day notification gate; found earlyReturn=" + earlyReturnCount + ", sevenDayGate=" + matches.length);
+    const hasExistingSevenDayAgeCheck = [
+      'const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000;',
+      'const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 864e5;'
+    ].some((expression) => source.includes(expression));
+    const existingNotificationGate = 'if (!alreadyNotified && !notificationTooOld) {';
+    const existingNotificationGateCount = source.split(existingNotificationGate).length - 1;
+    if (earlyReturnCount !== 0 || !hasExistingSevenDayAgeCheck || existingNotificationGateCount !== 1) {
+      throw new Error("Expected one legacy settlement early return or one existing seven-day notification gate; found earlyReturn=" + earlyReturnCount + ", ageCheck=" + Number(hasExistingSevenDayAgeCheck) + ", notificationGate=" + existingNotificationGateCount);
     }
-    const match = matches[0];
-    const marker = " /* " + leverupMarker + ": bounded settlement history and stale-alert guard already present */";
-    const insertAt = match.index + match[0].indexOf("if");
-    source = source.slice(0, insertAt) + marker + source.slice(insertAt);
+    const insertAt = source.indexOf(existingNotificationGate);
+    const marker = "/* " + leverupMarker + ": bounded settlement history and stale-alert guard already present */";
+    source = source.slice(0, insertAt) + marker + "\n    " + source.slice(insertAt);
     console.log("LeverUp settlement scan and seven-day notification guard already present; marked without changing behavior.");
   }
 } else {
