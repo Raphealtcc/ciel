@@ -139,17 +139,20 @@ assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITIO
 assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 90 } }, bullish).allowed, false,
   "a short pause cannot qualify as a four-hour local range");
 
-const oneMinuteWindow = rejectionWindow(true);
+const oneMinuteWindow = rejectionWindow(true, 5 * 60_000);
 assert.equal(oneMinuteWindow.lookbackBars, 6, "1m Limit Reach confirmation must cover one five-minute scan interval plus margin");
 assert.equal(oneMinuteWindow.maxAgeMs, 6 * 60_000, "1m rejection freshness must cover the five-minute advisor cadence");
 assert.equal(oneMinuteWindow.durationMinutes, 6);
-const fiveMinuteWindow = rejectionWindow(false, 15 * 60_000);
+const differentCadenceWindow = rejectionWindow(true, 3 * 60_000);
+assert.equal(differentCadenceWindow.lookbackBars, 4, "the 1m lookback must follow the actual advisor cadence plus one candle");
+assert.equal(differentCadenceWindow.maxAgeMs, 4 * 60_000, "rejection age must follow the active scan interval plus margin");
+const fiveMinuteWindow = rejectionWindow(false, 5 * 60_000, 15 * 60_000);
 assert.equal(fiveMinuteWindow.lookbackBars, 3, "5m confirmation keeps its existing three-candle window");
 assert.equal(fiveMinuteWindow.maxAgeMs, 15 * 60_000);
-assert.equal(source.includes("const rejectionWindow = limitReachRejectionWindow(oneReady, 9e5);"), true,
-  "the repeated-level strategy must use the scan-aligned rejection window");
-assert.equal(source.includes("const rejectionWindow = limitReachRejectionWindow(useOneMinute, 10 * 6e4);"), true,
-  "the seven-day outer-range strategy must use the same scan-aligned freshness rule");
+assert.equal(source.includes("limitReachRejectionWindow(useOneMinute, CYCLE, 10 * 6e4)"), true,
+  "the seven-day outer-range strategy must use the live advisor cadence");
+assert.equal(source.includes("limitReachRejectionWindow(oneReady, CYCLE, 9e5)"), true,
+  "the repeated-level strategy must use the live advisor cadence");
 
 const hourlyLong = { strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG", chartEvidence: { hourlyEma9: 101, hourlyEma21: 100, reclaimType: "PREVIOUS_CANDLE_BREAK" } };
 assert.equal(decide(hourlyLong, stable).allowed, true, "stable mode permits only a qualified 1h bias plus 5m reclaim");
