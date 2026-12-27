@@ -50,10 +50,17 @@ if (!source.includes(guardMarker)) {
   const guardReadReplacement = 'let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {}; /* ' + guardMarker + ' */ if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}} if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
   source = source.slice(0, guardReadAt) + guardReadReplacement + source.slice(guardReadEnd);
   const guardWrite = 'await storage.put("ciel:position-profit-guard:v1", guardStates)';
+  const serializedGuardWrite = 'await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates))';
   const guardWriteCount = source.split(guardWrite).length - 1;
-  if (guardWriteCount !== 1) throw new Error("Expected one advisor guard-state write; found " + guardWriteCount);
-  source = source.replace(guardWrite, 'await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates))');
-  console.log("Made advisor profit-guard storage compatible with the KV binding.");
+  const serializedGuardWriteCount = source.split(serializedGuardWrite).length - 1;
+  if (guardWriteCount === 1 && serializedGuardWriteCount === 0) {
+    source = source.replace(guardWrite, serializedGuardWrite);
+    console.log("Made advisor profit-guard storage compatible with the KV binding.");
+  } else if (guardWriteCount === 0 && serializedGuardWriteCount === 1) {
+    console.log("Advisor profit-guard write is already JSON-serialized; preserving it.");
+  } else {
+    throw new Error("Expected exactly one advisor guard-state write (raw or JSON-serialized); found raw=" + guardWriteCount + ", serialized=" + serializedGuardWriteCount);
+  }
 } else {
   console.log("Advisor guard-state KV compatibility patch already present.");
 }
