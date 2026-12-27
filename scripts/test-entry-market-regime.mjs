@@ -12,10 +12,28 @@ function extractFunction(name) {
 const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; return classifyEntryMarketRegime;")();
 const decide = new Function(extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;")();
 const rejectionWindow = new Function(extractFunction("limitReachRejectionWindow") + "; return limitReachRejectionWindow;")();
+const assessEntryLocation = new Function(extractFunction("assessDirectionalEntryLocation") + "; return assessDirectionalEntryLocation;")();
 const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
 const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
 assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
 const classifyLocalRange = new Function(source.slice(localStart, localEnd) + "; return classifyLimitReachEntryRegime;")();
+const locationBars = Array.from({ length: 49 }, (_, i) => ({
+  h: i === 48 ? 99.5 : 100, l: i === 48 ? 98.5 : 90,
+  c: i === 48 ? 99 : 95
+}));
+const longAtTop = assessEntryLocation(locationBars, "LONG", 48);
+assert.equal(longAtTop.allowed, false, "long entries at the upper 20% of the prior four-hour range must be blocked");
+assert.equal(longAtTop.reason, "DIRECTIONAL_LONG_TOO_CLOSE_TO_INTRADAY_RANGE_HIGH");
+assert.equal(longAtTop.position, 0.9);
+const shortAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "SHORT", 48);
+assert.equal(shortAtBottom.allowed, false, "short entries at the lower 20% of the prior four-hour range must be blocked");
+const longAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "LONG", 48);
+assert.equal(longAtBottom.allowed, true, "long entries near the lower range edge remain eligible");
+const shortAtTop = assessEntryLocation(locationBars, "SHORT", 48);
+assert.equal(shortAtTop.allowed, true, "short entries near the upper range edge remain eligible");
+assert.equal(assessEntryLocation(locationBars.slice(0, 20), "LONG", 48).allowed, false,
+  "insufficient local range history must fail closed");
+
 const now = 1_800_000_000_000;
 const makeDaily = (direction = "MIXED", count = 10, closeAt = now - 3_600_000) => new Map(
   Array.from({ length: count }, (_, i) => [`S${i}`, { direction, availableHorizons: 5, strength: direction === "MIXED" ? 0.1 : 0.5, latestCloseAt: closeAt }])
@@ -182,6 +200,10 @@ assert.ok(cycle.includes("entryMarketRegime.multidayEligible === true && side ==
   "a locally aligned daily trend must not convert an hourly setup into a multiday setup without global daily consensus");
 assert.ok(cycle.indexOf("const regimeEligibleCandidates") < cycle.indexOf("const actionableTrendStrategies"),
   "the final shared defensive gate must remain before any mode-specific entry handling");
+assert.equal(source.split("assessDirectionalEntryLocation(rows, side, 48)").length - 1, 2,
+  "both hourly and multiday directional entries must enforce the same per-symbol four-hour location gate");
+assert.equal(source.split("entryRangePosition: entryLocation.position").length - 1, 2,
+  "both directional strategies must retain their entry-location evidence for audit");
 assert.ok(source.includes('observationWindowMinutes: 240') && source.includes('const recentOne = one.slice(-240)') && source.includes('const r15 = returnOver(15), r60 = returnOver(60), r180 = returnOver(180)'),
   "Limit Reach local regime must use a full four-hour sample, not only a 90-minute pause");
 
