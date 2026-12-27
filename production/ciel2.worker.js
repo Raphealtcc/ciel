@@ -12716,6 +12716,13 @@ async function updateLimitReachShadowLab(env, symbol, oneRows, fiveRows, current
 }
 __name(updateLimitReachShadowLab, "updateLimitReachShadowLab");
 __name2(updateLimitReachShadowLab, "updateLimitReachShadowLab");
+function limitReachRejectionWindow(oneMinuteReady, fallbackMaxAgeMs = 15 * 60e3) {
+  return oneMinuteReady
+    ? { lookbackBars: 6, maxAgeMs: 6 * 60e3, durationMinutes: 6 }
+    : { lookbackBars: 3, maxAgeMs: Math.max(0, Number(fallbackMaxAgeMs) || 15 * 60e3), durationMinutes: Math.max(0, Number(fallbackMaxAgeMs) || 15 * 60e3) / 6e4 };
+}
+__name(limitReachRejectionWindow, "limitReachRejectionWindow");
+
 function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null, livePrice = null, livePriceAt = null) {
   const reject = /* @__PURE__ */ __name((reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({
@@ -12884,10 +12891,11 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
     });
   }
   const rejectionBuffer = Math.max(entryAtr * 0.08, currentPrice * 1e-4);
-  const recentEntryCandles = entryCandles.slice(-3);
+  const rejectionWindow = limitReachRejectionWindow(useOneMinute, 10 * 6e4);
+  const recentEntryCandles = entryCandles.slice(-rejectionWindow.lookbackBars);
   const detectedEdgeRejection = side === "LONG" ? [...recentEntryCandles].reverse().find((c) => c.low <= support.upper + rejectionBuffer && c.close > support.upper + rejectionBuffer && c.close > c.open) : [...recentEntryCandles].reverse().find((c) => c.high >= resistance.lower - rejectionBuffer && c.close < resistance.lower - rejectionBuffer && c.close < c.open);
   const detectedRejectionAgeMs = detectedEdgeRejection ? Number(now) - Number(detectedEdgeRejection.closeAt) : Infinity;
-  const maximumRejectionAgeMs = useOneMinute ? 2 * 6e4 : 10 * 6e4;
+  const maximumRejectionAgeMs = rejectionWindow.maxAgeMs;
   const detectedRejectionClose = Number(detectedEdgeRejection?.close);
   const detectedRejectionMovePct = detectedRejectionClose > 0 ? side === "LONG" ? (currentPrice / detectedRejectionClose - 1) * 100 : (detectedRejectionClose / currentPrice - 1) * 100 : Infinity;
   const maximumRejectionChasePct = currentPrice > 0 ? Math.max(0.08, entryAtr / currentPrice * 100 * 1.25) : 0;
@@ -13092,7 +13100,8 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   });
   const maxDistance = Math.max(35e-4, Math.min(75e-4, entryAtr / entry * 2.25));
   const rejectionBuffer = Math.max(entryAtr * 0.05, entry * 8e-5);
-  const recent = entryCandles.slice(-3);
+  const rejectionWindow = limitReachRejectionWindow(oneReady, 9e5);
+  const recent = entryCandles.slice(-rejectionWindow.lookbackBars);
   const volumeBase = average(entryCandles.slice(-21, -1).map((c) => Number(c.volume) || 0).filter((v) => v > 0));
   const qualified = [];
   const assess = /* @__PURE__ */ __name((side2, zone2) => {
@@ -13105,7 +13114,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     const rejection = [...recent].reverse().find((c) => side2 === "LONG" ? c.low <= Number(zone2.upper) + rejectionBuffer && c.close > Number(zone2.upper) + rejectionBuffer && c.close > c.open : c.high >= Number(zone2.lower) - rejectionBuffer && c.close < Number(zone2.lower) - rejectionBuffer && c.close < c.open);
     if (!rejection) return;
     const rejectionAge = Number(now) - Number(rejection.closeAt);
-    if (!(rejectionAge >= 0 && rejectionAge <= (oneReady ? 18e4 : 9e5))) return;
+    if (!(rejectionAge >= 0 && rejectionAge <= rejectionWindow.maxAgeMs)) return;
     const lastTwo = entryCandles.slice(-2), invalidation = Math.max(entryAtr * 0.2, entry * 4e-4);
     if (lastTwo.length === 2 && (side2 === "LONG" ? lastTwo.every((c) => c.close < Number(zone2.lower) - invalidation) : lastTwo.every((c) => c.close > Number(zone2.upper) + invalidation))) return;
     const volumeRatio = volumeBase > 0 ? Number(rejection.volume || 0) / volumeBase : null;
@@ -13118,7 +13127,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     const rejectionWickRatio = clamp2(rejectionWickSize / rejectionRange, 0, 1);
     const rejectionQualityScore = clamp2(0.65 * directionalCloseLocation + 0.35 * Math.min(1, rejectionWickRatio * 2), 0, 1);
     const rejectionQualityAdjustment = (rejectionQualityScore - 0.5) * 6;
-    const rejectionAgeAdjustment = rejectionAge <= 6e4 ? 2 : rejectionAge <= 12e4 ? 1 : -1;
+    const rejectionAgeAdjustment = rejectionAge <= 6e4 ? 2 : rejectionAge <= 3 * 6e4 ? 1 : rejectionAge <= 6 * 6e4 ? 0 : -2;
     const volumeBonus = volumeRatio !== null && volumeRatio >= 1.2 && volumeRatio <= 3 ? 4 : volumeRatio !== null && volumeRatio > 3 ? 2 : volumeRatio !== null && volumeRatio < 0.5 ? -2 : 0;
     const tfBonus = zone2.timeframe === "5m" ? 7 : 3;
     const recency = Math.max(0, 10 - Number(zone2.recencyBars || 0) / (zone2.timeframe === "5m" ? 24 : 20));
@@ -13137,7 +13146,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     nearbySupportZones: lows.length,
     nearbyResistanceZones: highs.length,
     maximumEntryDistancePct: maxDistance * 100,
-    rejectionWindowMinutes: oneReady ? 3 : 15
+    rejectionWindowMinutes: rejectionWindow.durationMinutes
   });
   const side = signal.side, zone = signal.zone;
   const anchor = side === "LONG" ? Number(zone.lower) : Number(zone.upper);
@@ -13198,6 +13207,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   const confidence = clamp2(0.73 + Math.min(0.06, Math.max(0, Number(zone.reactions) - 2) * 0.015) +
     (zone.timeframe === "5m" ? 0.025 : 0.01) + (signal.rejectionAge <= 6e4 ? 0.02 : 0.01) +
     (signal.volumeRatio !== null && signal.volumeRatio >= 1.2 && signal.volumeRatio <= 3 ? 0.005 : 0) +
+    (signal.rejectionAge <= 6e4 ? 0.02 : signal.rejectionAge <= 3 * 6e4 ? 0.01 : 0) +
     (signal.rejectionQualityScore - 0.5) * 0.02, 0.72, 0.9);
   const edgeComponent = side === "SHORT" ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS" : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS";
   return {
@@ -35373,10 +35383,12 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") {
     const freshEdge = candidate?.edgeRejectionConfirmed === true && candidate?.rangePositionEntryConfirmed === true &&
       (!candidate?.rejectionValidationStatus || String(candidate.rejectionValidationStatus).toUpperCase() === "CONFIRMED");
-    const localRange = candidate?.limitReachLocalRegime?.regime === "RANGE";
-    return state === "STABLE" && localRange && freshEdge
-      ? { allowed: true, reason: "STABLE_REGIME_LOCAL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
-      : { allowed: false, reason: state !== "STABLE" ? "LIMIT_REACH_REQUIRES_CONFIRMED_STABLE_REGIME" : !localRange ? "LIMIT_REACH_REQUIRES_FOUR_HOUR_LOCAL_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
+    const localRegime = candidate?.limitReachLocalRegime || {};
+    const localRange = String(localRegime.regime || "").toUpperCase() === "RANGE" &&
+      Number(localRegime.observationWindowMinutes) >= 240;
+    return localRange && freshEdge
+      ? { allowed: true, reason: "PER_SYMBOL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
+      : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_FOUR_HOUR_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
   }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     const evidence = candidate?.chartEvidence || {};
