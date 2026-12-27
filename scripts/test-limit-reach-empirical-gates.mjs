@@ -7,7 +7,7 @@ assert.ok(source.includes("CIEL_LIMIT_REACH_EMPIRICAL_GATES_V1"));
 function extractFunction(name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Missing ${name}`);
-  const end = source.indexOf(`\\n__name(${name},`, start);
+  const end = source.indexOf(`\n__name(${name},`, start);
   assert.notEqual(end, -1, `Missing end marker for ${name}`);
   return source.slice(start, end);
 }
