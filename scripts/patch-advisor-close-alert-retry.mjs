@@ -112,10 +112,18 @@ if (!source.includes(paperCloseStopFormatMarker)) {
   const before = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + fmt(t.exitDiagnostics.stopPrice) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%");';
   const after = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + (t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%"); /* ' + paperCloseStopFormatMarker + ' */';
   const count = source.split(before).length - 1;
-  if (count !== 1) throw new Error("Expected one paper close notification stop-price formatter; found " + count);
-  source = source.replace(before, after);
-  console.log("Fixed paper close notification to read stopPriceAtClose and safely render missing stops as n/a.");
-} else {
+  if (count === 1) {
+    source = source.replace(before, after);
+    console.log("Fixed paper close notification to read stopPriceAtClose and safely render missing stops as n/a.");
+  } else if (count === 0) {
+    const safe = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + (t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%");';
+    const safeCount = source.split(safe).length - 1;
+    if (safeCount !== 1) throw new Error("Expected one paper close formatter in either legacy or corrected form; found legacy=" + count + ", corrected=" + safeCount);
+    source = source.replace(safe, safe + " /* " + paperCloseStopFormatMarker + " */");
+    console.log("Paper close notification formatter is already safe; marked without changing behavior.");
+  } else {
+    throw new Error("Expected at most one legacy paper close notification formatter; found " + count);
+  }} else {
   const start = source.indexOf("async function managePaperTrades(");
   const end = source.indexOf("__name(managePaperTrades", start);
   const body = start >= 0 && end > start ? source.slice(start, end) : "";
