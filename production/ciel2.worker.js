@@ -33730,8 +33730,7 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
   if (rows.length < 264) return reject("HOURLY_PULLBACK_INSUFFICIENT_5M_HISTORY", { closedBars: rows.length, minimumBars: 264 });
   const last = rows.at(-1), previous = rows.at(-2);
   if (now - last.t > 7 * 6e4 || last.t > now + 15e3) return reject("HOURLY_PULLBACK_STALE_5M_CANDLE", { candleAgeMs: now - last.t });
-  const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
-  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
+
   const aggregate = /* @__PURE__ */ __name2((intervalMs, minimumBars) => {
     const map = /* @__PURE__ */ new Map();
     for (const bar of rows) {
@@ -33775,6 +33774,8 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     }
   }
   if (fourHourDirection && fourHourDirection !== side) return reject("HOURLY_PULLBACK_4H_DIRECTION_CONFLICT", { side, fourHourDirection });
+  const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes = rows.map((x) => x.c), f9 = ema2(closes.slice(-80), 9), f21 = ema2(closes.slice(-80), 21);
   if (f9.length < 2 || f21.length !== f9.length) return reject("HOURLY_PULLBACK_5M_EMA_UNAVAILABLE");
   const fast5 = f9.at(-1), priorFast5 = f9.at(-2), slow5 = f21.at(-1);
@@ -35452,8 +35453,7 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(rows.length<240)return reject("MULTIDAY_INSUFFICIENT_5M_HISTORY",{bars:rows.length,minimum:240});
   const last=rows.at(-1),previous=rows.at(-2),age=now-last.closeAt;
   if(age<0||age>6*60e3)return reject("MULTIDAY_STALE_5M_CANDLES",{candleAgeMs:age});
-  const entryLocation = assessDirectionalEntryLocation(rows, macroTrend.direction === "SHORT" ? "SHORT" : "LONG", 48);
-  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side: macroTrend.direction, currentPrice: last.c });
+
   const hour=60*60e3,buckets=new Map();
   for(const bar of rows){const start=Math.floor(bar.openAt/hour)*hour;if(start+hour>now)continue;const g=buckets.get(start)||{start,o:bar.o,h:bar.h,l:bar.l,c:bar.c,v:0,count:0};g.h=Math.max(g.h,bar.h);g.l=Math.min(g.l,bar.l);g.c=bar.c;g.v+=bar.v;g.count++;buckets.set(start,g);}
   const hourly=[...buckets.values()].filter(x=>x.count>=10).sort((a,b)=>a.start-b.start);
@@ -35473,6 +35473,8 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(side==="MIXED")return reject("MULTIDAY_DIRECTION_NOT_ESTABLISHED",{macroDirection,score:macroTrend.score,upwardTransition,downwardTransition,return15mPct,return1hPct,return4hPct});
   const hourlyAligned=side==="LONG"?hourlyUp:hourlyDown;
   if(!hourlyAligned)return reject("MULTIDAY_1H_STRUCTURE_NOT_ALIGNED",{side,macroDirection,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,return15mPct,return1hPct,return4hPct,upwardTransition,downwardTransition});
+  const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes=rows.map(x=>x.c),fast5=ema(closes.slice(-80),9),slow5=ema(closes.slice(-80),21);
   const tr=rows.slice(-15).map((bar,i)=>{const prior=rows[Math.max(0,rows.length-15+i-1)].c;return Math.max(bar.h-bar.l,Math.abs(bar.h-prior),Math.abs(bar.l-prior));});
   const atr=tr.reduce((x,y)=>x+y,0)/tr.length;
