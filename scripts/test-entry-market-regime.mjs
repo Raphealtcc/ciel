@@ -202,7 +202,7 @@ assert.ok(cycle.indexOf("const regimeEligibleCandidates") < cycle.indexOf("const
   "the final shared defensive gate must remain before any mode-specific entry handling");
 assert.equal(source.split("assessDirectionalEntryLocation(rows, side, 48)").length - 1, 2,
   "both hourly and multiday directional entries must enforce the same per-symbol four-hour location gate");
-assert.equal((source.match(/entryRangePosition\\s*:\\s*entryLocation\\.position/g) || []).length, 2,
+assert.equal((source.match(/entryRangePosition\s*:\s*entryLocation\.position/g) || []).length, 2,
   "both directional strategies must retain their entry-location evidence for audit");
 assert.ok(source.includes('observationWindowMinutes: 240') && source.includes('const recentOne = one.slice(-240)') && source.includes('const r15 = returnOver(15), r60 = returnOver(60), r180 = returnOver(180)'),
   "Limit Reach local regime must use a full four-hour sample, not only a 90-minute pause");
