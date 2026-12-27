@@ -11,7 +11,11 @@ assert.ok(source.includes("reconnectFailures = 0") && source.includes("nextRecon
 assert.ok(source.includes("Math.min(300e3, 15e3 * (2 ** exponent))"), "backoff must grow exponentially and cap at five minutes");
 assert.ok(source.includes("if (now < Number(this.nextReconnectAt || 0)) return;"), "connection attempts must respect persisted backoff");
 assert.ok(source.includes("this.connected ? HEARTBEAT_INTERVAL_MS : 60e3"), "idle disconnected feed alarms must be one minute");
-assert.ok(source.includes("delay = POSITION_CHECK_INTERVAL_MS"), "active-position checks must retain their faster cadence");
+assert.ok(source.includes("PAPER_POSITION_CHECK_INTERVAL_MS = 15e3"), "paper-position checks must retain the 15-second cadence");
+assert.ok(source.includes("delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS)"), "open paper positions must schedule the next alarm within their 15-second check cadence");
+assert.ok(source.includes("if (now - this.lastPositionCheckAt < PAPER_POSITION_CHECK_INTERVAL_MS) return;"), "paper position management must enforce the same 15-second check cadence");
+assert.ok(source.includes("if (this.hasAdvisorPositionRows) delay = Math.min(delay, 60e3);"), "active advisor positions must keep the scheduled monitor capped at 60 seconds");
+assert.ok(source.includes("if (now - this.lastAdvisorManagerAt >= 60e3)"), "live advisor position management must retain its 60-second manager throttle");
 assert.ok(source.includes("void this.deferReconnect(this.lastError)"), "socket failures must use shared backoff");
 assert.ok(source.includes("for (let offset = 0; offset < missingBooks.length; offset += 1)"), "REST book requests must be serialized");
 assert.ok(source.includes("missingBooks.slice(offset, offset + 1)"), "only one REST book request may be in flight");
