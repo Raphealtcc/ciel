@@ -11,6 +11,7 @@ function extractFunction(name) {
 }
 const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; return classifyEntryMarketRegime;")();
 const decide = new Function(extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;")();
+const rejectionWindow = new Function(extractFunction("limitReachRejectionWindow") + "; return limitReachRejectionWindow;")();
 const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
 const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
 assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
@@ -125,12 +126,30 @@ const limitReach = {
   rejectionValidationStatus: "CONFIRMED", rangePositionEntryConfirmed: true,
   limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 240 }
 };
-assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable only in stable mode");
-assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, stable).allowed, false,
-  "Limit Reach needs its existing fresh edge rejection");
-assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION" } }, stable).allowed, false,
-  "Limit Reach needs a confirmed local four-hour range");
-assert.equal(decide(limitReach, bullish).allowed, false, "Limit Reach is off in a directional regime");
+assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable in a per-symbol stable range");
+assert.equal(decide(limitReach, bullish).allowed, true, "a different market-wide regime must not override this symbol's confirmed local range");
+assert.equal(decide(limitReach, { state: "MIXED", direction: "MIXED" }).allowed, true,
+  "a mixed global regime must not suppress a locally confirmed range entry");
+assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, bullish).allowed, false,
+  "Limit Reach still needs its fresh edge rejection");
+assert.equal(decide({ ...limitReach, rangePositionEntryConfirmed: false }, bullish).allowed, false,
+  "Limit Reach still needs a confirmed entry position at the range edge");
+assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION", observationWindowMinutes: 240 } }, bullish).allowed, false,
+  "Limit Reach still needs a confirmed local four-hour range");
+assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 90 } }, bullish).allowed, false,
+  "a short pause cannot qualify as a four-hour local range");
+
+const oneMinuteWindow = rejectionWindow(true);
+assert.equal(oneMinuteWindow.lookbackBars, 6, "1m Limit Reach confirmation must cover one five-minute scan interval plus margin");
+assert.equal(oneMinuteWindow.maxAgeMs, 6 * 60_000, "1m rejection freshness must cover the five-minute advisor cadence");
+assert.equal(oneMinuteWindow.durationMinutes, 6);
+const fiveMinuteWindow = rejectionWindow(false, 15 * 60_000);
+assert.equal(fiveMinuteWindow.lookbackBars, 3, "5m confirmation keeps its existing three-candle window");
+assert.equal(fiveMinuteWindow.maxAgeMs, 15 * 60_000);
+assert.equal(source.includes("const rejectionWindow = limitReachRejectionWindow(oneReady, 9e5);"), true,
+  "the repeated-level strategy must use the scan-aligned rejection window");
+assert.equal(source.includes("const rejectionWindow = limitReachRejectionWindow(useOneMinute, 10 * 6e4);"), true,
+  "the seven-day outer-range strategy must use the same scan-aligned freshness rule");
 
 const hourlyLong = { strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG", chartEvidence: { hourlyEma9: 101, hourlyEma21: 100, reclaimType: "PREVIOUS_CANDLE_BREAK" } };
 assert.equal(decide(hourlyLong, stable).allowed, true, "stable mode permits only a qualified 1h bias plus 5m reclaim");
