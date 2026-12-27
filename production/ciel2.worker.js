@@ -13850,7 +13850,7 @@ function regimeEvidence(candidate, eventIntel) {
 }
 __name(regimeEvidence, "regimeEvidence");
 
-function limitReachEmpiricalGate(candidate, breadth) {
+function limitReachEmpiricalGate(candidate, breadth) { /* CIEL_LIMIT_REACH_EMPIRICAL_GATES_V1 */
   const side = String(candidate?.side || "").toUpperCase();
   const variant = String(candidate?.entryVariant || "OUTER_RANGE_BASELINE").toUpperCase();
   const status = String(breadth?.status || "").toUpperCase();
