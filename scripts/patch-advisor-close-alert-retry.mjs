@@ -80,13 +80,25 @@ if (!source.includes(guardMarker)) {
 if (!source.includes(leverupMarker)) {
   const earlyReturn = 'if (!Number(unsettled?.count || 0)) return { checked: 0, reconciled: 0, noUnsettledEntries: true };';
   const earlyReturnCount = source.split(earlyReturn).length - 1;
-  if (earlyReturnCount !== 1) throw new Error("Expected one no-unsettled early return; found " + earlyReturnCount);
-  source = source.replace(earlyReturn, "/* " + leverupMarker + ": scan bounded closed history even without unsettled intents */");
-  const notificationGate = "if (!alreadyNotified) {";
-  const notificationGateCount = source.split(notificationGate).length - 1;
-  if (notificationGateCount !== 1) throw new Error("Expected one LeverUp notification gate; found " + notificationGateCount);
-  source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if (!alreadyNotified && !notificationTooOld) {");
-  console.log("Enabled retry of persisted LeverUp settlements; stale alerts older than 7 days are skipped.");
+  if (earlyReturnCount === 1) {
+    source = source.replace(earlyReturn, "/* " + leverupMarker + ": scan bounded closed history even without unsettled intents */");
+    const notificationGate = "if (!alreadyNotified) {";
+    const notificationGateCount = source.split(notificationGate).length - 1;
+    if (notificationGateCount !== 1) throw new Error("Expected one LeverUp notification gate; found " + notificationGateCount);
+    source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if (!alreadyNotified && !notificationTooOld) {");
+    console.log("Enabled retry of persisted LeverUp settlements; stale alerts older than 7 days are skipped.");
+  } else {
+    const existingSevenDayGate = /const\\s+notificationTooOld\\s*=\\s*closeTimeMs\\s*>\\s*0\\s*&&\\s*now\\s*-\\s*closeTimeMs\\s*>\\s*7\\s*\\*\\s*(?:86400000|864e5)\\s*;\\s*if\\s*\\(\\s*!alreadyNotified\\s*&&\\s*!notificationTooOld\\s*\\)\\s*\\{/g;
+    const matches = [...source.matchAll(existingSevenDayGate)];
+    if (earlyReturnCount !== 0 || matches.length !== 1) {
+      throw new Error("Expected one legacy settlement early return or one existing seven-day notification gate; found earlyReturn=" + earlyReturnCount + ", sevenDayGate=" + matches.length);
+    }
+    const match = matches[0];
+    const marker = " /* " + leverupMarker + ": bounded settlement history and stale-alert guard already present */";
+    const insertAt = match.index + match[0].indexOf("if");
+    source = source.slice(0, insertAt) + marker + source.slice(insertAt);
+    console.log("LeverUp settlement scan and seven-day notification guard already present; marked without changing behavior.");
+  }
 } else {
   console.log("LeverUp close-notification retry patch already present.");
 }
