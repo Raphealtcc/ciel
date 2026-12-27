@@ -43,23 +43,35 @@ if (!source.includes(managerMarker)) {
 }
 
 if (!source.includes(guardMarker)) {
-  const guardReadAt = source.indexOf('let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1")');
-  const guardReadEndAt = source.indexOf("guardStates = {};", guardReadAt);
-  if (guardReadAt < 0 || guardReadEndAt < 0) throw new Error("Could not locate advisor profit-guard read block.");
-  const guardReadEnd = guardReadEndAt + "guardStates = {};".length;
-  const guardReadReplacement = 'let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {}; /* ' + guardMarker + ' */ if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}} if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
-  source = source.slice(0, guardReadAt) + guardReadReplacement + source.slice(guardReadEnd);
-  const guardWrite = 'await storage.put("ciel:position-profit-guard:v1", guardStates)';
-  const serializedGuardWrite = 'await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates))';
-  const guardWriteCount = source.split(guardWrite).length - 1;
-  const serializedGuardWriteCount = source.split(serializedGuardWrite).length - 1;
-  if (guardWriteCount === 1 && serializedGuardWriteCount === 0) {
-    source = source.replace(guardWrite, serializedGuardWrite);
+  const guardReadPattern = /let\\s+guardStates\\s*=\\s*storage\\s*\\?\\s*await\\s+storage\\.get\\(\\s*["']ciel:position-profit-guard:v1["']\\s*\\)\\s*\\|\\|\\s*\\{\\}\\s*:\\s*\\{\\}\\s*;/;
+  const guardReadMatch = guardReadPattern.exec(source);
+  if (!guardReadMatch) throw new Error("Could not locate advisor profit-guard read declaration.");
+
+  const guardReadEnd = guardReadMatch.index + guardReadMatch[0].length;
+  const guardReadWindow = source.slice(guardReadEnd, guardReadEnd + 1800);
+  const normalization = [];
+  const hasStringParse = /if\\s*\\(\\s*typeof\\s+guardStates\\s*===\\s*["']string["']\\s*\\)\\s*\\{[\\s\\S]{0,500}?JSON\\.parse\\(\\s*guardStates\\s*\\)/.test(guardReadWindow);
+  const hasObjectSanitization = /if\\s*\\(\\s*!guardStates\\s*\\|\\|\\s*typeof\\s+guardStates\\s*!==\\s*["']object["']\\s*\\|\\|\\s*Array\\.isArray\\(\\s*guardStates\\s*\\)\\s*\\)\\s*guardStates\\s*=\\s*\\{\\s*\\}\\s*;/.test(guardReadWindow);
+  if (!hasStringParse) normalization.push('if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}}');
+  if (!hasObjectSanitization) normalization.push('if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};');
+  if (normalization.length) {
+    source = source.slice(0, guardReadEnd) + "\\n  " + normalization.join("\\n  ") + source.slice(guardReadEnd);
+  }
+
+  const markedRead = guardReadPattern.exec(source);
+  if (!markedRead) throw new Error("Advisor profit-guard read declaration changed unexpectedly.");
+  source = source.slice(0, markedRead.index) + markedRead[0] + " /* " + guardMarker + " */" + source.slice(markedRead.index + markedRead[0].length);
+
+  const guardWritePattern = /await\\s+storage\\.put\\(\\s*["']ciel:position-profit-guard:v1["']\\s*,\\s*(JSON\\.stringify\\s*\\(\\s*guardStates\\s*\\)|guardStates)\\s*\\)/g;
+  const guardWrites = [...source.matchAll(guardWritePattern)];
+  if (guardWrites.length !== 1) throw new Error("Expected exactly one advisor guard-state write; found " + guardWrites.length);
+  if (guardWrites[0][1] === "guardStates") {
+    const oldWrite = guardWrites[0][0];
+    const newWrite = oldWrite.replace(/,\\s*guardStates\\s*\\)$/, ", JSON.stringify(guardStates))");
+    source = source.slice(0, guardWrites[0].index) + newWrite + source.slice(guardWrites[0].index + oldWrite.length);
     console.log("Made advisor profit-guard storage compatible with the KV binding.");
-  } else if (guardWriteCount === 0 && serializedGuardWriteCount === 1) {
-    console.log("Advisor profit-guard write is already JSON-serialized; preserving it.");
   } else {
-    throw new Error("Expected exactly one advisor guard-state write (raw or JSON-serialized); found raw=" + guardWriteCount + ", serialized=" + serializedGuardWriteCount);
+    console.log("Advisor profit-guard read/write is already JSON-compatible; preserving existing logic.");
   }
 } else {
   console.log("Advisor guard-state KV compatibility patch already present.");
