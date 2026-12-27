@@ -33687,6 +33687,32 @@ function adaptiveStrategyPriority(candidate = {}) {
 __name(adaptiveStrategyPriority, "adaptiveStrategyPriority");
 __name2(adaptiveStrategyPriority, "adaptiveStrategyPriority");
 __name22(adaptiveStrategyPriority, "adaptiveStrategyPriority");
+function assessDirectionalEntryLocation(bars, side, lookbackBars = 48) {
+  const history = Array.isArray(bars) ? bars.slice(-(lookbackBars + 1), -1) : [];
+  const current = Array.isArray(bars) ? bars.at(-1) : null;
+  if (history.length < lookbackBars || !current || !(Number(current.c) > 0)) {
+    return { allowed: false, reason: "DIRECTIONAL_ENTRY_LOCATION_HISTORY_INSUFFICIENT", lookbackBars, observedBars: history.length };
+  }
+  const high = Math.max(...history.map((bar) => Number(bar.h)).filter(Number.isFinite));
+  const low = Math.min(...history.map((bar) => Number(bar.l)).filter(Number.isFinite));
+  if (!(high > low && low > 0)) return { allowed: false, reason: "DIRECTIONAL_ENTRY_LOCATION_RANGE_INVALID", high, low };
+  const position = (Number(current.c) - low) / (high - low);
+  const normalizedSide = String(side || "").toUpperCase();
+  const allowed = normalizedSide === "LONG" ? position <= 0.8 : normalizedSide === "SHORT" ? position >= 0.2 : false;
+  return {
+    allowed,
+    reason: allowed ? "DIRECTIONAL_ENTRY_NOT_AT_OPPOSING_RANGE_EXTREME" :
+      normalizedSide === "LONG" ? "DIRECTIONAL_LONG_TOO_CLOSE_TO_INTRADAY_RANGE_HIGH" : "DIRECTIONAL_SHORT_TOO_CLOSE_TO_INTRADAY_RANGE_LOW",
+    side: normalizedSide,
+    position: Number(position.toFixed(4)),
+    rangeHigh: high,
+    rangeLow: low,
+    lookbackBars,
+    lookbackMinutes: lookbackBars * 5
+  };
+}
+__name(assessDirectionalEntryLocation, "assessDirectionalEntryLocation");
+
 function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = null) {
   const reject = /* @__PURE__ */ __name2((reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({ symbol, strategy: "HOURLY_TREND_PULLBACK", reason, ...details });
@@ -33704,6 +33730,8 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
   if (rows.length < 264) return reject("HOURLY_PULLBACK_INSUFFICIENT_5M_HISTORY", { closedBars: rows.length, minimumBars: 264 });
   const last = rows.at(-1), previous = rows.at(-2);
   if (now - last.t > 7 * 6e4 || last.t > now + 15e3) return reject("HOURLY_PULLBACK_STALE_5M_CANDLE", { candleAgeMs: now - last.t });
+  const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const aggregate = /* @__PURE__ */ __name2((intervalMs, minimumBars) => {
     const map = /* @__PURE__ */ new Map();
     for (const bar of rows) {
@@ -33797,7 +33825,7 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     cci: null,
     stochRsi: null,
     rangePositionPct: null,
-    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType },
+    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType, entryRangePosition: entryLocation.position, entryRangeHigh: entryLocation.rangeHigh, entryRangeLow: entryLocation.rangeLow, entryRangeLookbackBars: entryLocation.lookbackBars },
     reason: earlyReclaim ? "A confirmed 1h trend and six-hour move align with a closed 5m EMA9 pullback, a strong recovery candle above/below EMA9, and elevated relative volume. It need not clear the previous candle's entire high/low." : "A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh previous-candle break and volume confirmation."
   };
 }
@@ -35424,6 +35452,8 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(rows.length<240)return reject("MULTIDAY_INSUFFICIENT_5M_HISTORY",{bars:rows.length,minimum:240});
   const last=rows.at(-1),previous=rows.at(-2),age=now-last.closeAt;
   if(age<0||age>6*60e3)return reject("MULTIDAY_STALE_5M_CANDLES",{candleAgeMs:age});
+  const entryLocation = assessDirectionalEntryLocation(rows, macroTrend.direction === "SHORT" ? "SHORT" : "LONG", 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side: macroTrend.direction, currentPrice: last.c });
   const hour=60*60e3,buckets=new Map();
   for(const bar of rows){const start=Math.floor(bar.openAt/hour)*hour;if(start+hour>now)continue;const g=buckets.get(start)||{start,o:bar.o,h:bar.h,l:bar.l,c:bar.c,v:0,count:0};g.h=Math.max(g.h,bar.h);g.l=Math.min(g.l,bar.l);g.c=bar.c;g.v+=bar.v;g.count++;buckets.set(start,g);}
   const hourly=[...buckets.values()].filter(x=>x.count>=10).sort((a,b)=>a.start-b.start);
@@ -35460,7 +35490,7 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(!(stopPct<=0.85))return reject("MULTIDAY_STOP_DISTANCE_TOO_WIDE",{stopPct,rawStopPct:rawStop,maximumPct:0.85,stopSource:"1H_SWING_AND_5M_PIVOT"});
   const targetPct=Math.max(0.8,stopPct*2.5),confidence=Math.min(0.91,0.76+Math.min(0.08,Math.abs(Number(macroTrend.score)||0)*0.08)+(volumeRatio!==null&&volumeRatio>=0.8?0.025:0)+(trendTransitionConfirmed?0.02:0));
   const horizonLevels=Object.fromEntries(Object.entries(macroTrend.horizons||{}).map(([key,value])=>[key,{direction:value.direction,swingHigh:value.swingHigh??null,swingLow:value.swingLow??null,close:value.close??null}]));
-  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,strategy:"MULTIDAY_TREND_FOLLOWING",mode:"TREND_HOLD",holdMinutes:10080,sourceStrategy:"DAILY_REGIME_1H_STRUCTURE_5M_PULLBACK_OR_SWING_BREAKOUT",trendTransitionConfirmed,chartEvidence:{timeframes:["1D","2D","3D","4D","5D","6D","1W","4H","1H","15M","5M"],multiDayTrend:macroTrend,macroDirection,trendTransitionConfirmed,return15mPct,return1hPct,return4hPct,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,ema9m5:fast5,ema21m5:slow5,atr5m:atr,pullbackTouched:touched,reclaimConfirmed:pullbackReclaim,swingBreakoutConfirmed:swingBreakout,entryTrigger:pullbackReclaim?"PULLBACK_RECLAIM":"SWING_BREAKOUT",relativeVolume:volumeRatio,bodyAtr,closeLocation,rangeHigh,rangeLow,horizonLevels,stopSource:"1H_SWING_AND_5M_PIVOT",stopPct,targetPct},reason:trendTransitionConfirmed?"A fresh hourly trend transition is confirmed by aligned 15m, 1h and 4h movement; a completed five-minute pullback/reclaim or volume-confirmed swing breakout provides entry timing, while daily/weekly structure remains contextual.":"Multi-day directional regime has aligned hourly structure and a confirmed five-minute pullback/reclaim or volume-confirmed swing breakout. Daily/weekly levels remain context; short-term noise does not invalidate the position."};
+  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,strategy:"MULTIDAY_TREND_FOLLOWING",mode:"TREND_HOLD",holdMinutes:10080,sourceStrategy:"DAILY_REGIME_1H_STRUCTURE_5M_PULLBACK_OR_SWING_BREAKOUT",trendTransitionConfirmed,chartEvidence:{timeframes:["1D","2D","3D","4D","5D","6D","1W","4H","1H","15M","5M"],multiDayTrend:macroTrend,macroDirection,trendTransitionConfirmed,return15mPct,return1hPct,return4hPct,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,ema9m5:fast5,ema21m5:slow5,atr5m:atr,pullbackTouched:touched,reclaimConfirmed:pullbackReclaim,swingBreakoutConfirmed:swingBreakout,entryTrigger:pullbackReclaim?"PULLBACK_RECLAIM":"SWING_BREAKOUT",relativeVolume:volumeRatio,bodyAtr,closeLocation,rangeHigh,rangeLow,entryRangePosition:entryLocation.position,entryRangeHigh:entryLocation.rangeHigh,entryRangeLow:entryLocation.rangeLow,entryRangeLookbackBars:entryLocation.lookbackBars,horizonLevels,stopSource:"1H_SWING_AND_5M_PIVOT",stopPct,targetPct},reason:trendTransitionConfirmed?"A fresh hourly trend transition is confirmed by aligned 15m, 1h and 4h movement; a completed five-minute pullback/reclaim or volume-confirmed swing breakout provides entry timing, while daily/weekly structure remains contextual.":"Multi-day directional regime has aligned hourly structure and a confirmed five-minute pullback/reclaim or volume-confirmed swing breakout. Daily/weekly levels remain context; short-term noise does not invalidate the position."};
 }
 
 async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveEvidence, paperStorage, coreScalpCandles = {}, coreTrendCandles = {}, dailyTrendCandles = {}) {
