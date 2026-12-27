@@ -7,7 +7,7 @@ assert.ok(source.includes("CIEL_LIMIT_REACH_EMPIRICAL_GATES_V1"));
 function extractFunction(name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Missing ${name}`);
-  const end = source.indexOf(`\n__name(${name},`, start);
+  const end = source.indexOf(`\\n__name(${name},`, start);
   assert.notEqual(end, -1, `Missing end marker for ${name}`);
   return source.slice(start, end);
 }
@@ -30,18 +30,31 @@ const mixed = { status: "READY", n5: 17, n15: 17, up5Pct: 50, up15Pct: 55 };
 assert.equal(selectLimitReachCandidate(baselineLong, intradayShort), baselineLong);
 assert.equal(selectLimitReachCandidate(baselineShort, intradayShort), intradayShort);
 assert.equal(selectLimitReachCandidate(null, intradayShort), intradayShort);
+assert.equal(selectLimitReachCandidate(baselineShort, intradayLong), baselineShort);
 
-assert.equal(limitReachEmpiricalGate(baselineLong, broadDown).allowed, true);
-assert.equal(limitReachEmpiricalGate(baselineLong, mixed).allowed, true);
-assert.equal(limitReachEmpiricalGate(baselineLong, broadUp).reason,
-  "LIMIT_REACH_BASELINE_LONG_BLOCKED_BROAD_UP_BREADTH");
-assert.equal(limitReachEmpiricalGate(baselineShort, broadDown).reason,
-  "LIMIT_REACH_BASELINE_SHORT_NEGATIVE_PAPER_EXPECTANCY");
+// The empirical gate is directional, not a hard-coded expectancy table by strategy variant.
+assert.equal(limitReachEmpiricalGate(baselineLong, broadDown).reason,
+  "LIMIT_REACH_LONG_OPPOSES_BROAD_DOWN_BREADTH");
 assert.equal(limitReachEmpiricalGate(intradayLong, broadDown).reason,
-  "LIMIT_REACH_INTRADAY_LONG_NEGATIVE_PAPER_EXPECTANCY");
+  "LIMIT_REACH_LONG_OPPOSES_BROAD_DOWN_BREADTH");
+assert.equal(limitReachEmpiricalGate(baselineShort, broadDown).allowed, true);
 assert.equal(limitReachEmpiricalGate(intradayShort, broadDown).allowed, true);
-assert.equal(limitReachEmpiricalGate(intradayShort, mixed).reason,
-  "LIMIT_REACH_INTRADAY_SHORT_REQUIRES_BROAD_DOWN_BREADTH");
-assert.equal(limitReachEmpiricalGate(intradayShort, null).allowed, false);
 
-console.log("CIEL Limit Reach empirical variant and breadth regression tests passed.");
+assert.equal(limitReachEmpiricalGate(baselineShort, broadUp).reason,
+  "LIMIT_REACH_SHORT_OPPOSES_BROAD_UP_BREADTH");
+assert.equal(limitReachEmpiricalGate(intradayShort, broadUp).reason,
+  "LIMIT_REACH_SHORT_OPPOSES_BROAD_UP_BREADTH");
+assert.equal(limitReachEmpiricalGate(baselineLong, broadUp).allowed, true);
+assert.equal(limitReachEmpiricalGate(intradayLong, broadUp).allowed, true);
+
+assert.equal(limitReachEmpiricalGate(baselineLong, mixed).allowed, true);
+assert.equal(limitReachEmpiricalGate(intradayShort, mixed).allowed, true);
+
+const missing = limitReachEmpiricalGate(intradayShort, null);
+assert.equal(missing.allowed, true);
+assert.equal(missing.breadthReady, false);
+const insufficient = limitReachEmpiricalGate(intradayLong, { ...broadDown, n5: 3 });
+assert.equal(insufficient.allowed, true);
+assert.equal(insufficient.breadthReady, false);
+
+console.log("CIEL Limit Reach candidate-selection and directional-breadth regression tests passed.");
