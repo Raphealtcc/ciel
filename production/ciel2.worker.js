@@ -12716,10 +12716,12 @@ async function updateLimitReachShadowLab(env, symbol, oneRows, fiveRows, current
 }
 __name(updateLimitReachShadowLab, "updateLimitReachShadowLab");
 __name2(updateLimitReachShadowLab, "updateLimitReachShadowLab");
-function limitReachRejectionWindow(oneMinuteReady, fallbackMaxAgeMs = 15 * 60e3) {
+function limitReachRejectionWindow(oneMinuteReady, scanIntervalMs = 5 * 6e4, fallbackMaxAgeMs = 15 * 6e4) {
+  const cadenceMs = Number(scanIntervalMs) > 0 ? Number(scanIntervalMs) : 5 * 6e4;
+  const fallbackAgeMs = Math.max(0, Number(fallbackMaxAgeMs) || 15 * 6e4);
   return oneMinuteReady
-    ? { lookbackBars: 6, maxAgeMs: 6 * 60e3, durationMinutes: 6 }
-    : { lookbackBars: 3, maxAgeMs: Math.max(0, Number(fallbackMaxAgeMs) || 15 * 60e3), durationMinutes: Math.max(0, Number(fallbackMaxAgeMs) || 15 * 60e3) / 6e4 };
+    ? { lookbackBars: Math.ceil(cadenceMs / 6e4) + 1, maxAgeMs: cadenceMs + 6e4, durationMinutes: (cadenceMs + 6e4) / 6e4 }
+    : { lookbackBars: 3, maxAgeMs: fallbackAgeMs, durationMinutes: fallbackAgeMs / 6e4 };
 }
 __name(limitReachRejectionWindow, "limitReachRejectionWindow");
 
@@ -12891,7 +12893,7 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
     });
   }
   const rejectionBuffer = Math.max(entryAtr * 0.08, currentPrice * 1e-4);
-  const rejectionWindow = limitReachRejectionWindow(useOneMinute, 10 * 6e4);
+  const rejectionWindow = limitReachRejectionWindow(useOneMinute, CYCLE, 10 * 6e4);
   const recentEntryCandles = entryCandles.slice(-rejectionWindow.lookbackBars);
   const detectedEdgeRejection = side === "LONG" ? [...recentEntryCandles].reverse().find((c) => c.low <= support.upper + rejectionBuffer && c.close > support.upper + rejectionBuffer && c.close > c.open) : [...recentEntryCandles].reverse().find((c) => c.high >= resistance.lower - rejectionBuffer && c.close < resistance.lower - rejectionBuffer && c.close < c.open);
   const detectedRejectionAgeMs = detectedEdgeRejection ? Number(now) - Number(detectedEdgeRejection.closeAt) : Infinity;
@@ -13100,7 +13102,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   });
   const maxDistance = Math.max(35e-4, Math.min(75e-4, entryAtr / entry * 2.25));
   const rejectionBuffer = Math.max(entryAtr * 0.05, entry * 8e-5);
-  const rejectionWindow = limitReachRejectionWindow(oneReady, 9e5);
+  const rejectionWindow = limitReachRejectionWindow(oneReady, CYCLE, 9e5);
   const recent = entryCandles.slice(-rejectionWindow.lookbackBars);
   const volumeBase = average(entryCandles.slice(-21, -1).map((c) => Number(c.volume) || 0).filter((v) => v > 0));
   const qualified = [];
