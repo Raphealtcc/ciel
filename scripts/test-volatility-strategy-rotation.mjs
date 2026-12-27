@@ -4,10 +4,10 @@ import { readFile } from "node:fs/promises";
 const source = await readFile("production/ciel2.worker.js", "utf8");
 
 function extractFunction(name) {
-  const start = source.indexOf(`function ${name}(`);
-  assert.notEqual(start, -1, `Missing function: ${name}`);
-  const end = source.indexOf(`\n__name(${name},`, start);
-  assert.notEqual(end, -1, `Missing end marker: ${name}`);
+  const start = source.indexOf("function " + name + "(");
+  assert.notEqual(start, -1, "Missing function: " + name);
+  const end = source.indexOf("\n__name(" + name + ",", start);
+  assert.notEqual(end, -1, "Missing end marker: " + name);
   return source.slice(start, end);
 }
 
@@ -34,24 +34,53 @@ assert.equal(resolve(classify(calm),activated,now+31*60*1000).active,false);
 assert.equal(resolve(classify([1.8]),activated,now+5*60*1000).active,true,
   "temporary missing volatility samples must not instantly re-enable Limit Reach");
 
-const primary=["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","5M_TREND+1M_PULLBACK+RECLAIM"];
-const secondary=["5M_TREND_CONTINUATION+BREAKOUT_RETEST"];
-const queues=new Map([...primary,...secondary].map(k=>[k,[]]));
-const normalOrder=order(["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","MULTI_MARKET_LEVEL_SWEEP_RECLAIM"],secondary,queues,false);
-assert.deepEqual(normalOrder.slice(0,3),["1H_TREND+5M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL","MULTI_MARKET_LEVEL_SWEEP_RECLAIM"],
-  "normal regime follows the rotating primary order, not a Limit Reach override");
-const volatileOrder=order(primary.slice().reverse(),secondary,queues,true);
-assert.deepEqual(volatileOrder.slice(0,3),["MULTI_MARKET_LEVEL_SWEEP_RECLAIM","1H_TREND+5M_PULLBACK+RECLAIM","5M_TREND+1M_PULLBACK+RECLAIM"],
-  "volatile regime gives multi-market sweeps and 1h trend first review slots");
+const sweep = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
+const primary = [
+  "MULTIDAY_TREND_FOLLOWING",
+  "1H_TREND+5M_PULLBACK+RECLAIM"
+];
+const secondary = [
+  "LIMIT_REACH_RANGE_REVERSAL",
+  "5M_TREND_CONTINUATION+BREAKOUT_RETEST"
+];
+const strategies = [
+  ...primary,
+  ...secondary,
+  "5M_TREND+1M_PULLBACK+RECLAIM",
+  sweep
+];
+const queues = new Map(strategies.map(key => [key,[]]));
+
+const normalOrder=order(primary,secondary,queues,false);
+assert.deepEqual(normalOrder.slice(0,3),[
+  "MULTIDAY_TREND_FOLLOWING",
+  "1H_TREND+5M_PULLBACK+RECLAIM",
+  "LIMIT_REACH_RANGE_REVERSAL"
+],"normal regime retains the rotating multiday/hourly primary order; Limit Reach does not override it");
+assert.equal(normalOrder.at(-1),sweep,
+  "multi-market level sweeps remain behind trend and other secondary strategies");
+
+const volatileOrder=order(primary,secondary,queues,true);
+assert.deepEqual(volatileOrder.slice(0,3),[
+  "MULTIDAY_TREND_FOLLOWING",
+  "5M_TREND+1M_PULLBACK+RECLAIM",
+  "1H_TREND+5M_PULLBACK+RECLAIM"
+],"volatile regime follows the explicit multiday, five-minute pullback, then hourly review order");
 assert.ok(volatileOrder.includes("LIMIT_REACH_RANGE_REVERSAL"),
-  "Limit Reach remains in the strategy catalog but its candidate generation is separately suspended in volatility");
+  "Limit Reach remains in the catalog but its candidate generation is separately suspended in volatility");
+assert.equal(volatileOrder.at(-1),sweep,
+  "multi-market level sweeps are not promoted ahead of the trend strategies in volatile mode");
 
 assert.ok(source.includes("LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY"));
 assert.ok(source.includes("measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now)"));
 assert.ok(!source.includes("limitReachFirst"));
 assert.ok(!source.includes("preferredLimitReach"));
 assert.ok(!source.includes("SUPPRESSED_BY_LIMIT_REACH_DIRECTION_LOCK"));
-assert.ok(source.includes("group.filter(candidate=>candidate!==preferredExpansion)"),
-  "same-symbol ranking must include Limit Reach in the same confidence/adaptive-score comparison");
+assert.ok(source.includes("const ranked = eligibleGroup.slice().sort((a, b) => {"),
+  "all feasible same-symbol candidates enter one shared ranking");
+assert.ok(source.includes("candidate.adaptiveScore ?? candidate.confidence"));
+assert.ok(source.includes("candidateBreadthPriority(candidate, marketBreadth)"));
+assert.ok(source.includes("candidate === preferredExpansion ? 0.015 : 0"),
+  "confirmed expansion is only a small tie-break, not a selection override");
 
-console.log("PASS: CIEL volatility regime suspends Limit Reach; multi-market sweep and 1h trend lead volatile-mode review; normal strategy rotation has no Limit Reach priority.");
+console.log("PASS: volatility rotation suspends Limit Reach, preserves multiday/hourly trend priority, and keeps sweeps behind higher-priority trend reviews.");
