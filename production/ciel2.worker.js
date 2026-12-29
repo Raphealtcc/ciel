@@ -31767,12 +31767,19 @@ function evaluateAdaptiveMarketPosition2({
   const negativeProfitTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 && profitProtectionArmed &&
     recent.length >= 6 && closeScore >= 4 && adverseStreak >= 2 &&
     givebackPct >= profitGivebackThreshold;
+  // A very large giveback can justify an earlier protective exit with one
+  // confirmed adverse step, but only when at least three independent
+  // deterioration signals remain present. This catches the recorded DOGE
+  // case without treating every small pullback below breakeven as a reversal.
+  const severeGivebackTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 &&
+    profitProtectionArmed && recent.length >= 6 && closeScore >= 3 && adverseStreak >= 1 &&
+    givebackPct >= Math.max(1.0, peakFavourablePct * 0.7, profitGivebackThreshold);
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
-  if (profitDeclineConfirmed || negativeProfitTrailReversalConfirmed) {
+  if (profitDeclineConfirmed || negativeProfitTrailReversalConfirmed || severeGivebackTrailReversalConfirmed) {
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
       profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed,
-      negativeProfitTrailReversalConfirmed, state: nextState };
+      negativeProfitTrailReversalConfirmed, severeGivebackTrailReversalConfirmed, state: nextState };
   }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
