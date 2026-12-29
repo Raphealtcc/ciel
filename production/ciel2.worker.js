@@ -13283,9 +13283,47 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
 __name(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
 __name2(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
 function selectLimitReachCandidate(baseline, intraday) {
-  if (baseline && String(baseline.side || "").toUpperCase() === "LONG") return baseline;
-  if (intraday && String(intraday.side || "").toUpperCase() === "SHORT") return intraday;
-  return baseline || intraday || null;
+  if (!baseline) return intraday || null;
+  if (!intraday) return baseline;
+  const hasFreshEdge = (candidate) => {
+    const validation = String(candidate?.rejectionValidationStatus || "").toUpperCase();
+    return candidate?.edgeRejectionConfirmed === true &&
+      candidate?.rangePositionEntryConfirmed === true &&
+      (!validation || validation === "CONFIRMED");
+  };
+  const baselineFresh = hasFreshEdge(baseline);
+  const intradayFresh = hasFreshEdge(intraday);
+  // A confirmed live edge rejection outranks an unconfirmed range-position
+  // candidate. The later market-regime gate requires this same evidence.
+  if (baselineFresh !== intradayFresh) return baselineFresh ? baseline : intraday;
+  const selectionScore = (candidate) => {
+    const bounded = (value, min, max) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : 0;
+    };
+    const confidence = bounded(candidate?.confidence, 0, 1);
+    const stopPct = bounded(candidate?.stopPct, 0, 100);
+    const targetPct = bounded(candidate?.targetPct, 0, 100);
+    const netRewardRisk = stopPct > 0 && targetPct > 0
+      ? Math.max(0, targetPct - 0.06) / (stopPct + 0.06)
+      : 0;
+    const levelScore = bounded(candidate?.intradayLevelScore, 0, 100) / 100;
+    const rejectionQuality = bounded(candidate?.rejectionQualityScore, 0, 1);
+    const touches = candidate?.repeatedTouches || {};
+    const supportTouches = bounded(touches.low ?? candidate?.zones?.support?.reactions, 0, 6);
+    const resistanceTouches = bounded(touches.high ?? candidate?.zones?.resistance?.reactions, 0, 6);
+    const pairedTouchStrength = Math.min(supportTouches, resistanceTouches) / 6;
+    const localEntryEvidence = String(candidate?.entryVariant || "").toUpperCase() === "INTRADAY_REPEATED_LEVEL"
+      ? 0.0001
+      : 0;
+    return confidence + Math.min(4, netRewardRisk) * 0.015 +
+      levelScore * 0.03 + rejectionQuality * 0.02 +
+      pairedTouchStrength * 0.01 + localEntryEvidence;
+  };
+  const baselineScore = selectionScore(baseline);
+  const intradayScore = selectionScore(intraday);
+  // Exact ties favour the local repeated-level candidate, not either direction.
+  return intradayScore >= baselineScore ? intraday : baseline;
 }
 __name(selectLimitReachCandidate, "selectLimitReachCandidate");
 __name2(selectLimitReachCandidate, "selectLimitReachCandidate");
