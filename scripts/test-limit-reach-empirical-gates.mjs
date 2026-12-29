@@ -27,10 +27,68 @@ const broadDown = { status: "READY", n5: 17, n15: 17, up5Pct: 15, up15Pct: 18 };
 const broadUp = { status: "READY", n5: 17, n15: 17, up5Pct: 92, up15Pct: 88 };
 const mixed = { status: "READY", n5: 17, n15: 17, up5Pct: 50, up15Pct: 55 };
 
-assert.equal(selectLimitReachCandidate(baselineLong, intradayShort), baselineLong);
-assert.equal(selectLimitReachCandidate(baselineShort, intradayShort), intradayShort);
-assert.equal(selectLimitReachCandidate(null, intradayShort), intradayShort);
-assert.equal(selectLimitReachCandidate(baselineShort, intradayLong), baselineShort);
+const fresh = (candidate) => ({
+  ...candidate,
+  edgeRejectionConfirmed: true,
+  rangePositionEntryConfirmed: true,
+  rejectionValidationStatus: "CONFIRMED"
+});
+const unconfirmedBaselineLong = {
+  ...baselineLong, confidence: 0.95, stopPct: 0.4, targetPct: 1.2,
+  edgeRejectionConfirmed: false, rangePositionEntryConfirmed: true,
+  rejectionValidationStatus: "NOT_PRESENT"
+};
+const unconfirmedBaselineShort = {
+  ...baselineShort, confidence: 0.95, stopPct: 0.4, targetPct: 1.2,
+  edgeRejectionConfirmed: false, rangePositionEntryConfirmed: true,
+  rejectionValidationStatus: "NOT_PRESENT"
+};
+const confirmedIntradayLong = fresh({
+  ...intradayLong, confidence: 0.75, stopPct: 0.7, targetPct: 1.1,
+  intradayLevelScore: 86, rejectionQualityScore: 0.8,
+  repeatedTouches: { high: 3, low: 3 }
+});
+const confirmedIntradayShort = fresh({
+  ...intradayShort, confidence: 0.75, stopPct: 0.7, targetPct: 1.1,
+  intradayLevelScore: 86, rejectionQualityScore: 0.8,
+  repeatedTouches: { high: 3, low: 3 }
+});
+
+// A confirmed live edge rejection outranks an unconfirmed range-position
+// candidate, regardless of LONG/SHORT direction.
+assert.equal(selectLimitReachCandidate(unconfirmedBaselineLong, confirmedIntradayShort), confirmedIntradayShort);
+assert.equal(selectLimitReachCandidate(unconfirmedBaselineShort, confirmedIntradayLong), confirmedIntradayLong);
+assert.equal(selectLimitReachCandidate(null, confirmedIntradayShort), confirmedIntradayShort);
+assert.equal(selectLimitReachCandidate(unconfirmedBaselineShort, null), unconfirmedBaselineShort);
+assert.equal(selectLimitReachCandidate(null, null), null);
+
+// When both candidates are confirmed, score confidence, fee-adjusted R:R,
+// and repeated-level evidence without a side-specific preference.
+const strongBaselineLong = fresh({
+  ...baselineLong, confidence: 0.96, stopPct: 0.25, targetPct: 1.4,
+  repeatedTouches: { high: 3, low: 3 }
+});
+const weakIntradayShort = fresh({
+  ...intradayShort, confidence: 0.72, stopPct: 0.8, targetPct: 0.9,
+  intradayLevelScore: 35, rejectionQualityScore: 0.4
+});
+assert.equal(selectLimitReachCandidate(strongBaselineLong, weakIntradayShort), strongBaselineLong);
+const weakBaselineShort = fresh({
+  ...baselineShort, confidence: 0.72, stopPct: 0.8, targetPct: 0.9
+});
+const strongIntradayLong = fresh({
+  ...intradayLong, confidence: 0.90, stopPct: 0.25, targetPct: 1.2,
+  intradayLevelScore: 92, rejectionQualityScore: 0.95,
+  repeatedTouches: { high: 4, low: 4 }
+});
+assert.equal(selectLimitReachCandidate(weakBaselineShort, strongIntradayLong), strongIntradayLong);
+const tiedBaseline = fresh({
+  ...baselineLong, confidence: 0.8, stopPct: 0.4, targetPct: 0.8
+});
+const tiedIntraday = fresh({
+  ...intradayShort, confidence: 0.8, stopPct: 0.4, targetPct: 0.8
+});
+assert.equal(selectLimitReachCandidate(tiedBaseline, tiedIntraday), tiedIntraday);
 
 // The empirical gate is directional, not a hard-coded expectancy table by strategy variant.
 assert.equal(limitReachEmpiricalGate(baselineLong, broadDown).reason,
