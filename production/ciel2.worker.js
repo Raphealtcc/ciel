@@ -13357,9 +13357,63 @@ function classifyLimitReachEntryRegime(oneMinuteRows, fiveMinuteRows, now = Date
   const stableRange = efficiency <= 0.48 && emaGapPct <= 0.28 &&
     Math.abs(r15) <= 1.2 && Math.abs(r60) <= 1.5 && Math.abs(r180) <= 1.5 &&
     widthPct >= 0.25 && widthPct <= 2.2 && highTouches >= 2 && lowTouches >= 2;
-  const regime = establishedUptrend ? "TREND_UP" : establishedDowntrend ? "TREND_DOWN" : stableRange ? "RANGE" : "TRANSITION";
-  return { regime, reason: regime === "RANGE" ? "FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED" : "FOUR_HOUR_RANGE_NOT_CONFIRMED",
-    timeframe, observationWindowMinutes: 240, widthPct, efficiency, emaGapPct, r15, r60, r180, highTouches, lowTouches, maxGapMs };
+
+  // A coin can remain in a broad post-impulse consolidation for 1-2 days even
+  // when the latest four-hour window has not printed two clean pivots at both
+  // edges. Confirm that state per symbol using the 24h five-minute structure,
+  // then require the latest four hours to be materially compressed and quiet.
+  const dailyBars = five.slice(-288);
+  const dailyReady = dailyBars.length >= 288 && maxGapOf(dailyBars) <= 12.5 * 6e4;
+  let dailyWidthPct = null, dailyEfficiency = null, dailyHighTouches = 0, dailyLowTouches = 0;
+  let recentCompressionRatio = null;
+  if (dailyReady) {
+    const dailyCloses = dailyBars.map((bar) => bar.c);
+    const dailyHigh = Math.max(...dailyBars.map((bar) => bar.h));
+    const dailyLow = Math.min(...dailyBars.map((bar) => bar.l));
+    const dailyWidth = dailyHigh - dailyLow;
+    const dailyMean = (dailyHigh + dailyLow) / 2;
+    dailyWidthPct = dailyMean > 0 ? dailyWidth / dailyMean * 100 : null;
+    let dailyPathPct = 0;
+    for (let i = 1; i < dailyCloses.length; i++) {
+      dailyPathPct += Math.abs((dailyCloses[i] / dailyCloses[i - 1] - 1) * 100);
+    }
+    dailyEfficiency = dailyPathPct > 0
+      ? Math.abs((dailyCloses.at(-1) / dailyCloses[0] - 1) * 100) / dailyPathPct
+      : 0;
+    let lastDailyHighIndex = -99, lastDailyLowIndex = -99;
+    for (let i = 1; i < dailyBars.length - 1; i++) {
+      const bar = dailyBars[i];
+      if (bar.h >= dailyHigh - dailyWidth * 0.22 &&
+          bar.h >= dailyBars[i - 1].h && bar.h >= dailyBars[i + 1].h &&
+          i - lastDailyHighIndex >= 2) {
+        dailyHighTouches++;
+        lastDailyHighIndex = i;
+      }
+      if (bar.l <= dailyLow + dailyWidth * 0.22 &&
+          bar.l <= dailyBars[i - 1].l && bar.l <= dailyBars[i + 1].l &&
+          i - lastDailyLowIndex >= 2) {
+        dailyLowTouches++;
+        lastDailyLowIndex = i;
+      }
+    }
+    recentCompressionRatio = dailyWidthPct > 0 ? widthPct / dailyWidthPct : null;
+  }
+  const postImpulseConsolidation = dailyReady &&
+    Number.isFinite(dailyWidthPct) && dailyWidthPct >= 0.8 && dailyWidthPct <= 12 &&
+    Number.isFinite(dailyEfficiency) && dailyEfficiency <= 0.22 &&
+    dailyHighTouches >= 3 && dailyLowTouches >= 3 &&
+    Number.isFinite(recentCompressionRatio) && recentCompressionRatio <= 0.65 &&
+    efficiency <= 0.55 && emaGapPct <= 0.35 &&
+    Math.abs(r15) <= 1.2 && Math.abs(r60) <= 1.5 && Math.abs(r180) <= 1.5;
+  const rangeConfirmed = stableRange || postImpulseConsolidation;
+  const regime = establishedUptrend ? "TREND_UP" : establishedDowntrend ? "TREND_DOWN" : rangeConfirmed ? "RANGE" : "TRANSITION";
+  const rangeReason = stableRange ? "FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED" :
+    postImpulseConsolidation ? "POST_IMPULSE_24H_CONSOLIDATION_CONFIRMED" : "FOUR_HOUR_OR_24H_RANGE_NOT_CONFIRMED";
+  return { regime, reason: regime === "RANGE" ? rangeReason : "FOUR_HOUR_OR_24H_RANGE_NOT_CONFIRMED",
+    timeframe, observationWindowMinutes: postImpulseConsolidation && !stableRange ? 1440 : 240,
+    rangeType: postImpulseConsolidation && !stableRange ? "POST_IMPULSE_CONSOLIDATION" : stableRange ? "FOUR_HOUR_RANGE" : null,
+    widthPct, efficiency, emaGapPct, r15, r60, r180, highTouches, lowTouches,
+    dailyWidthPct, dailyEfficiency, dailyHighTouches, dailyLowTouches, recentCompressionRatio, maxGapMs };
 }
 function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null, livePrice = null, livePriceAt = null) {
   const baselineDiagnostics = [], intradayDiagnostics = [];
@@ -31664,14 +31718,23 @@ function evaluateAdaptiveMarketPosition2({
     : signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
   // Winners are treated separately: protect the original stop, but require persistent
   // deterioration across multiple samples before surrendering an open profit.
+  const profitGivebackThreshold = Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
   const profitDeclineConfirmed = currentNetProfitPct > 0 && recent.length >= 6 &&
     closeScore >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    adverseStreak >= 3 && givebackPct >= Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
+    adverseStreak >= 3 && givebackPct >= profitGivebackThreshold;
+  // If an armed profit floor has already been crossed and net PnL is now
+  // negative, require stronger evidence of thesis deterioration before closing.
+  // Do not keep holding solely because the market has already gapped through
+  // the protected floor; that was allowing winners to become full stop losses.
+  const negativeProfitTrailReversalConfirmed = currentNetProfitPct <= 0 && profitProtectionArmed &&
+    recent.length >= 6 && closeScore >= 4 && adverseStreak >= 2 &&
+    givebackPct >= profitGivebackThreshold;
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
-  if (profitDeclineConfirmed) {
+  if (profitDeclineConfirmed || negativeProfitTrailReversalConfirmed) {
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
-      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
+      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed,
+      negativeProfitTrailReversalConfirmed, state: nextState };
   }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
@@ -31758,7 +31821,7 @@ function evaluateAdaptiveMarketPosition2({
     }
     if (!stopIsValid) {
       return { action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN_HOLD",
-        profitProtectionTriggered: false, ...metrics, state: nextState };
+        profitProtectionTriggered: false, negativeProfitTrailReversalConfirmed, ...metrics, state: nextState };
     }
     nextState.dynamicNetProfitStopPrice = proposedStop;
   }
