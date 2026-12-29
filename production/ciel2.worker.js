@@ -31726,7 +31726,7 @@ function evaluateAdaptiveMarketPosition2({
   // negative, require stronger evidence of thesis deterioration before closing.
   // Do not keep holding solely because the market has already gapped through
   // the protected floor; that was allowing winners to become full stop losses.
-  const negativeProfitTrailReversalConfirmed = currentNetProfitPct <= 0 && profitProtectionArmed &&
+  const negativeProfitTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 && profitProtectionArmed &&
     recent.length >= 6 && closeScore >= 4 && adverseStreak >= 2 &&
     givebackPct >= profitGivebackThreshold;
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
