@@ -12716,6 +12716,15 @@ async function updateLimitReachShadowLab(env, symbol, oneRows, fiveRows, current
 }
 __name(updateLimitReachShadowLab, "updateLimitReachShadowLab");
 __name2(updateLimitReachShadowLab, "updateLimitReachShadowLab");
+function limitReachRejectionWindow(oneMinuteReady, scanIntervalMs = 5 * 6e4, fallbackMaxAgeMs = 15 * 6e4) {
+  const cadenceMs = Number(scanIntervalMs) > 0 ? Number(scanIntervalMs) : 5 * 6e4;
+  const fallbackAgeMs = Math.max(0, Number(fallbackMaxAgeMs) || 15 * 6e4);
+  return oneMinuteReady
+    ? { lookbackBars: Math.ceil(cadenceMs / 6e4) + 1, maxAgeMs: cadenceMs + 6e4, durationMinutes: (cadenceMs + 6e4) / 6e4 }
+    : { lookbackBars: 3, maxAgeMs: fallbackAgeMs, durationMinutes: fallbackAgeMs / 6e4 };
+}
+__name(limitReachRejectionWindow, "limitReachRejectionWindow");
+
 function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null, livePrice = null, livePriceAt = null) {
   const reject = /* @__PURE__ */ __name((reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({
@@ -12884,10 +12893,11 @@ function analyzeLimitReachOuterRange(symbol, rows, now = Date.now(), diagnostics
     });
   }
   const rejectionBuffer = Math.max(entryAtr * 0.08, currentPrice * 1e-4);
-  const recentEntryCandles = entryCandles.slice(-3);
+  const rejectionWindow = limitReachRejectionWindow(useOneMinute, CYCLE, 10 * 6e4);
+  const recentEntryCandles = entryCandles.slice(-rejectionWindow.lookbackBars);
   const detectedEdgeRejection = side === "LONG" ? [...recentEntryCandles].reverse().find((c) => c.low <= support.upper + rejectionBuffer && c.close > support.upper + rejectionBuffer && c.close > c.open) : [...recentEntryCandles].reverse().find((c) => c.high >= resistance.lower - rejectionBuffer && c.close < resistance.lower - rejectionBuffer && c.close < c.open);
   const detectedRejectionAgeMs = detectedEdgeRejection ? Number(now) - Number(detectedEdgeRejection.closeAt) : Infinity;
-  const maximumRejectionAgeMs = useOneMinute ? 2 * 6e4 : 10 * 6e4;
+  const maximumRejectionAgeMs = rejectionWindow.maxAgeMs;
   const detectedRejectionClose = Number(detectedEdgeRejection?.close);
   const detectedRejectionMovePct = detectedRejectionClose > 0 ? side === "LONG" ? (currentPrice / detectedRejectionClose - 1) * 100 : (detectedRejectionClose / currentPrice - 1) * 100 : Infinity;
   const maximumRejectionChasePct = currentPrice > 0 ? Math.max(0.08, entryAtr / currentPrice * 100 * 1.25) : 0;
@@ -13092,7 +13102,8 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   });
   const maxDistance = Math.max(35e-4, Math.min(75e-4, entryAtr / entry * 2.25));
   const rejectionBuffer = Math.max(entryAtr * 0.05, entry * 8e-5);
-  const recent = entryCandles.slice(-3);
+  const rejectionWindow = limitReachRejectionWindow(oneReady, CYCLE, 9e5);
+  const recent = entryCandles.slice(-rejectionWindow.lookbackBars);
   const volumeBase = average(entryCandles.slice(-21, -1).map((c) => Number(c.volume) || 0).filter((v) => v > 0));
   const qualified = [];
   const assess = /* @__PURE__ */ __name((side2, zone2) => {
@@ -13105,7 +13116,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     const rejection = [...recent].reverse().find((c) => side2 === "LONG" ? c.low <= Number(zone2.upper) + rejectionBuffer && c.close > Number(zone2.upper) + rejectionBuffer && c.close > c.open : c.high >= Number(zone2.lower) - rejectionBuffer && c.close < Number(zone2.lower) - rejectionBuffer && c.close < c.open);
     if (!rejection) return;
     const rejectionAge = Number(now) - Number(rejection.closeAt);
-    if (!(rejectionAge >= 0 && rejectionAge <= (oneReady ? 18e4 : 9e5))) return;
+    if (!(rejectionAge >= 0 && rejectionAge <= rejectionWindow.maxAgeMs)) return;
     const lastTwo = entryCandles.slice(-2), invalidation = Math.max(entryAtr * 0.2, entry * 4e-4);
     if (lastTwo.length === 2 && (side2 === "LONG" ? lastTwo.every((c) => c.close < Number(zone2.lower) - invalidation) : lastTwo.every((c) => c.close > Number(zone2.upper) + invalidation))) return;
     const volumeRatio = volumeBase > 0 ? Number(rejection.volume || 0) / volumeBase : null;
@@ -13118,7 +13129,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     const rejectionWickRatio = clamp2(rejectionWickSize / rejectionRange, 0, 1);
     const rejectionQualityScore = clamp2(0.65 * directionalCloseLocation + 0.35 * Math.min(1, rejectionWickRatio * 2), 0, 1);
     const rejectionQualityAdjustment = (rejectionQualityScore - 0.5) * 6;
-    const rejectionAgeAdjustment = rejectionAge <= 6e4 ? 2 : rejectionAge <= 12e4 ? 1 : -1;
+    const rejectionAgeAdjustment = rejectionAge <= 6e4 ? 2 : rejectionAge <= 3 * 6e4 ? 1 : rejectionAge <= 6 * 6e4 ? 0 : -2;
     const volumeBonus = volumeRatio !== null && volumeRatio >= 1.2 && volumeRatio <= 3 ? 4 : volumeRatio !== null && volumeRatio > 3 ? 2 : volumeRatio !== null && volumeRatio < 0.5 ? -2 : 0;
     const tfBonus = zone2.timeframe === "5m" ? 7 : 3;
     const recency = Math.max(0, 10 - Number(zone2.recencyBars || 0) / (zone2.timeframe === "5m" ? 24 : 20));
@@ -13137,7 +13148,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
     nearbySupportZones: lows.length,
     nearbyResistanceZones: highs.length,
     maximumEntryDistancePct: maxDistance * 100,
-    rejectionWindowMinutes: oneReady ? 3 : 15
+    rejectionWindowMinutes: rejectionWindow.durationMinutes
   });
   const side = signal.side, zone = signal.zone;
   const anchor = side === "LONG" ? Number(zone.lower) : Number(zone.upper);
@@ -13198,6 +13209,7 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
   const confidence = clamp2(0.73 + Math.min(0.06, Math.max(0, Number(zone.reactions) - 2) * 0.015) +
     (zone.timeframe === "5m" ? 0.025 : 0.01) + (signal.rejectionAge <= 6e4 ? 0.02 : 0.01) +
     (signal.volumeRatio !== null && signal.volumeRatio >= 1.2 && signal.volumeRatio <= 3 ? 0.005 : 0) +
+    (signal.rejectionAge <= 6e4 ? 0.02 : signal.rejectionAge <= 3 * 6e4 ? 0.01 : 0) +
     (signal.rejectionQualityScore - 0.5) * 0.02, 0.72, 0.9);
   const edgeComponent = side === "SHORT" ? "LIMIT_REACH_REPEATED_RESISTANCE_REJECTIONS" : "LIMIT_REACH_REPEATED_SUPPORT_REJECTIONS";
   return {
@@ -13271,9 +13283,47 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
 __name(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
 __name2(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
 function selectLimitReachCandidate(baseline, intraday) {
-  if (baseline && String(baseline.side || "").toUpperCase() === "LONG") return baseline;
-  if (intraday && String(intraday.side || "").toUpperCase() === "SHORT") return intraday;
-  return baseline || intraday || null;
+  if (!baseline) return intraday || null;
+  if (!intraday) return baseline;
+  const hasFreshEdge = (candidate) => {
+    const validation = String(candidate?.rejectionValidationStatus || "").toUpperCase();
+    return candidate?.edgeRejectionConfirmed === true &&
+      candidate?.rangePositionEntryConfirmed === true &&
+      (!validation || validation === "CONFIRMED");
+  };
+  const baselineFresh = hasFreshEdge(baseline);
+  const intradayFresh = hasFreshEdge(intraday);
+  // A confirmed live edge rejection outranks an unconfirmed range-position
+  // candidate. The later market-regime gate requires this same evidence.
+  if (baselineFresh !== intradayFresh) return baselineFresh ? baseline : intraday;
+  const selectionScore = (candidate) => {
+    const bounded = (value, min, max) => {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : 0;
+    };
+    const confidence = bounded(candidate?.confidence, 0, 1);
+    const stopPct = bounded(candidate?.stopPct, 0, 100);
+    const targetPct = bounded(candidate?.targetPct, 0, 100);
+    const netRewardRisk = stopPct > 0 && targetPct > 0
+      ? Math.max(0, targetPct - 0.06) / (stopPct + 0.06)
+      : 0;
+    const levelScore = bounded(candidate?.intradayLevelScore, 0, 100) / 100;
+    const rejectionQuality = bounded(candidate?.rejectionQualityScore, 0, 1);
+    const touches = candidate?.repeatedTouches || {};
+    const supportTouches = bounded(touches.low ?? candidate?.zones?.support?.reactions, 0, 6);
+    const resistanceTouches = bounded(touches.high ?? candidate?.zones?.resistance?.reactions, 0, 6);
+    const pairedTouchStrength = Math.min(supportTouches, resistanceTouches) / 6;
+    const localEntryEvidence = String(candidate?.entryVariant || "").toUpperCase() === "INTRADAY_REPEATED_LEVEL"
+      ? 0.0001
+      : 0;
+    return confidence + Math.min(4, netRewardRisk) * 0.015 +
+      levelScore * 0.03 + rejectionQuality * 0.02 +
+      pairedTouchStrength * 0.01 + localEntryEvidence;
+  };
+  const baselineScore = selectionScore(baseline);
+  const intradayScore = selectionScore(intraday);
+  // Exact ties favour the local repeated-level candidate, not either direction.
+  return intradayScore >= baselineScore ? intraday : baseline;
 }
 __name(selectLimitReachCandidate, "selectLimitReachCandidate");
 __name2(selectLimitReachCandidate, "selectLimitReachCandidate");
@@ -13345,9 +13395,63 @@ function classifyLimitReachEntryRegime(oneMinuteRows, fiveMinuteRows, now = Date
   const stableRange = efficiency <= 0.48 && emaGapPct <= 0.28 &&
     Math.abs(r15) <= 1.2 && Math.abs(r60) <= 1.5 && Math.abs(r180) <= 1.5 &&
     widthPct >= 0.25 && widthPct <= 2.2 && highTouches >= 2 && lowTouches >= 2;
-  const regime = establishedUptrend ? "TREND_UP" : establishedDowntrend ? "TREND_DOWN" : stableRange ? "RANGE" : "TRANSITION";
-  return { regime, reason: regime === "RANGE" ? "FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED" : "FOUR_HOUR_RANGE_NOT_CONFIRMED",
-    timeframe, observationWindowMinutes: 240, widthPct, efficiency, emaGapPct, r15, r60, r180, highTouches, lowTouches, maxGapMs };
+
+  // A coin can remain in a broad post-impulse consolidation for 1-2 days even
+  // when the latest four-hour window has not printed two clean pivots at both
+  // edges. Confirm that state per symbol using the 24h five-minute structure,
+  // then require the latest four hours to be materially compressed and quiet.
+  const dailyBars = five.slice(-288);
+  const dailyReady = dailyBars.length >= 288 && maxGapOf(dailyBars) <= 12.5 * 6e4;
+  let dailyWidthPct = null, dailyEfficiency = null, dailyHighTouches = 0, dailyLowTouches = 0;
+  let recentCompressionRatio = null;
+  if (dailyReady) {
+    const dailyCloses = dailyBars.map((bar) => bar.c);
+    const dailyHigh = Math.max(...dailyBars.map((bar) => bar.h));
+    const dailyLow = Math.min(...dailyBars.map((bar) => bar.l));
+    const dailyWidth = dailyHigh - dailyLow;
+    const dailyMean = (dailyHigh + dailyLow) / 2;
+    dailyWidthPct = dailyMean > 0 ? dailyWidth / dailyMean * 100 : null;
+    let dailyPathPct = 0;
+    for (let i = 1; i < dailyCloses.length; i++) {
+      dailyPathPct += Math.abs((dailyCloses[i] / dailyCloses[i - 1] - 1) * 100);
+    }
+    dailyEfficiency = dailyPathPct > 0
+      ? Math.abs((dailyCloses.at(-1) / dailyCloses[0] - 1) * 100) / dailyPathPct
+      : 0;
+    let lastDailyHighIndex = -99, lastDailyLowIndex = -99;
+    for (let i = 1; i < dailyBars.length - 1; i++) {
+      const bar = dailyBars[i];
+      if (bar.h >= dailyHigh - dailyWidth * 0.22 &&
+          bar.h >= dailyBars[i - 1].h && bar.h >= dailyBars[i + 1].h &&
+          i - lastDailyHighIndex >= 2) {
+        dailyHighTouches++;
+        lastDailyHighIndex = i;
+      }
+      if (bar.l <= dailyLow + dailyWidth * 0.22 &&
+          bar.l <= dailyBars[i - 1].l && bar.l <= dailyBars[i + 1].l &&
+          i - lastDailyLowIndex >= 2) {
+        dailyLowTouches++;
+        lastDailyLowIndex = i;
+      }
+    }
+    recentCompressionRatio = dailyWidthPct > 0 ? widthPct / dailyWidthPct : null;
+  }
+  const postImpulseConsolidation = dailyReady &&
+    Number.isFinite(dailyWidthPct) && dailyWidthPct >= 0.8 && dailyWidthPct <= 12 &&
+    Number.isFinite(dailyEfficiency) && dailyEfficiency <= 0.22 &&
+    dailyHighTouches >= 3 && dailyLowTouches >= 3 &&
+    Number.isFinite(recentCompressionRatio) && recentCompressionRatio <= 0.65 &&
+    efficiency <= 0.55 && emaGapPct <= 0.35 &&
+    Math.abs(r15) <= 1.2 && Math.abs(r60) <= 1.5 && Math.abs(r180) <= 1.5;
+  const rangeConfirmed = stableRange || postImpulseConsolidation;
+  const regime = establishedUptrend ? "TREND_UP" : establishedDowntrend ? "TREND_DOWN" : rangeConfirmed ? "RANGE" : "TRANSITION";
+  const rangeReason = stableRange ? "FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED" :
+    postImpulseConsolidation ? "POST_IMPULSE_24H_CONSOLIDATION_CONFIRMED" : "FOUR_HOUR_OR_24H_RANGE_NOT_CONFIRMED";
+  return { regime, reason: regime === "RANGE" ? rangeReason : "FOUR_HOUR_OR_24H_RANGE_NOT_CONFIRMED",
+    timeframe, observationWindowMinutes: postImpulseConsolidation && !stableRange ? 1440 : 240,
+    rangeType: postImpulseConsolidation && !stableRange ? "POST_IMPULSE_CONSOLIDATION" : stableRange ? "FOUR_HOUR_RANGE" : null,
+    widthPct, efficiency, emaGapPct, r15, r60, r180, highTouches, lowTouches,
+    dailyWidthPct, dailyEfficiency, dailyHighTouches, dailyLowTouches, recentCompressionRatio, maxGapMs };
 }
 function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null, livePrice = null, livePriceAt = null) {
   const baselineDiagnostics = [], intradayDiagnostics = [];
@@ -13838,7 +13942,7 @@ function regimeEvidence(candidate, eventIntel) {
 }
 __name(regimeEvidence, "regimeEvidence");
 
-function limitReachEmpiricalGate(candidate, breadth) {
+function limitReachEmpiricalGate(candidate, breadth) { /* CIEL_LIMIT_REACH_EMPIRICAL_GATES_V1 */
   const side = String(candidate?.side || "").toUpperCase();
   const variant = String(candidate?.entryVariant || "OUTER_RANGE_BASELINE").toUpperCase();
   const status = String(breadth?.status || "").toUpperCase();
@@ -31652,14 +31756,30 @@ function evaluateAdaptiveMarketPosition2({
     : signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
   // Winners are treated separately: protect the original stop, but require persistent
   // deterioration across multiple samples before surrendering an open profit.
+  const profitGivebackThreshold = Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
   const profitDeclineConfirmed = currentNetProfitPct > 0 && recent.length >= 6 &&
     closeScore >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    adverseStreak >= 3 && givebackPct >= Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
+    adverseStreak >= 3 && givebackPct >= profitGivebackThreshold;
+  // If an armed profit floor has already been crossed and net PnL is now
+  // negative, require stronger evidence of thesis deterioration before closing.
+  // Do not keep holding solely because the market has already gapped through
+  // the protected floor; that was allowing winners to become full stop losses.
+  const negativeProfitTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 && profitProtectionArmed &&
+    recent.length >= 6 && closeScore >= 4 && adverseStreak >= 2 &&
+    givebackPct >= profitGivebackThreshold;
+  // A very large giveback can justify an earlier protective exit with one
+  // confirmed adverse step, but only when at least three independent
+  // deterioration signals remain present. This catches the recorded DOGE
+  // case without treating every small pullback below breakeven as a reversal.
+  const severeGivebackTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 &&
+    profitProtectionArmed && recent.length >= 6 && closeScore >= 3 && adverseStreak >= 1 &&
+    givebackPct >= Math.max(1.0, peakFavourablePct * 0.7, profitGivebackThreshold);
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
-  if (profitDeclineConfirmed) {
+  if (profitDeclineConfirmed || negativeProfitTrailReversalConfirmed || severeGivebackTrailReversalConfirmed) {
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
-      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
+      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed,
+      negativeProfitTrailReversalConfirmed, severeGivebackTrailReversalConfirmed, state: nextState };
   }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
@@ -31746,7 +31866,8 @@ function evaluateAdaptiveMarketPosition2({
     }
     if (!stopIsValid) {
       return { action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN_HOLD",
-        profitProtectionTriggered: false, ...metrics, state: nextState };
+        profitProtectionTriggered: false, negativeProfitTrailReversalConfirmed,
+        severeGivebackTrailReversalConfirmed, ...metrics, state: nextState };
     }
     nextState.dynamicNetProfitStopPrice = proposedStop;
   }
@@ -33675,6 +33796,32 @@ function adaptiveStrategyPriority(candidate = {}) {
 __name(adaptiveStrategyPriority, "adaptiveStrategyPriority");
 __name2(adaptiveStrategyPriority, "adaptiveStrategyPriority");
 __name22(adaptiveStrategyPriority, "adaptiveStrategyPriority");
+function assessDirectionalEntryLocation(bars, side, lookbackBars = 48) {
+  const history = Array.isArray(bars) ? bars.slice(-(lookbackBars + 1), -1) : [];
+  const current = Array.isArray(bars) ? bars.at(-1) : null;
+  if (history.length < lookbackBars || !current || !(Number(current.c) > 0)) {
+    return { allowed: false, reason: "DIRECTIONAL_ENTRY_LOCATION_HISTORY_INSUFFICIENT", lookbackBars, observedBars: history.length };
+  }
+  const high = Math.max(...history.map((bar) => Number(bar.h)).filter(Number.isFinite));
+  const low = Math.min(...history.map((bar) => Number(bar.l)).filter(Number.isFinite));
+  if (!(high > low && low > 0)) return { allowed: false, reason: "DIRECTIONAL_ENTRY_LOCATION_RANGE_INVALID", high, low };
+  const position = (Number(current.c) - low) / (high - low);
+  const normalizedSide = String(side || "").toUpperCase();
+  const allowed = normalizedSide === "LONG" ? position <= 0.8 : normalizedSide === "SHORT" ? position >= 0.2 : false;
+  return {
+    allowed,
+    reason: allowed ? "DIRECTIONAL_ENTRY_NOT_AT_OPPOSING_RANGE_EXTREME" :
+      normalizedSide === "LONG" ? "DIRECTIONAL_LONG_TOO_CLOSE_TO_INTRADAY_RANGE_HIGH" : "DIRECTIONAL_SHORT_TOO_CLOSE_TO_INTRADAY_RANGE_LOW",
+    side: normalizedSide,
+    position: Number(position.toFixed(4)),
+    rangeHigh: high,
+    rangeLow: low,
+    lookbackBars,
+    lookbackMinutes: lookbackBars * 5
+  };
+}
+__name(assessDirectionalEntryLocation, "assessDirectionalEntryLocation");
+
 function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = null) {
   const reject = /* @__PURE__ */ __name2((reason, details = {}) => {
     if (Array.isArray(diagnostics)) diagnostics.push({ symbol, strategy: "HOURLY_TREND_PULLBACK", reason, ...details });
@@ -33692,6 +33839,7 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
   if (rows.length < 264) return reject("HOURLY_PULLBACK_INSUFFICIENT_5M_HISTORY", { closedBars: rows.length, minimumBars: 264 });
   const last = rows.at(-1), previous = rows.at(-2);
   if (now - last.t > 7 * 6e4 || last.t > now + 15e3) return reject("HOURLY_PULLBACK_STALE_5M_CANDLE", { candleAgeMs: now - last.t });
+
   const aggregate = /* @__PURE__ */ __name2((intervalMs, minimumBars) => {
     const map = /* @__PURE__ */ new Map();
     for (const bar of rows) {
@@ -33735,6 +33883,8 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     }
   }
   if (fourHourDirection && fourHourDirection !== side) return reject("HOURLY_PULLBACK_4H_DIRECTION_CONFLICT", { side, fourHourDirection });
+  const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes = rows.map((x) => x.c), f9 = ema2(closes.slice(-80), 9), f21 = ema2(closes.slice(-80), 21);
   if (f9.length < 2 || f21.length !== f9.length) return reject("HOURLY_PULLBACK_5M_EMA_UNAVAILABLE");
   const fast5 = f9.at(-1), priorFast5 = f9.at(-2), slow5 = f21.at(-1);
@@ -33785,7 +33935,7 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     cci: null,
     stochRsi: null,
     rangePositionPct: null,
-    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType },
+    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType, entryRangePosition: entryLocation.position, entryRangeHigh: entryLocation.rangeHigh, entryRangeLow: entryLocation.rangeLow, entryRangeLookbackBars: entryLocation.lookbackBars },
     reason: earlyReclaim ? "A confirmed 1h trend and six-hour move align with a closed 5m EMA9 pullback, a strong recovery candle above/below EMA9, and elevated relative volume. It need not clear the previous candle's entire high/low." : "A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh previous-candle break and volume confirmation."
   };
 }
@@ -35288,7 +35438,7 @@ function buildMultiDayTrendContext(dailyCandlesBySymbol, now) {
 
 
 function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTrendBySymbol, volatilitySnapshot, volatilityMode, now = Date.now() } = {}) {
-  const mixed = (reason, evidence = {}) => ({ state: "MIXED", direction: "MIXED", reason, ...evidence });
+  const mixed = (reason, evidence = {}) => ({ state: "MIXED", direction: "MIXED", scope: "TRANSITION", multidayEligible: false, reason, ...evidence });
   const freshAt = (at, maxAgeMs) => Number.isFinite(Number(at)) && now - Number(at) >= -15e3 && now - Number(at) <= maxAgeMs;
   if (!freshAt(breadth?.at, 3 * 60e3) || !freshAt(comparison?.at, 3 * 60e3)) return mixed("ENTRY_REGIME_BREADTH_OR_TIMEFRAME_DATA_STALE");
   const expectedCount = Math.max(Number(breadth?.expectedMarketCount) || 0, Number(comparison?.expectedCount) || 0);
@@ -35306,19 +35456,41 @@ function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTren
     return Number(item?.availableHorizons) >= 5 && Number.isFinite(Number(item?.latestCloseAt)) && age >= -15e3 && age <= 48 * 60 * 60e3;
   });
   const minimumDailyCoverage = Math.max(6, Math.ceil(expectedCount * 0.3));
-  if (dailyRows.length < minimumDailyCoverage) return mixed("ENTRY_REGIME_DAILY_CONTEXT_INCOMPLETE", { dailyContextCount: dailyRows.length, minimumDailyCoverage });
+  const dailyContextReady = dailyRows.length >= minimumDailyCoverage;
   const dailyLong = dailyRows.filter((item) => String(item.direction || "").toUpperCase() === "LONG").length;
   const dailyShort = dailyRows.filter((item) => String(item.direction || "").toUpperCase() === "SHORT").length;
   const dailyConsensusMinimum = Math.max(3, Math.ceil(dailyRows.length * 0.6));
-  const dailyDirection = dailyLong >= dailyConsensusMinimum ? "LONG" : dailyShort >= dailyConsensusMinimum ? "SHORT" : "MIXED";
+  const dailyDirection = dailyContextReady
+    ? dailyLong >= dailyConsensusMinimum ? "LONG" : dailyShort >= dailyConsensusMinimum ? "SHORT" : "MIXED"
+    : "UNAVAILABLE";
   const breadthDirection = String(breadth?.direction || "").toUpperCase();
   const broadDirection = String(broadRegime?.direction || "").toUpperCase();
-  const directionalFrame = (side) => frames.every((frame) => String(frame.direction).toUpperCase() === side);
-  if (breadth?.isConfirmed === true && broadRegime?.confirmed === true && ["LONG", "SHORT"].includes(breadthDirection) &&
-      breadthDirection === broadDirection && directionalFrame(breadthDirection) && dailyDirection === breadthDirection) {
-    return { state: breadthDirection === "LONG" ? "BULLISH" : "BEARISH", direction: breadthDirection,
-      reason: "ENTRY_REGIME_BREADTH_15M_1H_4H_AND_DAILY_ALIGNED", expectedCount, breadthCount: Number(breadth.marketCount),
-      dailyContextCount: dailyRows.length, dailyDirection, timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) };
+  const frameDirection = (key) => String(timeframeData[key]?.direction || "MIXED").toUpperCase();
+  const direction1h = frameDirection("1h");
+  const direction4h = frameDirection("4h");
+  const direction15m = frameDirection("15m");
+  const alignedHigherTimeframes = ["LONG", "SHORT"].includes(direction1h) && direction1h === direction4h;
+  const opposing15m = ["LONG", "SHORT"].includes(direction15m) && direction15m !== direction1h;
+  const opposingDaily = ["LONG", "SHORT"].includes(dailyDirection) && dailyDirection !== direction1h;
+  const opposingConfirmedBroad = broadRegime?.confirmed === true &&
+    ["LONG", "SHORT"].includes(broadDirection) && broadDirection !== direction1h;
+  if (alignedHigherTimeframes && !opposing15m && !opposingDaily && !opposingConfirmedBroad) {
+    const multidayCoverage = Math.max(8, Math.ceil(expectedCount * 0.5));
+    const multidayEligible = dailyDirection === direction1h && dailyRows.length >= multidayCoverage;
+    return {
+      state: direction1h === "LONG" ? "BULLISH" : "BEARISH",
+      direction: direction1h,
+      scope: multidayEligible ? "MULTIDAY" : "INTRADAY",
+      multidayEligible,
+      reason: multidayEligible
+        ? "ENTRY_REGIME_1H_4H_AND_GLOBAL_DAILY_CONSENSUS_ALIGNED"
+        : "ENTRY_REGIME_1H_4H_ALIGNED_DAILY_MULTIDAY_NOT_CONFIRMED",
+      expectedCount,
+      breadthCount: Number(breadth.marketCount),
+      dailyContextCount: dailyRows.length,
+      dailyDirection,
+      timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction]))
+    };
   }
   const frameReturnsFlat = frames.every((frame) => {
     const floor = frame.key === "15m" ? 0.07 : frame.key === "1h" ? 0.12 : 0.22;
@@ -35331,14 +35503,15 @@ function classifyEntryMarketRegime({ breadth, broadRegime, comparison, dailyTren
     Number(volatilitySnapshot.medianAtrExpansionRatio) <= 1 && volatilityMode?.active !== true;
   const higherTimeframesFlat = frames.every((frame) => String(frame.direction).toUpperCase() === "MIXED") && frameReturnsFlat;
   if (breadthDirection === "MIXED" && broadRegime?.confirmed !== true && higherTimeframesFlat && dailyDirection === "MIXED" && volatilityContracting) {
-    return { state: "STABLE", direction: "MIXED", reason: "ENTRY_REGIME_CONFIRMED_FLAT_BREADTH_HTF_DAILY_AND_CONTRACTING_VOLATILITY",
+    return { state: "STABLE", direction: "MIXED", scope: "STABLE", multidayEligible: false,
+      reason: "ENTRY_REGIME_CONFIRMED_FLAT_BREADTH_HTF_DAILY_AND_CONTRACTING_VOLATILITY",
       expectedCount, breadthCount: Number(breadth.marketCount), dailyContextCount: dailyRows.length, dailyDirection,
       medianAtrExpansionRatio: Number(volatilitySnapshot.medianAtrExpansionRatio),
       timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) };
   }
-  return mixed("ENTRY_REGIME_DIRECTION_OR_STABILITY_NOT_CONFIRMED", { expectedCount, breadthDirection, broadDirection,
-    dailyContextCount: dailyRows.length, dailyDirection, volatilityReady: volatilitySnapshot?.ready === true,
-    timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) });
+  return mixed(dailyContextReady ? "ENTRY_REGIME_DIRECTION_OR_STABILITY_NOT_CONFIRMED" : "ENTRY_REGIME_DAILY_CONTEXT_INCOMPLETE",
+    { expectedCount, breadthDirection, broadDirection, dailyContextCount: dailyRows.length, minimumDailyCoverage, dailyDirection,
+      timeframeDirections: Object.fromEntries(frames.map((frame) => [frame.key, frame.direction])) });
 }
 __name(classifyEntryMarketRegime, "classifyEntryMarketRegime");
 
@@ -35350,10 +35523,12 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") {
     const freshEdge = candidate?.edgeRejectionConfirmed === true && candidate?.rangePositionEntryConfirmed === true &&
       (!candidate?.rejectionValidationStatus || String(candidate.rejectionValidationStatus).toUpperCase() === "CONFIRMED");
-    const localRange = candidate?.limitReachLocalRegime?.regime === "RANGE";
-    return state === "STABLE" && localRange && freshEdge
-      ? { allowed: true, reason: "STABLE_REGIME_LOCAL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
-      : { allowed: false, reason: state !== "STABLE" ? "LIMIT_REACH_REQUIRES_CONFIRMED_STABLE_REGIME" : !localRange ? "LIMIT_REACH_REQUIRES_FOUR_HOUR_LOCAL_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
+    const localRegime = candidate?.limitReachLocalRegime || {};
+    const localRange = String(localRegime.regime || "").toUpperCase() === "RANGE" &&
+      Number(localRegime.observationWindowMinutes) >= 240;
+    return localRange && freshEdge
+      ? { allowed: true, reason: "PER_SYMBOL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
+      : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_STABLE_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
   }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     const evidence = candidate?.chartEvidence || {};
@@ -35367,10 +35542,14 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   }
   if (strategy === "MULTIDAY_TREND_FOLLOWING") {
     const daily = candidate?.multiDayTrend || candidate?.chartEvidence?.multiDayTrend || null;
-    return ["BULLISH", "BEARISH"].includes(state) && side === direction && daily && Number(daily.availableHorizons) >= 5 &&
+    return marketRegime?.multidayEligible === true && ["BULLISH", "BEARISH"].includes(state) &&
+      side === direction && daily && Number(daily.availableHorizons) >= 5 &&
       Number(daily.strength) >= 0.3 && String(daily.direction || "").toUpperCase() === side
-      ? { allowed: true, reason: "DIRECTIONAL_REGIME_AND_MULTIDAY_CONTEXT_ALIGNED" }
-      : { allowed: false, reason: state === "STABLE" ? "MULTIDAY_DISABLED_IN_STABLE_REGIME" : state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" : side !== direction ? "MULTIDAY_SIDE_NOT_ALIGNED_WITH_CONFIRMED_DIRECTION" : "MULTIDAY_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" };
+      ? { allowed: true, reason: "DIRECTIONAL_REGIME_AND_GLOBAL_MULTIDAY_CONTEXT_ALIGNED" }
+      : { allowed: false, reason: state === "STABLE" ? "MULTIDAY_DISABLED_IN_STABLE_REGIME" :
+        state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" :
+          marketRegime?.multidayEligible !== true ? "MULTIDAY_GLOBAL_DAILY_CONSENSUS_NOT_CONFIRMED" :
+            side !== direction ? "MULTIDAY_SIDE_NOT_ALIGNED_WITH_CONFIRMED_DIRECTION" : "MULTIDAY_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" };
   }
   return { allowed: true, reason: "EXISTING_SHADOW_ACTIONABILITY_FILTER" };
 }
@@ -35383,6 +35562,7 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(rows.length<240)return reject("MULTIDAY_INSUFFICIENT_5M_HISTORY",{bars:rows.length,minimum:240});
   const last=rows.at(-1),previous=rows.at(-2),age=now-last.closeAt;
   if(age<0||age>6*60e3)return reject("MULTIDAY_STALE_5M_CANDLES",{candleAgeMs:age});
+
   const hour=60*60e3,buckets=new Map();
   for(const bar of rows){const start=Math.floor(bar.openAt/hour)*hour;if(start+hour>now)continue;const g=buckets.get(start)||{start,o:bar.o,h:bar.h,l:bar.l,c:bar.c,v:0,count:0};g.h=Math.max(g.h,bar.h);g.l=Math.min(g.l,bar.l);g.c=bar.c;g.v+=bar.v;g.count++;buckets.set(start,g);}
   const hourly=[...buckets.values()].filter(x=>x.count>=10).sort((a,b)=>a.start-b.start);
@@ -35402,6 +35582,8 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(side==="MIXED")return reject("MULTIDAY_DIRECTION_NOT_ESTABLISHED",{macroDirection,score:macroTrend.score,upwardTransition,downwardTransition,return15mPct,return1hPct,return4hPct});
   const hourlyAligned=side==="LONG"?hourlyUp:hourlyDown;
   if(!hourlyAligned)return reject("MULTIDAY_1H_STRUCTURE_NOT_ALIGNED",{side,macroDirection,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,return15mPct,return1hPct,return4hPct,upwardTransition,downwardTransition});
+  const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes=rows.map(x=>x.c),fast5=ema(closes.slice(-80),9),slow5=ema(closes.slice(-80),21);
   const tr=rows.slice(-15).map((bar,i)=>{const prior=rows[Math.max(0,rows.length-15+i-1)].c;return Math.max(bar.h-bar.l,Math.abs(bar.h-prior),Math.abs(bar.l-prior));});
   const atr=tr.reduce((x,y)=>x+y,0)/tr.length;
@@ -35419,7 +35601,7 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   if(!(stopPct<=0.85))return reject("MULTIDAY_STOP_DISTANCE_TOO_WIDE",{stopPct,rawStopPct:rawStop,maximumPct:0.85,stopSource:"1H_SWING_AND_5M_PIVOT"});
   const targetPct=Math.max(0.8,stopPct*2.5),confidence=Math.min(0.91,0.76+Math.min(0.08,Math.abs(Number(macroTrend.score)||0)*0.08)+(volumeRatio!==null&&volumeRatio>=0.8?0.025:0)+(trendTransitionConfirmed?0.02:0));
   const horizonLevels=Object.fromEntries(Object.entries(macroTrend.horizons||{}).map(([key,value])=>[key,{direction:value.direction,swingHigh:value.swingHigh??null,swingLow:value.swingLow??null,close:value.close??null}]));
-  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,strategy:"MULTIDAY_TREND_FOLLOWING",mode:"TREND_HOLD",holdMinutes:10080,sourceStrategy:"DAILY_REGIME_1H_STRUCTURE_5M_PULLBACK_OR_SWING_BREAKOUT",trendTransitionConfirmed,chartEvidence:{timeframes:["1D","2D","3D","4D","5D","6D","1W","4H","1H","15M","5M"],multiDayTrend:macroTrend,macroDirection,trendTransitionConfirmed,return15mPct,return1hPct,return4hPct,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,ema9m5:fast5,ema21m5:slow5,atr5m:atr,pullbackTouched:touched,reclaimConfirmed:pullbackReclaim,swingBreakoutConfirmed:swingBreakout,entryTrigger:pullbackReclaim?"PULLBACK_RECLAIM":"SWING_BREAKOUT",relativeVolume:volumeRatio,bodyAtr,closeLocation,rangeHigh,rangeLow,horizonLevels,stopSource:"1H_SWING_AND_5M_PIVOT",stopPct,targetPct},reason:trendTransitionConfirmed?"A fresh hourly trend transition is confirmed by aligned 15m, 1h and 4h movement; a completed five-minute pullback/reclaim or volume-confirmed swing breakout provides entry timing, while daily/weekly structure remains contextual.":"Multi-day directional regime has aligned hourly structure and a confirmed five-minute pullback/reclaim or volume-confirmed swing breakout. Daily/weekly levels remain context; short-term noise does not invalidate the position."};
+  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,strategy:"MULTIDAY_TREND_FOLLOWING",mode:"TREND_HOLD",holdMinutes:10080,sourceStrategy:"DAILY_REGIME_1H_STRUCTURE_5M_PULLBACK_OR_SWING_BREAKOUT",trendTransitionConfirmed,chartEvidence:{timeframes:["1D","2D","3D","4D","5D","6D","1W","4H","1H","15M","5M"],multiDayTrend:macroTrend,macroDirection,trendTransitionConfirmed,return15mPct,return1hPct,return4hPct,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,ema9m5:fast5,ema21m5:slow5,atr5m:atr,pullbackTouched:touched,reclaimConfirmed:pullbackReclaim,swingBreakoutConfirmed:swingBreakout,entryTrigger:pullbackReclaim?"PULLBACK_RECLAIM":"SWING_BREAKOUT",relativeVolume:volumeRatio,bodyAtr,closeLocation,rangeHigh,rangeLow,entryRangePosition:entryLocation.position,entryRangeHigh:entryLocation.rangeHigh,entryRangeLow:entryLocation.rangeLow,entryRangeLookbackBars:entryLocation.lookbackBars,horizonLevels,stopSource:"1H_SWING_AND_5M_PIVOT",stopPct,targetPct},reason:trendTransitionConfirmed?"A fresh hourly trend transition is confirmed by aligned 15m, 1h and 4h movement; a completed five-minute pullback/reclaim or volume-confirmed swing breakout provides entry timing, while daily/weekly structure remains contextual.":"Multi-day directional regime has aligned hourly structure and a confirmed five-minute pullback/reclaim or volume-confirmed swing breakout. Daily/weekly levels remain context; short-term noise does not invalidate the position."};
 }
 
 async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveEvidence, paperStorage, coreScalpCandles = {}, coreTrendCandles = {}, dailyTrendCandles = {}) {
@@ -35720,7 +35902,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
             return15mPct: limitReachRegime.r15 ?? null,
             return60mPct: limitReachRegime.r60 ?? null,
             highTouches: limitReachRegime.highTouches ?? 0,
-            lowTouches: limitReachRegime.lowTouches ?? 0
+            lowTouches: limitReachRegime.lowTouches ?? 0,
+            dailyWidthPct: limitReachRegime.dailyWidthPct ?? null,
+            dailyEfficiency: limitReachRegime.dailyEfficiency ?? null,
+            dailyHighTouches: limitReachRegime.dailyHighTouches ?? 0,
+            dailyLowTouches: limitReachRegime.dailyLowTouches ?? 0,
+            recentCompressionRatio: limitReachRegime.recentCompressionRatio ?? null
           });
           if (limitReach) {
             limitReach.limitReachBuildId = limitReachBuildId;
@@ -35894,9 +36081,16 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         if (confirmedTransition && side && side !== macroTrend.direction) { candidate.trendTransitionConfirmed=true; if(!candidate.chartEvidence||typeof candidate.chartEvidence!=="object")candidate.chartEvidence={}; candidate.chartEvidence.trendTransitionConfirmed=true; candidate.chartEvidence.macroDirection=macroTrend.direction; }
         const higherFramesAligned = side === "LONG" ? Number(symbolReturns["1h"]) >= 0.12 && Number(symbolReturns["4h"]) >= 0.22 : Number(symbolReturns["1h"]) <= -0.12 && Number(symbolReturns["4h"]) <= -0.22;
         const swingStrategy = strategy === "1H_TREND+5M_PULLBACK+RECLAIM" || strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION" || strategy === "TREND+MOMENTUM+BREAKOUT" || strategy === "TREND_BREAKOUT_RETEST" || strategy === "RANGE_EXPANSION_CONTINUATION";
-        if ((strategy === "1H_TREND+5M_PULLBACK+RECLAIM" && side === macroTrend.direction || swingStrategy && higherFramesAligned && side === macroTrend.direction || confirmedTransition && swingStrategy) && !strategy.includes("LIMIT_REACH")) { candidate.sourceStrategy=candidate.sourceStrategy||strategy; candidate.strategy="MULTIDAY_TREND_FOLLOWING"; candidate.mode="TREND_HOLD"; candidate.holdMinutes=10080; candidate.multiDayTrend=macroTrend; }
+        const promoteToMultiday = entryMarketRegime.multidayEligible === true && side === entryMarketRegime.direction;
+        if (promoteToMultiday && (strategy === "1H_TREND+5M_PULLBACK+RECLAIM" && side === macroTrend.direction || swingStrategy && higherFramesAligned && side === macroTrend.direction || confirmedTransition && swingStrategy) && !strategy.includes("LIMIT_REACH")) { candidate.sourceStrategy=candidate.sourceStrategy||strategy; candidate.strategy="MULTIDAY_TREND_FOLLOWING"; candidate.mode="TREND_HOLD"; candidate.holdMinutes=10080; candidate.multiDayTrend=macroTrend; }
       }
       if (macroTrend) { candidate.multiDayTrend=macroTrend; if(!candidate.chartEvidence||typeof candidate.chartEvidence!=="object")candidate.chartEvidence={}; candidate.chartEvidence.multiDayTrend=macroTrend; }
+      const routeDecision = entryMarketRegimeStrategyDecision(candidate, entryMarketRegime);
+      if (!routeDecision.allowed) {
+        scanDiagnostics.push({ symbol, side, strategy: candidate.strategy, reason: routeDecision.reason,
+          marketRegime: entryMarketRegime.state, marketRegimeScope: entryMarketRegime.scope });
+        return false;
+      }
       return true;
     });
     if (!eligibleGroup.length) continue;

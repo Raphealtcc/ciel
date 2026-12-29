@@ -11,10 +11,29 @@ function extractFunction(name) {
 }
 const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; return classifyEntryMarketRegime;")();
 const decide = new Function(extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;")();
+const rejectionWindow = new Function(extractFunction("limitReachRejectionWindow") + "; return limitReachRejectionWindow;")();
+const assessEntryLocation = new Function(extractFunction("assessDirectionalEntryLocation") + "; return assessDirectionalEntryLocation;")();
 const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
 const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
 assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
 const classifyLocalRange = new Function(source.slice(localStart, localEnd) + "; return classifyLimitReachEntryRegime;")();
+const locationBars = Array.from({ length: 49 }, (_, i) => ({
+  h: i === 48 ? 99.5 : 100, l: i === 48 ? 98.5 : 90,
+  c: i === 48 ? 99 : 95
+}));
+const longAtTop = assessEntryLocation(locationBars, "LONG", 48);
+assert.equal(longAtTop.allowed, false, "long entries at the upper 20% of the prior four-hour range must be blocked");
+assert.equal(longAtTop.reason, "DIRECTIONAL_LONG_TOO_CLOSE_TO_INTRADAY_RANGE_HIGH");
+assert.equal(longAtTop.position, 0.9);
+const shortAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "SHORT", 48);
+assert.equal(shortAtBottom.allowed, false, "short entries at the lower 20% of the prior four-hour range must be blocked");
+const longAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "LONG", 48);
+assert.equal(longAtBottom.allowed, true, "long entries near the lower range edge remain eligible");
+const shortAtTop = assessEntryLocation(locationBars, "SHORT", 48);
+assert.equal(shortAtTop.allowed, true, "short entries near the upper range edge remain eligible");
+assert.equal(assessEntryLocation(locationBars.slice(0, 20), "LONG", 48).allowed, false,
+  "insufficient local range history must fail closed");
+
 const now = 1_800_000_000_000;
 const makeDaily = (direction = "MIXED", count = 10, closeAt = now - 3_600_000) => new Map(
   Array.from({ length: count }, (_, i) => [`S${i}`, { direction, availableHorizons: 5, strength: direction === "MIXED" ? 0.1 : 0.5, latestCloseAt: closeAt }])
@@ -76,6 +95,39 @@ const oscillatingFiveMinuteBars = Array.from({ length: 48 }, (_, i) => {
 });
 assert.equal(classifyLocalRange([], oscillatingFiveMinuteBars, now).regime, "RANGE",
   "a complete 48-bar 5m history must qualify when 1m history is unavailable");
+const postImpulseBars = Array.from({ length: 288 }, (_, i) => {
+  let close;
+  if (i < 240) close = 100 + 2 * Math.sin(2 * Math.PI * i / 24);
+  else {
+    const j = i - 240;
+    if (j < 12) close = 100 + 0.5 * Math.sin(j / 12 * Math.PI / 2);
+    else if (j < 24) close = 100.5 - 1.0 * Math.sin((j - 12) / 12 * Math.PI / 2);
+    else if (j < 36) close = 99.5 + 0.4 * Math.sin((j - 24) / 12 * Math.PI / 2);
+    else close = 99.9 - 0.4 * Math.sin((j - 36) / 12 * Math.PI / 2);
+  }
+  const previous = i === 0 ? close : i <= 240
+    ? 100 + 2 * Math.sin(2 * Math.PI * (i - 1) / 24)
+    : (() => {
+      const j = i - 1 - 240;
+      if (j < 12) return 100 + 0.5 * Math.sin(j / 12 * Math.PI / 2);
+      if (j < 24) return 100.5 - 1.0 * Math.sin((j - 12) / 12 * Math.PI / 2);
+      if (j < 36) return 99.5 + 0.4 * Math.sin((j - 24) / 12 * Math.PI / 2);
+      return 99.9 - 0.4 * Math.sin((j - 36) / 12 * Math.PI / 2);
+    })();
+  const closeAt = now - (287 - i) * 5 * 60_000;
+  return { open_ts_ms: closeAt - 5 * 60_000, close_ts_ms: closeAt,
+    open_price: previous, high_price: Math.max(previous, close) + 0.03,
+    low_price: Math.min(previous, close) - 0.03, close_price: close };
+});
+const postImpulseRange = classifyLocalRange([], postImpulseBars, now);
+assert.equal(postImpulseRange.regime, "RANGE",
+  "a compressed four-hour range inside a repeatedly tested 24-hour post-impulse structure must qualify per symbol");
+assert.equal(postImpulseRange.rangeType, "POST_IMPULSE_CONSOLIDATION");
+assert.equal(postImpulseRange.observationWindowMinutes, 1440);
+assert.ok(postImpulseRange.dailyHighTouches >= 3 && postImpulseRange.dailyLowTouches >= 3);
+assert.ok(postImpulseRange.recentCompressionRatio <= 0.65);
+assert.equal(classifyLocalRange([], postImpulseBars.slice(-48), now).regime, "TRANSITION",
+  "the same short window without 24-hour repeated-level context must not be promoted to a post-impulse range");
 assert.equal(classifyLocalRange(oscillatingOneMinuteBars.slice(-90), [], now).regime, "NO_TRADE",
   "a 90-minute pause alone must not qualify as a stable range");
 
@@ -96,17 +148,62 @@ assert.equal(classify({ ...bullishInput, dailyTrendBySymbol: makeDaily("SHORT", 
 assert.equal(classify({ ...bullishInput, comparison: { ...bullishInput.comparison, byTimeframe: { ...bullishInput.comparison.byTimeframe, "4h": { direction: "SHORT", medianReturnPct: -0.5, validCount: 18 } } } }).state,
   "MIXED", "higher-timeframe conflict must block directional routing");
 
+const intradayBullInput = makeInput({
+  breadth: { at: now, expectedMarketCount: 18, marketCount: 18, direction: "MIXED", isConfirmed: false },
+  broadRegime: { direction: "MIXED", confirmed: false },
+  comparison: { at: now, expectedCount: 18, byTimeframe: {
+    "15m": { direction: "MIXED", medianReturnPct: -0.05, validCount: 16 },
+    "1h": { direction: "LONG", medianReturnPct: 0.45, validCount: 18 },
+    "4h": { direction: "LONG", medianReturnPct: 0.44, validCount: 18 }
+  } },
+  dailyTrendBySymbol: makeDaily("MIXED", 19)
+});
+const intradayBull = classify(intradayBullInput);
+assert.equal(intradayBull.state, "BULLISH", "aligned 1h and 4h direction must remain actionable when 15m and daily context are mixed");
+assert.equal(intradayBull.scope, "INTRADAY", "mixed daily consensus must not be mislabeled as a confirmed multiday regime");
+assert.equal(intradayBull.multidayEligible, false, "multiday entries need broad daily consensus");
+const intradayWithoutDaily = classify({ ...intradayBullInput, dailyTrendBySymbol: makeDaily("MIXED", 4) });
+assert.equal(intradayWithoutDaily.state, "BULLISH", "stale or incomplete daily data must not suppress a fresh aligned 1h/4h intraday regime");
+assert.equal(intradayWithoutDaily.scope, "INTRADAY", "missing daily context must never promote an intraday setup to multiday");
+assert.equal(intradayWithoutDaily.multidayEligible, false, "missing daily data must disable multiday eligibility");
+assert.equal(classify({ ...intradayBullInput, comparison: { ...intradayBullInput.comparison, byTimeframe: {
+  ...intradayBullInput.comparison.byTimeframe, "15m": { direction: "SHORT", medianReturnPct: -0.2, validCount: 16 }
+} } }).state, "MIXED", "a confirmed opposing 15m direction must block an intraday trend regime");
+assert.equal(classify({ ...intradayBullInput, dailyTrendBySymbol: makeDaily("SHORT", 19) }).state, "MIXED",
+  "a confirmed opposing global daily direction must block an intraday trend regime");
+
 const limitReach = {
   strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG", edgeRejectionConfirmed: true,
   rejectionValidationStatus: "CONFIRMED", rangePositionEntryConfirmed: true,
-  limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 240 }
+  limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 1440, rangeType: "POST_IMPULSE_CONSOLIDATION" }
 };
-assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable only in stable mode");
-assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, stable).allowed, false,
-  "Limit Reach needs its existing fresh edge rejection");
-assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION" } }, stable).allowed, false,
-  "Limit Reach needs a confirmed local four-hour range");
-assert.equal(decide(limitReach, bullish).allowed, false, "Limit Reach is off in a directional regime");
+assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable in a per-symbol stable range");
+assert.equal(decide(limitReach, bullish).allowed, true, "a different market-wide regime must not override this symbol's confirmed local range");
+assert.equal(decide(limitReach, { state: "MIXED", direction: "MIXED" }).allowed, true,
+  "a mixed global regime must not suppress a locally confirmed range entry");
+assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, bullish).allowed, false,
+  "Limit Reach still needs its fresh edge rejection");
+assert.equal(decide({ ...limitReach, rangePositionEntryConfirmed: false }, bullish).allowed, false,
+  "Limit Reach still needs a confirmed entry position at the range edge");
+assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION", observationWindowMinutes: 240 } }, bullish).allowed, false,
+  "Limit Reach still needs a confirmed per-symbol stable range");
+assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 90 } }, bullish).allowed, false,
+  "a short pause cannot qualify as a four-hour local range");
+
+const oneMinuteWindow = rejectionWindow(true, 5 * 60_000);
+assert.equal(oneMinuteWindow.lookbackBars, 6, "1m Limit Reach confirmation must cover one five-minute scan interval plus margin");
+assert.equal(oneMinuteWindow.maxAgeMs, 6 * 60_000, "1m rejection freshness must cover the five-minute advisor cadence");
+assert.equal(oneMinuteWindow.durationMinutes, 6);
+const differentCadenceWindow = rejectionWindow(true, 3 * 60_000);
+assert.equal(differentCadenceWindow.lookbackBars, 4, "the 1m lookback must follow the actual advisor cadence plus one candle");
+assert.equal(differentCadenceWindow.maxAgeMs, 4 * 60_000, "rejection age must follow the active scan interval plus margin");
+const fiveMinuteWindow = rejectionWindow(false, 5 * 60_000, 15 * 60_000);
+assert.equal(fiveMinuteWindow.lookbackBars, 3, "5m confirmation keeps its existing three-candle window");
+assert.equal(fiveMinuteWindow.maxAgeMs, 15 * 60_000);
+assert.equal(source.includes("limitReachRejectionWindow(useOneMinute, CYCLE, 10 * 6e4)"), true,
+  "the seven-day outer-range strategy must use the live advisor cadence");
+assert.equal(source.includes("limitReachRejectionWindow(oneReady, CYCLE, 9e5)"), true,
+  "the repeated-level strategy must use the live advisor cadence");
 
 const hourlyLong = { strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG", chartEvidence: { hourlyEma9: 101, hourlyEma21: 100, reclaimType: "PREVIOUS_CANDLE_BREAK" } };
 assert.equal(decide(hourlyLong, stable).allowed, true, "stable mode permits only a qualified 1h bias plus 5m reclaim");
@@ -128,11 +225,22 @@ const cycleStart = source.indexOf("async function runAdvisorCycle(");
 const cycleEnd = source.indexOf("__name(runAdvisorCycle", cycleStart);
 assert.ok(cycleStart >= 0 && cycleEnd > cycleStart, "shared advisor cycle must remain present");
 const cycle = source.slice(cycleStart, cycleEnd);
-assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)").length - 1, 1,
-  "one shared candidate-regime gate must run in the shared advisor cycle");
+assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)").length - 1, 2,
+  "candidate eligibility must be checked before per-symbol ranking and again defensively before entry");
+assert.ok(cycle.indexOf("const routeDecision = entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)") < cycle.indexOf("const ranked = eligibleGroup.slice().sort"),
+  "regime-ineligible candidates must be removed before the best candidate for a symbol is selected");
+assert.ok(cycle.includes("entryMarketRegime.multidayEligible === true && side === entryMarketRegime.direction"),
+  "a locally aligned daily trend must not convert an hourly setup into a multiday setup without global daily consensus");
 assert.ok(cycle.indexOf("const regimeEligibleCandidates") < cycle.indexOf("const actionableTrendStrategies"),
-  "the same pre-entry candidate gate must apply before any mode-specific entry handling");
-assert.ok(source.includes('observationWindowMinutes: 240') && source.includes('const recentOne = one.slice(-240)') && source.includes('const r15 = returnOver(15), r60 = returnOver(60), r180 = returnOver(180)'),
-  "Limit Reach local regime must use a full four-hour sample, not only a 90-minute pause");
+  "the final shared defensive gate must remain before any mode-specific entry handling");
+assert.equal(source.split("assessDirectionalEntryLocation(rows, side, 48)").length - 1, 2,
+  "both hourly and multiday directional entries must enforce the same per-symbol four-hour location gate");
+assert.equal((source.match(/entryRangePosition\s*:\s*entryLocation\.position/g) || []).length, 2,
+  "both directional strategies must retain their entry-location evidence for audit");
+assert.ok(source.includes('observationWindowMinutes: postImpulseConsolidation && !stableRange ? 1440 : 240') &&
+  source.includes('const recentOne = one.slice(-240)') &&
+  source.includes('dailyBars = five.slice(-288)') &&
+  source.includes('recentCompressionRatio <= 0.65'),
+  "Limit Reach must retain its four-hour gate while also recognizing compressed 24-hour post-impulse consolidations");
 
 console.log("PASS: entry regime evidence, stable/directional routing, fresh Limit Reach rejection, multiday alignment, and shared live/paper candidate gating.");

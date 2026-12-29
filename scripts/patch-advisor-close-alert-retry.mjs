@@ -43,17 +43,36 @@ if (!source.includes(managerMarker)) {
 }
 
 if (!source.includes(guardMarker)) {
-  const guardReadAt = source.indexOf('let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1")');
-  const guardReadEndAt = source.indexOf("guardStates = {};", guardReadAt);
-  if (guardReadAt < 0 || guardReadEndAt < 0) throw new Error("Could not locate advisor profit-guard read block.");
-  const guardReadEnd = guardReadEndAt + "guardStates = {};".length;
-  const guardReadReplacement = 'let guardStates = storage ? await storage.get("ciel:position-profit-guard:v1") || {} : {}; /* ' + guardMarker + ' */ if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}} if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};';
-  source = source.slice(0, guardReadAt) + guardReadReplacement + source.slice(guardReadEnd);
-  const guardWrite = 'await storage.put("ciel:position-profit-guard:v1", guardStates)';
-  const guardWriteCount = source.split(guardWrite).length - 1;
-  if (guardWriteCount !== 1) throw new Error("Expected one advisor guard-state write; found " + guardWriteCount);
-  source = source.replace(guardWrite, 'await storage.put("ciel:position-profit-guard:v1", JSON.stringify(guardStates))');
-  console.log("Made advisor profit-guard storage compatible with the KV binding.");
+  const guardReadPattern = /let\s+guardStates\s*=\s*storage\s*\?\s*await\s+storage\.get\(\s*["']ciel:position-profit-guard:v1["']\s*\)\s*\|\|\s*\{\}\s*:\s*\{\}\s*;/;
+  const guardReadMatch = guardReadPattern.exec(source);
+  if (!guardReadMatch) throw new Error("Could not locate advisor profit-guard read declaration.");
+
+  const guardReadEnd = guardReadMatch.index + guardReadMatch[0].length;
+  const guardReadWindow = source.slice(guardReadEnd, guardReadEnd + 1800);
+  const normalization = [];
+  const hasStringParse = /if\s*\(\s*typeof\s+guardStates\s*===\s*["']string["']\s*\)\s*\{[\s\S]{0,500}?JSON\.parse\(\s*guardStates\s*\)/.test(guardReadWindow);
+  const hasObjectSanitization = /if\s*\(\s*!guardStates\s*\|\|\s*typeof\s+guardStates\s*!==\s*["']object["']\s*\|\|\s*Array\.isArray\(\s*guardStates\s*\)\s*\)\s*guardStates\s*=\s*\{\s*\}\s*;/.test(guardReadWindow);
+  if (!hasStringParse) normalization.push('if(typeof guardStates === "string"){try{guardStates=JSON.parse(guardStates);}catch{guardStates={};}}');
+  if (!hasObjectSanitization) normalization.push('if(!guardStates || typeof guardStates !== "object" || Array.isArray(guardStates)) guardStates = {};');
+  if (normalization.length) {
+    source = source.slice(0, guardReadEnd) + "\n  " + normalization.join("\n  ") + source.slice(guardReadEnd);
+  }
+
+  const markedRead = guardReadPattern.exec(source);
+  if (!markedRead) throw new Error("Advisor profit-guard read declaration changed unexpectedly.");
+  source = source.slice(0, markedRead.index) + markedRead[0] + " /* " + guardMarker + " */" + source.slice(markedRead.index + markedRead[0].length);
+
+  const guardWritePattern = /await\s+storage\.put\(\s*["']ciel:position-profit-guard:v1["']\s*,\s*(JSON\.stringify\s*\(\s*guardStates\s*\)|guardStates)\s*\)/g;
+  const guardWrites = [...source.matchAll(guardWritePattern)];
+  if (guardWrites.length !== 1) throw new Error("Expected exactly one advisor guard-state write; found " + guardWrites.length);
+  if (guardWrites[0][1] === "guardStates") {
+    const oldWrite = guardWrites[0][0];
+    const newWrite = oldWrite.replace(/,\s*guardStates\s*\)$/, ", JSON.stringify(guardStates))");
+    source = source.slice(0, guardWrites[0].index) + newWrite + source.slice(guardWrites[0].index + oldWrite.length);
+    console.log("Made advisor profit-guard storage compatible with the KV binding.");
+  } else {
+    console.log("Advisor profit-guard read/write is already JSON-compatible; preserving existing logic.");
+  }
 } else {
   console.log("Advisor guard-state KV compatibility patch already present.");
 }
@@ -61,13 +80,28 @@ if (!source.includes(guardMarker)) {
 if (!source.includes(leverupMarker)) {
   const earlyReturn = 'if (!Number(unsettled?.count || 0)) return { checked: 0, reconciled: 0, noUnsettledEntries: true };';
   const earlyReturnCount = source.split(earlyReturn).length - 1;
-  if (earlyReturnCount !== 1) throw new Error("Expected one no-unsettled early return; found " + earlyReturnCount);
-  source = source.replace(earlyReturn, "/* " + leverupMarker + ": scan bounded closed history even without unsettled intents */");
-  const notificationGate = "if (!alreadyNotified) {";
-  const notificationGateCount = source.split(notificationGate).length - 1;
-  if (notificationGateCount !== 1) throw new Error("Expected one LeverUp notification gate; found " + notificationGateCount);
-  source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if (!alreadyNotified && !notificationTooOld) {");
-  console.log("Enabled retry of persisted LeverUp settlements; stale alerts older than 7 days are skipped.");
+  if (earlyReturnCount === 1) {
+    source = source.replace(earlyReturn, "/* " + leverupMarker + ": scan bounded closed history even without unsettled intents */");
+    const notificationGate = "if (!alreadyNotified) {";
+    const notificationGateCount = source.split(notificationGate).length - 1;
+    if (notificationGateCount !== 1) throw new Error("Expected one LeverUp notification gate; found " + notificationGateCount);
+    source = source.replace(notificationGate, "const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000; if (!alreadyNotified && !notificationTooOld) {");
+    console.log("Enabled retry of persisted LeverUp settlements; stale alerts older than 7 days are skipped.");
+  } else {
+    const hasExistingSevenDayAgeCheck = [
+      'const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 86400000;',
+      'const notificationTooOld = closeTimeMs > 0 && now - closeTimeMs > 7 * 864e5;'
+    ].some((expression) => source.includes(expression));
+    const existingNotificationGate = 'if (!alreadyNotified && !notificationTooOld) {';
+    const existingNotificationGateCount = source.split(existingNotificationGate).length - 1;
+    if (earlyReturnCount !== 0 || !hasExistingSevenDayAgeCheck || existingNotificationGateCount !== 1) {
+      throw new Error("Expected one legacy settlement early return or one existing seven-day notification gate; found earlyReturn=" + earlyReturnCount + ", ageCheck=" + Number(hasExistingSevenDayAgeCheck) + ", notificationGate=" + existingNotificationGateCount);
+    }
+    const insertAt = source.indexOf(existingNotificationGate);
+    const marker = "/* " + leverupMarker + ": bounded settlement history and stale-alert guard already present */";
+    source = source.slice(0, insertAt) + marker + "\n    " + source.slice(insertAt);
+    console.log("LeverUp settlement scan and seven-day notification guard already present; marked without changing behavior.");
+  }
 } else {
   console.log("LeverUp close-notification retry patch already present.");
 }
@@ -78,10 +112,18 @@ if (!source.includes(paperCloseStopFormatMarker)) {
   const before = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + fmt(t.exitDiagnostics.stopPrice) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%");';
   const after = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + (t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%"); /* ' + paperCloseStopFormatMarker + ' */';
   const count = source.split(before).length - 1;
-  if (count !== 1) throw new Error("Expected one paper close notification stop-price formatter; found " + count);
-  source = source.replace(before, after);
-  console.log("Fixed paper close notification to read stopPriceAtClose and safely render missing stops as n/a.");
-} else {
+  if (count === 1) {
+    source = source.replace(before, after);
+    console.log("Fixed paper close notification to read stopPriceAtClose and safely render missing stops as n/a.");
+  } else if (count === 0) {
+    const safe = 'lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + (t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%");';
+    const safeCount = source.split(safe).length - 1;
+    if (safeCount !== 1) throw new Error("Expected one paper close formatter in either legacy or corrected form; found legacy=" + count + ", corrected=" + safeCount);
+    source = source.replace(safe, safe + " /* " + paperCloseStopFormatMarker + " */");
+    console.log("Paper close notification formatter is already safe; marked without changing behavior.");
+  } else {
+    throw new Error("Expected at most one legacy paper close notification formatter; found " + count);
+  }} else {
   const start = source.indexOf("async function managePaperTrades(");
   const end = source.indexOf("__name(managePaperTrades", start);
   const body = start >= 0 && end > start ? source.slice(start, end) : "";
