@@ -35482,7 +35482,7 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
       Number(localRegime.observationWindowMinutes) >= 240;
     return localRange && freshEdge
       ? { allowed: true, reason: "PER_SYMBOL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
-      : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_FOUR_HOUR_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
+      : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_STABLE_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
   }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     const evidence = candidate?.chartEvidence || {};
@@ -35856,7 +35856,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
             return15mPct: limitReachRegime.r15 ?? null,
             return60mPct: limitReachRegime.r60 ?? null,
             highTouches: limitReachRegime.highTouches ?? 0,
-            lowTouches: limitReachRegime.lowTouches ?? 0
+            lowTouches: limitReachRegime.lowTouches ?? 0,
+            dailyWidthPct: limitReachRegime.dailyWidthPct ?? null,
+            dailyEfficiency: limitReachRegime.dailyEfficiency ?? null,
+            dailyHighTouches: limitReachRegime.dailyHighTouches ?? 0,
+            dailyLowTouches: limitReachRegime.dailyLowTouches ?? 0,
+            recentCompressionRatio: limitReachRegime.recentCompressionRatio ?? null
           });
           if (limitReach) {
             limitReach.limitReachBuildId = limitReachBuildId;
