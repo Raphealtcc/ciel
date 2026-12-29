@@ -25,6 +25,64 @@ assert.equal(confirmedNegative.action,"CLOSE",
   "an armed profit floor breached after sustained adverse structure must close even if net PnL has slipped below breakeven");
 assert.equal(confirmedNegative.reason,"CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT");
 assert.equal(confirmedNegative.negativeProfitTrailReversalConfirmed,true);
+const dogeNow = args.now + 60_000;
+const dogeHistoryPrices = [100.10, 100.12, 100.14, 100.16, 100.18, 100.22, 100.25, 100.17];
+const dogeHistory = dogeHistoryPrices.map((price, i) => ({
+  at: dogeNow - (dogeHistoryPrices.length - i) * 180_000,
+  price
+}));
+const severeGiveback = context.evaluate({
+  side: "SHORT",
+  entryPrice: 100,
+  currentPrice: 100.28233112806033,
+  stopPrice: 101,
+  targetPrice: 98,
+  state: {
+    peakFavourablePct: 0.8512072816147631,
+    lowWaterPrice: 99.14879271838524,
+    highWaterPrice: 100,
+    history: dogeHistory
+  },
+  now: dogeNow,
+  trailProfile: "STRUCTURE",
+  trailingStopBreached: true,
+  sampleIntervalMs: 180_000,
+  sampleLimit: 24
+});
+assert.equal(severeGiveback.action, "CLOSE",
+  "a severe realised giveback with three deterioration signals should close before the hard stop");
+assert.equal(severeGiveback.reason, "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT");
+assert.equal(severeGiveback.closeScore, 3);
+assert.equal(severeGiveback.adverseStreak, 1);
+assert.equal(severeGiveback.severeGivebackTrailReversalConfirmed, true);
+
+const virtualHistoryPrices = [100.10, 100.11, 100.12, 100.13, 100.14, 100.15, 100.25, 100.24];
+const virtualHistory = virtualHistoryPrices.map((price, i) => ({
+  at: dogeNow - (virtualHistoryPrices.length - i) * 180_000,
+  price
+}));
+const smallerUnconfirmedGiveback = context.evaluate({
+  side: "SHORT",
+  entryPrice: 100,
+  currentPrice: 100.20879509170924,
+  stopPrice: 101,
+  targetPrice: 98,
+  state: {
+    peakFavourablePct: 0.48504705920142666,
+    lowWaterPrice: 99.51495294079857,
+    highWaterPrice: 100,
+    history: virtualHistory
+  },
+  now: dogeNow,
+  trailProfile: "STRUCTURE",
+  trailingStopBreached: true,
+  sampleIntervalMs: 180_000,
+  sampleLimit: 24
+});
+assert.equal(smallerUnconfirmedGiveback.action, "HOLD",
+  "a smaller giveback without a continuing adverse streak must not force an exit");
+assert.equal(smallerUnconfirmedGiveback.severeGivebackTrailReversalConfirmed, false);
+
 const hard = context.evaluate({...args,currentPrice:0.0279});
 assert.equal(hard.action,"CLOSE");
 assert.equal(hard.reason,"HARD_STOP_TRIGGERED");
