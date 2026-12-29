@@ -31866,7 +31866,8 @@ function evaluateAdaptiveMarketPosition2({
     }
     if (!stopIsValid) {
       return { action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN_HOLD",
-        profitProtectionTriggered: false, negativeProfitTrailReversalConfirmed, ...metrics, state: nextState };
+        profitProtectionTriggered: false, negativeProfitTrailReversalConfirmed,
+        severeGivebackTrailReversalConfirmed, ...metrics, state: nextState };
     }
     nextState.dynamicNetProfitStopPrice = proposedStop;
   }
