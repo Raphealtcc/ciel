@@ -115,4 +115,22 @@ const insufficient = limitReachEmpiricalGate(intradayLong, { ...broadDown, n5: 3
 assert.equal(insufficient.allowed, true);
 assert.equal(insufficient.breadthReady, false);
 
+const entryMarketRegimeStrategyDecision = new Function(
+  extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;"
+)();
+const localRange = { regime: "RANGE", observationWindowMinutes: 240 };
+const unconfirmedBaselineDecision = entryMarketRegimeStrategyDecision({
+  ...unconfirmedBaselineLong,
+  strategy: "LIMIT_REACH_RANGE_REVERSAL",
+  limitReachLocalRegime: localRange
+}, { state: "MIXED", direction: "MIXED" });
+assert.equal(unconfirmedBaselineDecision.allowed, false);
+assert.equal(unconfirmedBaselineDecision.reason, "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION");
+const confirmedIntradayDecision = entryMarketRegimeStrategyDecision({
+  ...confirmedIntradayShort,
+  strategy: "LIMIT_REACH_RANGE_REVERSAL",
+  limitReachLocalRegime: localRange
+}, { state: "MIXED", direction: "MIXED" });
+assert.equal(confirmedIntradayDecision.allowed, true);
+
 console.log("CIEL Limit Reach candidate-selection and directional-breadth regression tests passed.");
