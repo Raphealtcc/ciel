@@ -89,4 +89,4 @@ assert.ok(source.includes("SYMBOL_CANDIDATE_QUEUED_AS_QUALITY_FALLBACK"),
 assert.ok(source.includes("acceptedProposalSymbolsThisCycle"),
   "only one candidate per symbol may proceed to a proposal/open in a scan cycle");
 
-console.log("PASS: volatility rotation suspends Limit Reach, preserves multiday/hourly trend priority, and keeps sweeps behind higher-priority trend reviews.");
+console.log("PASS: three core strategies remain available; symbol-local regime evidence controls priority, with sweeps demoted.");
