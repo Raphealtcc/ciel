@@ -68,7 +68,8 @@ const hourlyLowVolume = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.1 }
 }, { orderFlow: cleanFlow });
-assert.ok(hourlyLowVolume.vetoes.includes("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2"));
+assert.equal(hourlyLowVolume.allowed, true, "the research gate must not duplicate the hourly analyzer’s adaptive touch-volume confirmation");
+assert.ok(!hourlyLowVolume.vetoes.includes("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2"));
 const hourlyClean = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.5 }
