@@ -35770,7 +35770,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   await env.CIEL_STATE.put(key, String(slot), { expirationTtl: 86400 });
   const strategyShadowStats = {}; // Real paper outcomes replace expensive advisor shadow-replay scoring.
   // Limit Reach-specific D1 learning sync retired; all strategies use the shared paper-experience engine.
-  const trendEntryMarketSet = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"]);
+  const trendEntryMarketSet = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"]);
   const liveOverride = await readTradingControl(env, "ciel:control:live-enabled", null).catch(() => null);
   const liveMode = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
   const monUsdPrice2 = Number(prices.MON) > 0 ? Number(prices.MON) : 0;
@@ -35806,7 +35806,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }
   const eventIntel = await runMarketEventIntelligence(env, hist, symbols, now);
   const coreScalpData = /* @__PURE__ */ new Map();
-  const coreScalpSymbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => symbols.includes(symbol));
+  const coreScalpSymbols = ["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => symbols.includes(symbol));
   const trendEntrySymbols = [...trendEntryMarketSet];
   const coreCandleResults = trendEntrySymbols.map((symbol) => {
     const one = Array.isArray(coreScalpCandles?.[symbol]) ? coreScalpCandles[symbol].slice(-240) : [];
@@ -35949,7 +35949,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const usdcPaperStartingBalance = Number(usdcPaperState?.startingBalanceMon ?? USDC_PAPER_STARTING_BALANCE);
   const usdcOpenPaperRisk = (usdcPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, usdcPaperStartingBalance), 0);
   const usdcOpenPaperSymbols = new Set((usdcPaperState?.trades || []).filter((trade) => trade.status === "OPEN").map((trade) => String(trade.symbol || "").toUpperCase()));
-  const paperLedgerTrades = liveMode ? paperState?.trades : usdcPaperState?.trades;
+  const paperLedgerTrades = usdcPaperState?.trades;
   if (!paperStorage) console.log("Ciel paper storage unavailable; advisor recommendations will continue without automatic paper entries.");
   const candleStructureRows = getCandleStructureMap(env, symbols, now, coreTrendCandles);
   const candidates = [];
@@ -36201,7 +36201,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const initialRiskCandidates = candidates.slice();
   // Load the same recent-paper experience before choosing between competing
   // sides/strategies for a symbol. Previously this happened after the choice.
-  const adaptiveLearning = buildAdaptiveLearningProfile(paperLedgerTrades || [], now, Number((liveMode ? paperState : usdcPaperState)?.resetAtMs) || 0);
+  const adaptiveLearning = buildAdaptiveLearningProfile(paperLedgerTrades || [], now, Number(usdcPaperState?.resetAtMs) || 0);
   const limitReachOutcomeProfile = await loadLimitReachPaperOutcomeProfile(env, paperStorage, now);
   const adaptiveSelectionForecastBySymbol = new Map();
   const adaptiveSelectionForecastFor = (symbol) => {
@@ -36220,9 +36220,9 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const selectedRiskCandidates = [];
   const sizeForCandidate = /* @__PURE__ */ __name2((candidate) => {
     const maxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
-    const leverage = liveMode ? PAPER_LEVERAGE : USDC_PAPER_LEVERAGE;
-    const minimumMargin = liveMode ? minimumMarginForMarketLeverage(maxLeverage, prices.MON) : USDC_PAPER_COLLATERAL;
-    const limits = liveMode ? paperMarginLimits(minimumMargin, paperCash, paperStartingBalance, leverage, Number(candidate.stopPct), openPaperRiskMon, candidate.strategy) : paperMarginLimits(minimumMargin, usdcPaperCash, usdcPaperStartingBalance, leverage, Number(candidate.stopPct), usdcOpenPaperRisk, candidate.strategy);
+    const leverage = USDC_PAPER_LEVERAGE;
+    const minimumMargin = USDC_PAPER_COLLATERAL;
+    const limits = paperMarginLimits(minimumMargin, usdcPaperCash, usdcPaperStartingBalance, leverage, Number(candidate.stopPct), usdcOpenPaperRisk, candidate.strategy);
     const requiredStopRiskMon = Number.isFinite(minimumMargin) && Number.isFinite(leverage) && Number.isFinite(Number(candidate.stopPct)) ? minimumMargin * leverage * Number(candidate.stopPct) / 100 : null;
     return { limits, leverage, minimumMargin, requiredStopRiskMon };
   }, "sizeForCandidate");
@@ -36819,7 +36819,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const candidateUsdcStartingBalance = Number(latestUsdcPaperState?.startingBalanceMon ?? usdcPaperStartingBalance);
     const candidateUsdcOpenRisk = (latestUsdcPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateUsdcStartingBalance), 0);
     const usdcPaperLimits = paperMarginLimits(USDC_PAPER_COLLATERAL, candidateUsdcCash, candidateUsdcStartingBalance, USDC_PAPER_LEVERAGE, candidate.stopPct, candidateUsdcOpenRisk, candidate.strategy);
-    const reviewSizingLimits = liveMode ? sizingLimits : usdcPaperLimits;
+    const reviewSizingLimits = usdcPaperLimits;
     if (liveMode && paperTradingEnabled && !sizingLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_UNAVAILABLE", minMarginMon: sizingLimits.minMarginMon, maxMarginMon: sizingLimits.maxMarginMon, minimumStopRiskMon: Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null, tradeRiskLimitPct: sizingLimits.tradeRiskLimitPct, tradeRiskBudgetMon: sizingLimits.tradeRiskBudgetMon, remainingPortfolioRiskMon: sizingLimits.remainingPortfolioRiskMon, availablePaperMarginMon: paperCash });
     if (!liveMode && paperTradingEnabled && !usdcPaperLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_USDC_SIZE_UNAVAILABLE", collateralUSDC: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, proposedStopRiskUSDC: USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100, availablePaperBalanceUSDC: candidateUsdcCash, tradeRiskBudgetUSDC: usdcPaperLimits.tradeRiskBudgetMon, remainingPortfolioRiskUSDC: usdcPaperLimits.remainingPortfolioRiskMon });
     const deterministicLocalReview = candidate.strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST" || candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM" || candidate.strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION";
