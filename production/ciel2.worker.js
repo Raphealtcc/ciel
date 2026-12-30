@@ -36489,7 +36489,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     reasonCounts: { ...rollingFunnelRaw.reasonCounts || {} },
     byUniverseVariant: {
       CORE_10: { ...rollingFunnelRaw.byUniverseVariant?.CORE_10 || rollingFunnelRaw.byUniverseVariant?.CORE_9 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.CORE_10?.reasonCounts || rollingFunnelRaw.byUniverseVariant?.CORE_9?.reasonCounts || {} } },
-      EXPANDED_9: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_9 || rollingFunnelRaw.byUniverseVariant?.EXPANDED_10 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_9?.reasonCounts || rollingFunnelRaw.byUniverseVariant?.EXPANDED_10?.reasonCounts || {} } }
+      EXPANDED_9: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_9 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_9?.reasonCounts || {} } }
     }
   } : {
     windowStartedAtMs: now,
