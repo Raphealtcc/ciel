@@ -133,8 +133,10 @@ export async function prepareLeverUpAdvisorPlan({
       "CIEL technical score must be a finite value from 0 to 100; no minimum score is imposed.",
       { technicalScore: Number(candidate.confidence) * 100, minimumTechnicalScore: 0 });
   }
-  if (!paperSizing || paperSizing.feasible !== true || !(Number(paperSizing.selectedMarginMon) > 0) || !(Number(paperSizing.leverage) >= 50)) return result("BLOCKED_PAPER_SIZING",
-    "The common paper sizing calculation did not approve this candidate; live sizing cannot diverge from paper.", { paperSizing: paperSizing || null });
+  const symbol = String(candidate.symbol || "").toUpperCase();
+  const requiredPaperLeverage = symbol === "MON" ? 20 : 20;
+  if (!paperSizing || paperSizing.feasible !== true || !(Number(paperSizing.selectedMarginMon) > 0) || !(Number(paperSizing.leverage) >= requiredPaperLeverage)) return result("BLOCKED_PAPER_SIZING",
+    "Paper eligibility and risk limits are not satisfied; live sizing remains separately calculated.", { paperSizing: paperSizing || null });
   if (String(env?.LEVERUP_PREFLIGHT_ENABLED || "").toLowerCase() !== "true") return result("DISABLED",
     "LeverUp advisor preflight is not enabled in Worker configuration.");
   if (!dryRunMode && !liveMode) return result("BLOCKED_SAFETY_CONFIGURATION",
@@ -226,21 +228,26 @@ export async function prepareLeverUpAdvisorPlan({
     const venueMinimumMarginMon = Math.ceil((minimumCollateralUsd / monUsdPrice) * 1e8) / 1e8;
     const minimumMarginMon = venueMinimumMarginMon;
     const paperSelectedMarginMon = Number(paperSizing.selectedMarginMon);
-    const paperMaxMarginMon = Number(paperSizing.maxMarginMon);
-    const monTradeCeilingUsd = symbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;
+    const configuredMonCeilingUsd = Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90);
+    const monTradeCeilingUsd = symbol === "MON" ? Math.min(0.90, configuredMonCeilingUsd) : null;
     if (symbol === "MON" && (!Number.isFinite(monTradeCeilingUsd) || monTradeCeilingUsd <= 0)) throw new Error("LEVERUP_MON_MAX_TRADE_MARGIN_USD_INVALID");
     const monTradeCeilingMon = symbol === "MON" ? Math.floor((monTradeCeilingUsd / monUsdPrice) * 1e8) / 1e8 : Infinity;
-    const maxTradeMarginMon = Math.min(paperMaxMarginMon, monTradeCeilingMon);
-    const desiredMarginMon = Math.min(paperSelectedMarginMon, maxTradeMarginMon);
+    const paperMaxMarginMon = Number(paperSizing.maxMarginMon);
     const totalAllocationMon = Number(paperSizing.startingBalanceMon);
     const reserveMon = 0;
-    if (!(desiredMarginMon >= minimumMarginMon - 1e-8)) throw new Error("LIVE_MARGIN_BELOW_ACTUAL_VENUE_MINIMUM");
-    if (!(desiredMarginMon <= maxTradeMarginMon + 1e-8)) throw new Error("LIVE_MARGIN_EXCEEDS_EXECUTION_CEILING");
-
-    const expectedHoldSeconds = Math.max(0, Number(candidate.holdMinutes ??
-      180) * 60);
+    const expectedHoldSeconds = Math.max(0, Number(candidate.holdMinutes ?? 180) * 60);
     const stopPct = Number(candidate.stopPct), targetPct = Number(candidate.targetPct);
     if (!(stopPct > 0 && targetPct > 0 && stopPct < 100 && targetPct < 100)) throw new Error("CIEL_STOP_OR_TARGET_INVALID");
+    const riskPerMargin = leverageForMinimum * stopPct / 100;
+    const maxByTradeRisk = riskPerMargin > 0 ? Number(paperSizing.tradeRiskBudgetMon) / riskPerMargin : 0;
+    const maxByPortfolioRisk = riskPerMargin > 0
+      ? Math.max(0, Number(paperSizing.portfolioRiskBudgetMon) - Number(paperSizing.openRiskMon || 0)) / riskPerMargin : 0;
+    const maxTradeMarginMon = symbol === "MON"
+      ? Math.min(monTradeCeilingMon, maxByTradeRisk, maxByPortfolioRisk)
+      : Math.min(paperMaxMarginMon, maxByTradeRisk, maxByPortfolioRisk);
+    const desiredMarginMon = symbol === "MON" ? maxTradeMarginMon : Math.min(paperSelectedMarginMon, maxTradeMarginMon);
+    if (!(desiredMarginMon >= minimumMarginMon - 1e-8)) throw new Error("LIVE_MARGIN_BELOW_ACTUAL_VENUE_OR_PAPER_RISK_MINIMUM");
+    if (!(desiredMarginMon <= maxTradeMarginMon + 1e-8)) throw new Error("LIVE_MARGIN_EXCEEDS_EXECUTION_OR_PAPER_RISK_CEILING");
     const stopBps = BigInt(Math.max(1, Math.round(stopPct * 100)));
     if (stopBps >= 10_000n) throw new Error("CIEL_STOP_OUT_OF_RANGE");
     const proposedStopRiskMon = desiredMarginMon * leverageForMinimum * stopPct / 100;
