@@ -9,7 +9,9 @@ function extractFunction(name) {
   if (end < 0) {
     const nextFunction = source.indexOf("\\nfunction ", start + 1);
     const nextAsyncFunction = source.indexOf("\\nasync function ", start + 1);
-    const candidates = [nextFunction, nextAsyncFunction].filter((value) => value > start);
+    const nextExportFunction = source.indexOf("\\nexport function ", start + 1);
+    const nextExportAsyncFunction = source.indexOf("\\nexport async function ", start + 1);
+    const candidates = [nextFunction, nextAsyncFunction, nextExportFunction, nextExportAsyncFunction].filter((value) => value > start);
     end = candidates.length ? Math.min(...candidates) : source.length;
   }
   return source.slice(start, end);
