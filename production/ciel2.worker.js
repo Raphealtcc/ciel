@@ -35716,7 +35716,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   await env.CIEL_STATE.put(key, String(slot), { expirationTtl: 86400 });
   const strategyShadowStats = {}; // Real paper outcomes replace expensive advisor shadow-replay scoring.
   // Limit Reach-specific D1 learning sync retired; all strategies use the shared paper-experience engine.
-  const trendEntryMarketSet = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"]);
+  const trendEntryMarketSet = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"]);
   const liveOverride = await readTradingControl(env, "ciel:control:live-enabled", null).catch(() => null);
   const liveMode = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
   const monUsdPrice2 = Number(prices.MON) > 0 ? Number(prices.MON) : 0;
@@ -36473,7 +36473,7 @@ remove conflicting LR state diagnostics
     },
     rolling24h: rollingFunnel
   };
-  const scanSnapshot = { at: now, marketBreadth: marketBreadthSummary, reviewQueue: { carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount }, scanStatus: candidates.length ? "CANDIDATES_FOUND" : "NO_TECHNICAL_SETUP", watchCount: symbols.length, scannedSymbols: symbols, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, trendEntryMarkets: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"], marketOrderOffset: symbolRotationOffset, strategyReviewOrder, rangeExpansion: { activeSignals: [...confirmedExpansionBySymbol.values()].map((x) => ({ symbol: x.symbol, side: x.side, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null })), candidateCount: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").length, candidates: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").map((x) => ({ symbol: x.symbol, side: x.side, confidence: x.confidence, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null, breakoutVolumeRatio: x.chartEvidence?.breakoutVolumeRatio ?? null, recentAtrRatio: x.chartEvidence?.recentAtrRatio ?? null, breakoutType: x.chartEvidence?.breakoutType ?? null })), diagnostics: scanDiagnostics.filter((item) => item.strategy === "RANGE_EXPANSION_CONTINUATION" || String(item.reason || "").startsWith("EXPANSION_") || String(item.reason || "").includes("RANGE_EXPANSION_COORDINATOR")).slice(0, 120) }, limitReachFunnel: limitReachFunnelSummary, rangeExpansionCoordinator: { limitReachSuppressed: scanDiagnostics.filter((item) => item.reason === "SUPPRESSED_BY_RANGE_EXPANSION_COORDINATOR").length, riskBlocked: scanDiagnostics.filter((item) => item.reason === "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED").length }, adaptiveLearning: { version: adaptiveLearning.version, closedTradeCount: adaptiveLearning.closedTradeCount, experienceCount: adaptiveLearning.experienceCount, legacyOnlyCount: adaptiveLearning.legacyOnlyCount, byStrategy: adaptiveLearning.byStrategy, bySymbolStrategy: adaptiveLearning.bySymbolStrategy, bySymbolFamily: adaptiveLearning.bySymbolFamily }, candidateCountsByStrategy: candidates.reduce((counts, candidate) => { const strategy = String(candidate.strategy || "UNKNOWN"); counts[strategy] = (counts[strategy] || 0) + 1; return counts; }, {}), candidateCount: candidates.length, noSetupSymbols, scanDiagnostics: scanDiagnostics.slice(-120), candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, adaptiveScore: x.adaptiveScore, adaptiveMultiplier: x.adaptiveMultiplier, learningSource: x.adaptivePreliminary?.source || null, learningMatchedSamples: x.adaptivePreliminary?.matchedSamples || 0, learningEffectiveSamples: x.adaptivePreliminary?.effectiveSamples || 0, strategyPriority: x.strategyPriority, rsi: x.rsi, cci: x.cci })) };
+  const scanSnapshot = { at: now, marketBreadth: marketBreadthSummary, reviewQueue: { carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount }, scanStatus: candidates.length ? "CANDIDATES_FOUND" : "NO_TECHNICAL_SETUP", watchCount: symbols.length, scannedSymbols: symbols, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, trendEntryMarkets: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"], marketOrderOffset: symbolRotationOffset, strategyReviewOrder, rangeExpansion: { activeSignals: [...confirmedExpansionBySymbol.values()].map((x) => ({ symbol: x.symbol, side: x.side, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null })), candidateCount: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").length, candidates: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").map((x) => ({ symbol: x.symbol, side: x.side, confidence: x.confidence, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null, breakoutVolumeRatio: x.chartEvidence?.breakoutVolumeRatio ?? null, recentAtrRatio: x.chartEvidence?.recentAtrRatio ?? null, breakoutType: x.chartEvidence?.breakoutType ?? null })), diagnostics: scanDiagnostics.filter((item) => item.strategy === "RANGE_EXPANSION_CONTINUATION" || String(item.reason || "").startsWith("EXPANSION_") || String(item.reason || "").includes("RANGE_EXPANSION_COORDINATOR")).slice(0, 120) }, limitReachFunnel: limitReachFunnelSummary, rangeExpansionCoordinator: { limitReachSuppressed: scanDiagnostics.filter((item) => item.reason === "SUPPRESSED_BY_RANGE_EXPANSION_COORDINATOR").length, riskBlocked: scanDiagnostics.filter((item) => item.reason === "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED").length }, adaptiveLearning: { version: adaptiveLearning.version, closedTradeCount: adaptiveLearning.closedTradeCount, experienceCount: adaptiveLearning.experienceCount, legacyOnlyCount: adaptiveLearning.legacyOnlyCount, byStrategy: adaptiveLearning.byStrategy, bySymbolStrategy: adaptiveLearning.bySymbolStrategy, bySymbolFamily: adaptiveLearning.bySymbolFamily }, candidateCountsByStrategy: candidates.reduce((counts, candidate) => { const strategy = String(candidate.strategy || "UNKNOWN"); counts[strategy] = (counts[strategy] || 0) + 1; return counts; }, {}), candidateCount: candidates.length, noSetupSymbols, scanDiagnostics: scanDiagnostics.slice(-120), candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, adaptiveScore: x.adaptiveScore, adaptiveMultiplier: x.adaptiveMultiplier, learningSource: x.adaptivePreliminary?.source || null, learningMatchedSamples: x.adaptivePreliminary?.matchedSamples || 0, learningEffectiveSamples: x.adaptivePreliminary?.effectiveSamples || 0, strategyPriority: x.strategyPriority, rsi: x.rsi, cci: x.cci })) };
   for (const rejection of scanDiagnostics.slice(-30)) console.info("CIEL_ADVISOR_REJECT " + JSON.stringify(rejection));
   await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify(scanSnapshot), { expirationTtl: 86400 }).catch(() => void 0);
   console.info("CIEL_ADVISOR_SCAN " + JSON.stringify({ at: now, scanStatus: scanSnapshot.scanStatus, watchCount: scanSnapshot.watchCount, candidateCount: scanSnapshot.candidateCount, noSetupSymbols: scanSnapshot.noSetupSymbols, diagnosticCount: scanDiagnostics.length, marketBreadth: marketBreadthSummary, queuedCandidates: queuedReviewCount }));
@@ -36493,7 +36493,7 @@ remove conflicting LR state diagnostics
     return true;
   }, "persistRejectedAudit");
   const maxProposalsPerCycle = 5;
-  const sharedRangeSymbols = String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
+  const sharedRangeSymbols = String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL,MON").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
   for (let rangeOffset = 0; rangeOffset < sharedRangeSymbols.length; rangeOffset += 4) {
     await Promise.all(sharedRangeSymbols.slice(rangeOffset, rangeOffset + 4).map(symbol => getSharedRangeContext(env, symbol, now, 0).catch(() => null)));
   }
@@ -36733,7 +36733,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const candidateStartingBalance = Number(latestPaperState?.startingBalanceMon ?? paperStartingBalance);
     const candidateOpenPaperRiskMon = (latestPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateStartingBalance), 0);
     const sizingMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
-    const sizingLeverage = sizingMaxLeverage;
+    const sizingLeverage = String(candidate.symbol).toUpperCase() === "MON" ? 25 : 50;
     const sizingMinimumMargin = minimumMarginForMarketLeverage(sizingLeverage, monUsdPrice2);
     const sizingLimits = paperMarginLimits(sizingMinimumMargin, candidatePaperCash, candidateStartingBalance, sizingLeverage, candidate.stopPct, candidateOpenPaperRiskMon, candidate.strategy);
     const latestUsdcPaperState = paperStorage ? await paperStorage.get(USDC_PAPER_ACCOUNT_KEY).catch(() => usdcPaperState) : usdcPaperState;
@@ -36771,6 +36771,9 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     }
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
     const selectedPaperMargin = sizingLimits.feasible ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, sizingLimits) : null;
+    const selectedLeverUpMargin = String(candidate.symbol).toUpperCase() === "MON" && Number.isFinite(selectedPaperMargin) && monUsdPrice2 > 0
+      ? Math.min(selectedPaperMargin, Math.floor((0.90 / monUsdPrice2) * 1e8) / 1e8)
+      : selectedPaperMargin;
     const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin : Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin : 0;
     const marginSizingSource = Number.isFinite(selectedPaperMargin) ? reviewed.verdict === "APPROVE" && typeof reviewed.paperMarginMon === "number" && Number.isFinite(reviewed.paperMarginMon) ? "GEMINI_AI" : "MINIMUM_FALLBACK" : "PAPER_SIZE_UNAVAILABLE";
     const leverage = PAPER_LEVERAGE;
@@ -36797,7 +36800,29 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     }
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;
     const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;
-    const paperSizing = { ...sizingLimits, feasible: Boolean(sizingLimits.feasible && Number.isFinite(selectedPaperMargin)), selectedMarginMon: selectedPaperMargin, leverage: sizingLeverage, sameSymbolAlreadyOpen: openPaperSymbols.has(candidate.symbol), availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon, proposedStopRiskMon: Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null };
+    const paperStopRiskUsd = USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100;
+    const sharedPaperRisk = {
+      feasible: Boolean(usdcPaperLimits.feasible && !usdcOpenPaperSymbols.has(candidate.symbol) &&
+        candidateUsdcCash + 1e-9 >= USDC_PAPER_COLLATERAL &&
+        paperStopRiskUsd <= Number(usdcPaperLimits.tradeRiskBudgetMon) + 1e-9 &&
+        paperStopRiskUsd <= Number(usdcPaperLimits.remainingPortfolioRiskMon) + 1e-9),
+      sameSymbolAlreadyOpen: usdcOpenPaperSymbols.has(candidate.symbol),
+      availableBalanceUsd: candidateUsdcCash,
+      requiredCollateralUsd: USDC_PAPER_COLLATERAL,
+      paperLeverage: USDC_PAPER_LEVERAGE,
+      proposedStopRiskUsd: paperStopRiskUsd,
+      tradeRiskBudgetUsd: Number(usdcPaperLimits.tradeRiskBudgetMon),
+      portfolioRiskBudgetUsd: Number(usdcPaperLimits.portfolioRiskBudgetMon),
+      remainingPortfolioRiskUsd: Number(usdcPaperLimits.remainingPortfolioRiskMon),
+      openRiskUsd: candidateUsdcOpenRisk,
+      monUsdPrice: monUsdPrice2,
+      source: "USDC_PAPER_ACCOUNT"
+    };
+    const paperSizing = { ...sizingLimits, feasible: Boolean(sizingLimits.feasible && Number.isFinite(selectedLeverUpMargin) && sharedPaperRisk.feasible),
+      selectedMarginMon: selectedLeverUpMargin, leverage: sizingLeverage, sameSymbolAlreadyOpen: sharedPaperRisk.sameSymbolAlreadyOpen,
+      availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon,
+      proposedStopRiskMon: Number.isFinite(selectedLeverUpMargin) ? selectedLeverUpMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null,
+      sharedPaperRisk };
     const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });
     if (candidate.reversalRequestId && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source === "LIVE") {
       const sent = leverUpPlan?.coordination?.submitted === true || ["SUBMITTED", "EXECUTED", "RECONCILED", "PENDING", "UNCERTAIN"].includes(String(leverUpPlan?.coordination?.status || "").toUpperCase());
