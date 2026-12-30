@@ -34,7 +34,7 @@ for(const volatile of [false,true]){
 function extractHelper(name, nextFunction) {
   const start = source.indexOf("function " + name + "(");
   assert.notEqual(start, -1, "Missing helper " + name);
-  const end = source.indexOf("\\nfunction " + nextFunction + "(", start);
+  const end = source.indexOf("\nfunction " + nextFunction + "(", start);
   assert.ok(end > start, "Missing end boundary for " + name);
   return source.slice(start, end);
 }
@@ -123,7 +123,7 @@ assert.equal(tightSpreadRange.allowed, true,
   "missing orderflow must not block a fresh locally confirmed range edge when execution spread is acceptable");
 
 const priorityStart = source.indexOf("function adaptiveStrategyPriority(");
-const priorityEnd = source.indexOf("\\n__name(adaptiveStrategyPriority,", priorityStart);
+const priorityEnd = source.indexOf("\n__name(adaptiveStrategyPriority,", priorityStart);
 assert.ok(priorityStart >= 0 && priorityEnd > priorityStart, "adaptive strategy priority helper must remain present");
 const strategyPriority = new Function(source.slice(priorityStart, priorityEnd) +
   "; return adaptiveStrategyPriority;")();
