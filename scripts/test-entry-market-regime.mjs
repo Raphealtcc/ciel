@@ -5,13 +5,13 @@ const source = await readFile(new URL("../production/ciel2.worker.js", import.me
 function extractFunction(name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Missing function: ${name}`);
-  let end = source.indexOf(`\\n__name(${name},`, start);
+  let end = source.indexOf(`\n__name(${name},`, start);
   if (end < 0) {
-    const nextFunction = source.indexOf("\\nfunction ", start + 1);
-    const nextAsyncFunction = source.indexOf("\\nasync function ", start + 1);
-    const nextExportFunction = source.indexOf("\\nexport function ", start + 1);
-    const nextExportAsyncFunction = source.indexOf("\\nexport async function ", start + 1);
-    const nextExportBlock = source.indexOf("\\nexport {", start + 1);
+    const nextFunction = source.indexOf("\nfunction ", start + 1);
+    const nextAsyncFunction = source.indexOf("\nasync function ", start + 1);
+    const nextExportFunction = source.indexOf("\nexport function ", start + 1);
+    const nextExportAsyncFunction = source.indexOf("\nexport async function ", start + 1);
+    const nextExportBlock = source.indexOf("\nexport {", start + 1);
     const candidates = [nextFunction, nextAsyncFunction, nextExportFunction, nextExportAsyncFunction, nextExportBlock].filter((value) => value > start);
     end = candidates.length ? Math.min(...candidates) : source.length;
   }
