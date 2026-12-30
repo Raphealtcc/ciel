@@ -35815,7 +35815,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   });
   for (const [symbol, one, five] of coreCandleResults) coreScalpData.set(symbol, { one, five });
   const limitReachHistoricalCandles = /* @__PURE__ */ new Map();
-  const limitReachCoreSymbols = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "TRX", "KPEPE"]);
+  const limitReachCoreSymbols = /* @__PURE__ */ new Set(["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "TRX", "KPEPE"]);
   const limitReachHistorySymbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "TRX", "KPEPE", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"];
   const limitReachBuildId = "ciel2-limitreach-intraday-repeated-level-v2";
   const limitReachHistoryMissing = [];
@@ -36062,14 +36062,14 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
           });
           if (limitReach) {
             limitReach.limitReachBuildId = limitReachBuildId;
-            limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_9" : "EXPANDED_10";
+            limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_10" : "EXPANDED_9";
             limitReach.limitReachLocalRegime = limitReachRegime;
           }
           if (limitReach) {
   if (limitReachCoreSymbols.has(sym) || !liveMode) {
     candidates.push(limitReach);
   } else {
-    scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", side: limitReach.side, reason: "EXPANDED_10_SHADOW_ONLY" });
+    scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", side: limitReach.side, reason: "EXPANDED_9_SHADOW_ONLY" });
   }
 }
         } else {
@@ -36477,7 +36477,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     ...limitReachScanDiagnostics.map((item) => String(item.symbol || "").toUpperCase()),
     ...limitReachScanCandidates.map((item) => String(item.symbol || "").toUpperCase())
   ].filter(Boolean));
-  const variantForLimitReachSymbol = /* @__PURE__ */ __name((symbol) => limitReachCoreSymbols.has(String(symbol || "").toUpperCase()) ? "CORE_9" : "EXPANDED_10", "variantForLimitReachSymbol");
+  const variantForLimitReachSymbol = /* @__PURE__ */ __name((symbol) => limitReachCoreSymbols.has(String(symbol || "").toUpperCase()) ? "CORE_10" : "EXPANDED_9", "variantForLimitReachSymbol");
   const rollingFunnelRaw = await env.CIEL_STATE.get("ciel:limit-reach:scan-funnel:v1", "json").catch(() => null);
   const rollingFunnelActive = rollingFunnelRaw && Number(rollingFunnelRaw.windowStartedAtMs) > 0 && now >= Number(rollingFunnelRaw.windowStartedAtMs) && now - Number(rollingFunnelRaw.windowStartedAtMs) < 864e5;
   const rollingFunnel = rollingFunnelActive ? {
@@ -36488,8 +36488,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     rejections: Number(rollingFunnelRaw.rejections) || 0,
     reasonCounts: { ...rollingFunnelRaw.reasonCounts || {} },
     byUniverseVariant: {
-      CORE_9: { ...rollingFunnelRaw.byUniverseVariant?.CORE_9 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.CORE_9?.reasonCounts || {} } },
-      EXPANDED_10: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_10 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_10?.reasonCounts || {} } }
+      CORE_10: { ...rollingFunnelRaw.byUniverseVariant?.CORE_10 || rollingFunnelRaw.byUniverseVariant?.CORE_9 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.CORE_10?.reasonCounts || rollingFunnelRaw.byUniverseVariant?.CORE_9?.reasonCounts || {} } },
+      EXPANDED_9: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_9 || rollingFunnelRaw.byUniverseVariant?.EXPANDED_10 || {}, reasonCounts: { ...rollingFunnelRaw.byUniverseVariant?.EXPANDED_9?.reasonCounts || rollingFunnelRaw.byUniverseVariant?.EXPANDED_10?.reasonCounts || {} } }
     }
   } : {
     windowStartedAtMs: now,
@@ -36499,12 +36499,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     rejections: 0,
     reasonCounts: {},
     byUniverseVariant: {
-      CORE_9: { evaluations: 0, candidates: 0, rejections: 0, reasonCounts: {} },
-      EXPANDED_10: { evaluations: 0, candidates: 0, rejections: 0, reasonCounts: {} }
+      CORE_10: { evaluations: 0, candidates: 0, rejections: 0, reasonCounts: {} },
+      EXPANDED_9: { evaluations: 0, candidates: 0, rejections: 0, reasonCounts: {} }
     }
   };
-  const oldExpandedBucket = rollingFunnelRaw?.byUniverseVariant?.EXPANDED_9 || {};
-  const newExpandedBucket = rollingFunnel.byUniverseVariant.EXPANDED_10;
+  const oldExpandedBucket = rollingFunnelRaw?.byUniverseVariant?.EXPANDED_10 || {};
+  const newExpandedBucket = rollingFunnel.byUniverseVariant.EXPANDED_9;
   newExpandedBucket.evaluations = Number(newExpandedBucket.evaluations || 0) + Number(oldExpandedBucket.evaluations || 0);
   newExpandedBucket.candidates = Number(newExpandedBucket.candidates || 0) + Number(oldExpandedBucket.candidates || 0);
   newExpandedBucket.rejections = Number(newExpandedBucket.rejections || 0) + Number(oldExpandedBucket.rejections || 0);
@@ -36528,7 +36528,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     bucket.rejections = Number(bucket.rejections || 0) + 1;
     bucket.reasonCounts[reason] = Number(bucket.reasonCounts[reason] || 0) + 1;
   }
-  const currentLimitReachCandidatesByVariant = { CORE_9: 0, EXPANDED_10: 0 };
+  const currentLimitReachCandidatesByVariant = { CORE_10: 0, EXPANDED_9: 0 };
   for (const item of limitReachScanCandidates) {
     const variant = variantForLimitReachSymbol(item.symbol);
     currentLimitReachCandidatesByVariant[variant] += 1;
@@ -36571,7 +36571,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     return true;
   }, "persistRejectedAudit");
   const maxProposalsPerCycle = 5;
-  const sharedRangeSymbols = String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
+  const sharedRangeSymbols = String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,MON,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
   for (let rangeOffset = 0; rangeOffset < sharedRangeSymbols.length; rangeOffset += 4) {
     await Promise.all(sharedRangeSymbols.slice(rangeOffset, rangeOffset + 4).map(symbol => getSharedRangeContext(env, symbol, now, 0).catch(() => null)));
   }
