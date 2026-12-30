@@ -793,28 +793,55 @@ export function evaluateLeverUpPositionAction({ position, currentPriceRaw, now =
   return { action: "HOLD", reason: "NO_EXIT_TRIGGER" };
 }
 
-export function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptive = { action: "HOLD" }, protectionRepair = null, aiReview = null, aiCloseMinConfidence = 80 } = {}) {
-  // Exchange hard stops and already-requested partial closes stay highest priority.
-  if (fixedAction.reason === "STOP_LOSS_TRIGGERED" || fixedAction.reason === "PROFIT_LOCKED_TRAILING_STOP" || fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE") return fixedAction;
+export function selectLeverUpPositionAction({
+  fixedAction = { action: "HOLD" },
+  adaptive = { action: "HOLD" },
+  protectionRepair = null,
+  aiReview = null,
+  aiCloseMinConfidence = 85,
+  aiCloseEligible = false,
+  positionSide = null,
+} = {}) {
+  // Hard stops, fixed exits and emergency protection always outrank model advice.
+  if (fixedAction.reason === "STOP_LOSS_TRIGGERED" || fixedAction.reason === "PROFIT_LOCKED_TRAILING_STOP" ||
+      fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE") return fixedAction;
   if (protectionRepair?.action === "MARKET_CLOSE") return protectionRepair;
   if (adaptive?.action === "MARKET_CLOSE") {
     return {
       ...adaptive,
       reverseConfirmed: adaptive.reverseConfirmed === true,
-      reverseSide: adaptive.reverseConfirmed === true ? (adaptive.positionSide === "LONG" ? "SHORT" : "LONG") : null,
+      reverseSide: adaptive.reverseConfirmed === true ? (positionSide === "LONG" ? "SHORT" : "LONG") : null,
     };
   }
-  // Restore mismatched entry protection even during minimum hold; this is a
-  // repair to the original on-chain SL/TP, not an adaptive strategy change.
   if (protectionRepair) return protectionRepair;
-  // Minimum hold blocks discretionary adaptive SL/TP changes. Hard stops,
-  // confirmed deterministic reversals and protection repairs were handled above.
-  if (fixedAction.action === "WAIT") return fixedAction;
-  // Outside minimum hold, a live target/stop update can supersede static TP.
+  const reviewStatus = String(aiReview?.status || "").toUpperCase();
+  const aiAction = String(aiReview?.action || "").toUpperCase();
+  const confidence = Number(aiReview?.confidence);
+  const threshold = Math.max(85, Math.min(100, Number(aiCloseMinConfidence) || 85));
+  const reviewUsable = aiCloseEligible === true && reviewStatus === "REVIEWED" &&
+    Number.isFinite(confidence) && confidence >= threshold;
+  if (fixedAction.action === "WAIT") {
+    const aiClosePending = reviewUsable &&
+      (aiAction === "CLOSE" || aiAction === "REVERSE" && aiReview?.reversalConfirmed === true);
+    return aiClosePending
+      ? { ...fixedAction, aiClosePending: true, aiDecision: aiAction, aiConfidence: confidence,
+          aiCloseBlockReason: "VENUE_EARLIEST_CLOSE_TIME_NOT_REACHED" }
+      : fixedAction;
+  }
+  if (reviewUsable && aiAction === "CLOSE") {
+    return { action: "MARKET_CLOSE", reason: "GEMINI_POSITION_CLOSE_CONFIRMED",
+      reverseConfirmed: false, aiDecision: aiAction, aiConfidence: confidence };
+  }
+  if (reviewUsable && aiAction === "REVERSE" && aiReview?.reversalConfirmed === true) {
+    const currentSide = String(positionSide || "").toUpperCase();
+    const reverseSide = currentSide === "LONG" ? "SHORT" : currentSide === "SHORT" ? "LONG" : null;
+    if (reverseSide) return { action: "MARKET_CLOSE", reason: "GEMINI_POSITION_CLOSE_CONFIRMED",
+      reverseConfirmed: true, reverseSide, aiDecision: aiAction, aiConfidence: confidence };
+  }
   if (adaptive?.action === "UPDATE_TP_SL") return adaptive;
-  // AI is advisory only; it cannot independently trigger a market close.
   return fixedAction;
 }
+
 async function readEntryMetadata(db) {
   if (!db?.prepare) return [];
   const result = await db.prepare("SELECT i.signal_id,i.pair_base,i.payload_json,i.status,i.created_at_ms FROM leverup_execution_intents i WHERE i.action = 0 AND i.status IN ('EXECUTED','RECONCILED','CLOSED','SUBMITTED','PENDING','UNCERTAIN') AND NOT (json_extract(i.payload_json, '$.settlement.status') = 'CLOSED' AND EXISTS (SELECT 1 FROM leverup_trade_settlements s WHERE s.trade_id = i.signal_id))").all();
