@@ -51,6 +51,52 @@ assert.ok(source.includes('var USDC_PAPER_LEVERAGE = 20;'));
 assert.ok(source.includes('"VIRTUAL", "MON"'),
   "MON must be included in the paper symbol allowlist without changing the USDC sizing constants");
 
+const selectLivePositionAction = new Function(extractFunction("selectLeverUpPositionAction") + "; return selectLeverUpPositionAction;")();
+const aiCloseWithoutEvidence = selectLivePositionAction({
+  fixedAction: { action: "HOLD" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "CLOSE", confidence: 99 }, aiCloseEligible: false,
+  positionSide: "LONG"
+});
+assert.equal(aiCloseWithoutEvidence.action, "HOLD",
+  "live AI must not close a losing position without the same adverse-evidence gate used by paper");
+const aiCloseWithEvidence = selectLivePositionAction({
+  fixedAction: { action: "HOLD" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "CLOSE", confidence: 99 }, aiCloseEligible: true,
+  positionSide: "LONG"
+});
+assert.equal(aiCloseWithEvidence.action, "MARKET_CLOSE");
+const aiCloseDuringVenueHold = selectLivePositionAction({
+  fixedAction: { action: "WAIT", reason: "MINIMUM_HOLD_NOT_REACHED" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "CLOSE", confidence: 99 }, aiCloseEligible: true,
+  positionSide: "LONG"
+});
+assert.equal(aiCloseDuringVenueHold.action, "WAIT");
+assert.equal(aiCloseDuringVenueHold.aiClosePending, true,
+  "the venue's earliest-close constraint must remain binding");
+const aiReverseWithEvidence = selectLivePositionAction({
+  fixedAction: { action: "HOLD" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "REVERSE", confidence: 99, reversalConfirmed: true },
+  aiCloseEligible: true, positionSide: "SHORT"
+});
+assert.equal(aiReverseWithEvidence.action, "MARKET_CLOSE");
+assert.equal(aiReverseWithEvidence.reverseSide, "LONG");
+
+const liveManagerSource = extractFunction("runLeverUpPositionManager");
+const paperManagerSource = extractFunction("managePaperTrades");
+const sharedLiveExitSource = extractFunction("evaluateAdaptiveLeverUpExit");
+assert.ok(liveManagerSource.includes('liveTrailProfile === "STRUCTURE" ? 24 : 16'));
+assert.ok(liveManagerSource.includes('liveTrailProfile === "STRUCTURE" ? 180e3 : 45e3'));
+assert.ok(liveManagerSource.includes("aiCloseEligible"));
+assert.ok(liveManagerSource.includes("GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85"));
+assert.ok(liveManagerSource.includes("const maxHoldAdverseClose = false"),
+  "live max-hold expiry should trigger an adverse review, not an automatic close");
+assert.ok(paperManagerSource.includes("evaluateAdaptiveMarketPosition2"));
+assert.ok(sharedLiveExitSource.includes("evaluateAdaptiveMarketPosition("),
+  "live adaptive exits must continue to wrap the same adaptive position manager used by paper");
+assert.ok(!source.includes("negativeProfitTrailReversalConfirmed"));
+assert.ok(!source.includes("severeGivebackTrailReversalConfirmed"));
+
+
 const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
 const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
 assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
@@ -60,11 +106,11 @@ const locationBars = Array.from({ length: 49 }, (_, i) => ({
   c: i === 48 ? 99 : 95
 }));
 const longAtTop = assessEntryLocation(locationBars, "LONG", 48);
-assert.equal(longAtTop.allowed, false, "long entries at the upper 20% of the prior four-hour range must be blocked");
+assert.equal(longAtTop.allowed, false, "the range-location diagnostic must flag a long entry near the upper 20% of the prior four-hour range");
 assert.equal(longAtTop.reason, "DIRECTIONAL_LONG_TOO_CLOSE_TO_INTRADAY_RANGE_HIGH");
 assert.equal(longAtTop.position, 0.9);
 const shortAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "SHORT", 48);
-assert.equal(shortAtBottom.allowed, false, "short entries at the lower 20% of the prior four-hour range must be blocked");
+assert.equal(shortAtBottom.allowed, false, "the range-location diagnostic must flag a short entry near the lower 20% of the prior four-hour range");
 const longAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "LONG", 48);
 assert.equal(longAtBottom.allowed, true, "long entries near the lower range edge remain eligible");
 const shortAtTop = assessEntryLocation(locationBars, "SHORT", 48);
