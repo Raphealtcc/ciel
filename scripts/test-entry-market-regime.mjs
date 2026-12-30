@@ -29,7 +29,7 @@ const earlyHourlyRecovery = decide({
   symbol: "HYPE", side: "LONG", strategy: "1H_TREND+5M_PULLBACK+RECLAIM",
   multiTimeframeComparison: { returns: { "15m": 0.15, "1h": 0.4, "4h": 0.8 } },
   chartEvidence: { hourlyEma9: 99.8, hourlyEma21: 100, hourlyPriorEma9: 99.5,
-    hourlyReturn6hPct: 0.9, reclaimType: "EMA9_RECOVERY" }
+    hourlyReturn6hPct: 0.9, reclaimConfirmed: true, reclaimType: "EMA9_RECOVERY" }
 }, { state: "MIXED", direction: "MIXED", multidayEligible: false });
 assert.equal(earlyHourlyRecovery.allowed, true,
   "the route gate must honour the hourly analyzer's confirmed rising-EMA9 early recovery when 15m/1h/4h direction agrees");
