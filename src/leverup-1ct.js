@@ -193,7 +193,7 @@ export function assertLiveExecutionAllowed({
   if (!requiredPermission) throw new Error("LEVERUP_ACTION_NOT_ALLOWED_BY_CIEL");
   if (agentAuthorization[requiredPermission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   // Exits remain available even if entry data is stale. Only new market opens
-  // require a fresh, passing 50x+ preflight.
+  // require a fresh, passing market-specific leverage preflight.
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true) throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
     const preflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
