@@ -10,14 +10,14 @@ const oneClick = readFileSync("src/leverup-1ct.js", "utf8");
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
   if (start < 0) throw new Error("Function not found: " + name);
-  let end = source.indexOf(`\\n__name(${name},`, start);
+  let end = source.indexOf(`\n__name(${name},`, start);
   if (end < 0) {
     const candidates = [
-      source.indexOf("\\nfunction ", start + 1),
-      source.indexOf("\\nasync function ", start + 1),
-      source.indexOf("\\nexport function ", start + 1),
-      source.indexOf("\\nexport async function ", start + 1),
-      source.indexOf("\\nexport {", start + 1),
+      source.indexOf("\nfunction ", start + 1),
+      source.indexOf("\nasync function ", start + 1),
+      source.indexOf("\nexport function ", start + 1),
+      source.indexOf("\nexport async function ", start + 1),
+      source.indexOf("\nexport {", start + 1),
     ].filter((value) => value > start);
     end = candidates.length ? Math.min(...candidates) : source.length;
   }
