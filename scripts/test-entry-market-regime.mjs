@@ -13,6 +13,44 @@ const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; 
 const decide = new Function(extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;")();
 const rejectionWindow = new Function(extractFunction("limitReachRejectionWindow") + "; return limitReachRejectionWindow;")();
 const assessEntryLocation = new Function(extractFunction("assessDirectionalEntryLocation") + "; return assessDirectionalEntryLocation;")();
+
+const hourlyAnalyzerSource = extractFunction("analyzeHourlyTrendPullback");
+const multiDayAnalyzerSource = extractFunction("analyzeMultiDayTrendPullback");
+assert.ok(!hourlyAnalyzerSource.includes("if (!entryLocation.allowed)"),
+  "a valid 1H/5m pullback-reclaim must not be rejected solely because price is near the prior four-hour range extreme");
+assert.ok(!multiDayAnalyzerSource.includes("if (!entryLocation.allowed)"),
+  "a valid multiday pullback-reclaim or breakout must not be rejected solely by the generic four-hour range-location veto");
+assert.ok(multiDayAnalyzerSource.includes("!hourlyUp&&hFast>hPrior&&hLast>hFast"),
+  "multiday may admit an early rising hourly recovery before EMA9 crosses EMA21 when higher-timeframe returns align");
+assert.ok(multiDayAnalyzerSource.includes("hourlyUp||upwardTransition"),
+  "the multiday hourly-alignment gate must recognize the explicitly confirmed early recovery");
+
+const earlyHourlyRecovery = decide({
+  symbol: "HYPE", side: "LONG", strategy: "1H_TREND+5M_PULLBACK+RECLAIM",
+  multiTimeframeComparison: { returns: { "15m": 0.15, "1h": 0.4, "4h": 0.8 } },
+  chartEvidence: { hourlyEma9: 99.8, hourlyEma21: 100, hourlyPriorEma9: 99.5,
+    hourlyReturn6hPct: 0.9, reclaimType: "EMA9_RECOVERY" }
+}, { state: "MIXED", direction: "MIXED", multidayEligible: false });
+assert.equal(earlyHourlyRecovery.allowed, true,
+  "the route gate must honour the hourly analyzer's confirmed rising-EMA9 early recovery when 15m/1h/4h direction agrees");
+
+const suspendedLimitReach = decide({
+  symbol: "ETH", side: "LONG", strategy: "LIMIT_REACH_RANGE_REVERSAL",
+  edgeRejectionConfirmed: true, rangePositionEntryConfirmed: true,
+  symbolLimitReachRegime: { regime: "RANGE", observationWindowMinutes: 240 }
+}, { state: "STABLE", direction: "MIXED", multidayEligible: false });
+assert.equal(suspendedLimitReach.allowed, false);
+assert.equal(suspendedLimitReach.reason, "LIMIT_REACH_SUSPENDED_BY_USER");
+assert.ok(source.includes('const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);'),
+  "only Multiday and 1H+5m remain in the actionable trend rotation");
+assert.ok(source.includes('reason: "LIMIT_REACH_SUSPENDED_BY_USER"'),
+  "the scanner must record the explicit user suspension");
+assert.ok(source.includes('var USDC_PAPER_STARTING_BALANCE = 20;'));
+assert.ok(source.includes('var USDC_PAPER_COLLATERAL = 5;'));
+assert.ok(source.includes('var USDC_PAPER_LEVERAGE = 20;'));
+assert.ok(source.includes('"VIRTUAL", "MON"'),
+  "MON must be included in the paper symbol allowlist without changing the USDC sizing constants");
+
 const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
 const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
 assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
