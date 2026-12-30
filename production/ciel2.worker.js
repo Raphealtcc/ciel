@@ -29309,7 +29309,7 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
         adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: "SHARED_RANGE_REJECTION_EXIT", rangeConflict };
       }
       broadBias = fixedAction.action !== "WAIT" ? evaluateBroadMarketPositionBias({
-        side: position.isLong ? "LONG" : "SHORT", symbol: positionSymbol, entryPrice, currentPrice, adaptive,
+        side: position.isLong ? "LONG" : "SHORT", symbol: positionSymbol, entryPrice, currentPrice, adaptive: { ...adaptive, trailProfile: liveTrailProfile },
         context: marketBreadthContext, now
       }) : null;
       if (broadBias?.action === "CLOSE") adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
@@ -29352,8 +29352,8 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     const signedTrend = direction * Number(adaptive.trendPct || 0);
     const signedMomentum = direction * Number(adaptive.momentumPct || 0);
     const adaptiveAgainst = liveTrailProfile === "STRUCTURE"
-      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.adverseStreak || 0) >= 4 && signedTrend < 0 && signedMomentum < 0
-      : Number(adaptive.closeScore || 0) >= 2 && Number(adaptive.adverseStreak || 0) >= 2 && signedTrend < 0 && signedMomentum < 0;
+      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.adverseStreak ?? adaptive.state?.adverseStreak ?? 0) >= 4 && signedTrend < 0 && signedMomentum < 0
+      : Number(adaptive.closeScore || 0) >= 2 && Number(adaptive.adverseStreak ?? adaptive.state?.adverseStreak ?? 0) >= 2 && signedTrend < 0 && signedMomentum < 0;
     const holdExpired = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true && movePct < 0 && Number(adaptive.closeScore || 0) >= 3 && signedTrend < 0;
     const lastAIReviewAtMs = Number(adaptiveState?.lastAIReviewAtMs || 0);
     const aiCloseEligible = !deterministicExitAlreadyTriggered && movePct < 0 && movePct <= -adverseThresholdPct &&
