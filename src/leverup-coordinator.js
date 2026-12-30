@@ -66,7 +66,7 @@ export async function prepareLeverUpExecution({ signal, preflight, account, port
   const preflightSymbol = String(preflight?.pair || signal?.symbol || signal?.candidate?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
   const requiredLiveLeverage = preflightSymbol === "MON" ? 25 : 50;
   if (!paperSizing || paperSizing.feasible !== true) reasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (!(margin > 0 && Number.isFinite(margin)) || margin > Number(paperSizing?.availableBalanceMon) + 1e-9) reasons.push("LIVE_MARGIN_EXCEEDS_PAPER_AVAILABLE_BALANCE");
+  if (!(margin > 0 && Number.isFinite(margin))) reasons.push("LIVE_MARGIN_INVALID");
   if (!Number.isFinite(leverage) || leverage !== requiredLiveLeverage) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
   if (!(Number(account?.collateralBalanceMon) >= entryBudget)) reasons.push("INSUFFICIENT_REAL_COLLATERAL_FOR_MARGIN_AND_FEES");
   if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
@@ -780,7 +780,7 @@ export function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, 
     };
   }
   const aiAction = String(aiReview?.action || "").toUpperCase();
-  const aiConfirmedClose = aiCloseEligible === true && aiReview?.status === "REVIEWED" &&
+  const aiConfirmedClose = fixedAction.action !== "WAIT" && aiCloseEligible === true && aiReview?.status === "REVIEWED" &&
     Number(aiReview.confidence) >= Math.max(85, Number(aiCloseMinConfidence) || 85) &&
     (aiAction === "CLOSE" || aiAction === "REVERSE" && aiReview.reversalConfirmed === true);
   if (aiConfirmedClose) return {
@@ -1279,8 +1279,9 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
   const liveOverride = env?.CIEL_STATE && typeof env.CIEL_STATE.get === "function"
     ? await env.CIEL_STATE.get("ciel:control:live-enabled")
     : null;
-  const marketBreadthContext = dependencies.marketBreadthContext || null;
   if (liveOverride != null) env = { ...env, LEVERUP_LIVE_TRADING: liveOverride };
+  const latestAdvisorScan = dependencies.latestAdvisorScan || await env?.CIEL_STATE?.get?.("ciel:advisor:last-scan", "json").catch(() => null);
+  const marketBreadthContext = dependencies.marketBreadthContext || latestAdvisorScan?.marketBreadthContext || null;
   const reconciliation = await reconcilePendingLeverUpIntents({ env, db, now, dependencies });
   const traderAddress = String(env?.LEVERUP_TRADER_ADDRESS || "");
   const agentAddress = String(env?.LEVERUP_AGENT_ADDRESS || "");
@@ -1419,6 +1420,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     // is required after the stop is already triggered.
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
     const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
+    let broadBias = null;
     const adaptiveCadence = liveTrailProfile === "LIMIT_REACH" ? { sampleLimit: 24, sampleIntervalMs: 20_000, useBookImbalance: false }
       : liveTrailProfile === "SCALP" ? { sampleLimit: 12, sampleIntervalMs: 30_000, useBookImbalance: true }
       : liveTrailProfile === "STRUCTURE" ? { sampleLimit: 24, sampleIntervalMs: 180_000, useBookImbalance: true }
@@ -1444,7 +1446,6 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       }
       const rangeExit = liveTrailProfile !== "STRUCTURE" && !fixedStopTriggered && rangeConflict && movePct <= -0.05;
       if (rangeExit) adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: "SHARED_RANGE_REJECTION_EXIT", rangeConflict };
-      let broadBias = null;
       if (typeof dependencies.evaluateBroadMarketPositionBias === "function") {
         broadBias = dependencies.evaluateBroadMarketPositionBias({ side: position.isLong ? "LONG" : "SHORT", symbol: positionSymbol, entryPrice, currentPrice, adaptive, context: marketBreadthContext, now });
         if (broadBias?.action === "CLOSE") adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: broadBias.reason || "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", broadMarketBias: broadBias };
@@ -1488,7 +1489,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     const signedTrendPct = Number(adaptive.trendPct || 0) * direction;
     const signedMomentumPct = Number(adaptive.momentumPct || 0) * direction;
     const adaptiveAgainst = liveTrailProfile === "STRUCTURE"
-      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.adverseStreak || 0) >= 4 && signedTrendPct < 0 && signedMomentumPct < 0
+      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.state?.adverseStreak || adaptive.state?.history?.length || 0) >= 4 && signedTrendPct < 0 && signedMomentumPct < 0
       : Number(adaptive.closeScore || 0) >= 2 && Number(adaptive.adverseStreak || 0) >= 2 && signedTrendPct < 0 && signedMomentumPct < 0;
     const holdExpired = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true && movePct < 0 && Number(adaptive.closeScore || 0) >= 3 && signedTrendPct < 0;
     const aiCloseEligible = !deterministicExitAlreadyTriggered && adaptive.action !== "MARKET_CLOSE" && broadBias?.action !== "HOLD" &&
