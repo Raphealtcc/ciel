@@ -27838,25 +27838,33 @@ async function prepareLeverUpExecution({ signal, preflight, account, portfolio, 
   const margin = Number(preflight.marginMonUsed), entryBudget = Number(preflight.entryBudgetMon ?? preflight.marginMonUsed);
   const leverage = Number(preflight.selectedLeverage || preflight.inferredLeverage);
   const proposedStopRiskMon = Number(preflight.stopRiskMon);
+  const symbol = String(preflight.pair || preflight.symbol || signal?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+  const requiredLeverage = minimumExecutionLeverageForSymbol(symbol);
+  const sharedPaperRisk = paperSizing?.sharedPaperRisk || {};
+  const monUsdPrice = Number(preflight.monUsdPrice || sharedPaperRisk.monUsdPrice);
+  const proposedStopRiskUsd = proposedStopRiskMon * monUsdPrice;
   const reasons = [];
   if (!paperSizing || paperSizing.feasible !== true) reasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (!(margin > 0 && Number.isFinite(margin)) || Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) reasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
-  if (!(leverage >= 50) || leverage !== Number(paperSizing?.leverage)) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
+  if (sharedPaperRisk.feasible !== true) reasons.push("SHARED_PAPER_RISK_NOT_FEASIBLE");
+  if (sharedPaperRisk.sameSymbolAlreadyOpen === true) reasons.push("SHARED_PAPER_SYMBOL_ALREADY_OPEN");
+  if (!(margin > 0 && Number.isFinite(margin)) || Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) reasons.push("LIVE_MARGIN_DOES_NOT_MATCH_LIVE_PLAN");
+  if (!Number.isFinite(leverage) || leverage < requiredLeverage || leverage !== Number(paperSizing?.leverage)) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
   if (!(Number(account?.collateralBalanceMon) >= entryBudget)) reasons.push("INSUFFICIENT_REAL_COLLATERAL_FOR_MARGIN_AND_FEES");
-  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
-  if (!(proposedStopRiskMon >= 0) || proposedStopRiskMon > Number(paperSizing?.riskBudgetMon) + 1e-9 || proposedStopRiskMon > Number(paperSizing?.tradeRiskBudgetMon) + 1e-9) reasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (Number(paperSizing?.openRiskMon) + proposedStopRiskMon > Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) reasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
+  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("LIVE_SIZING_BALANCE_DOES_NOT_COVER_MARGIN");
+  if (!(Number(sharedPaperRisk.availableBalanceUsd) >= Number(sharedPaperRisk.requiredCollateralUsd))) reasons.push("USDC_PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_COLLATERAL");
+  if (!Number.isFinite(proposedStopRiskUsd) || proposedStopRiskUsd > Number(sharedPaperRisk.tradeRiskBudgetUsd) + 1e-9 ||
+      proposedStopRiskUsd > Number(sharedPaperRisk.remainingPortfolioRiskUsd) + 1e-9) reasons.push("STOP_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
+  const aggregateLiveRiskUsd = (Number(portfolio?.aggregateStopRiskMon || 0) + proposedStopRiskMon) * monUsdPrice;
+  if (!Number.isFinite(aggregateLiveRiskUsd) || aggregateLiveRiskUsd > Number(sharedPaperRisk.portfolioRiskBudgetUsd) + 1e-9) reasons.push("AGGREGATE_LIVE_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
+  const marginCeilingUsd = symbol === "MON" ? Number(preflight.marginCeilingUsd ?? 0.90) : null;
+  if (symbol === "MON" && (!(marginCeilingUsd > 0) || margin * monUsdPrice > marginCeilingUsd + 1e-8)) reasons.push("MON_LIVE_MARGIN_EXCEEDS_0_90_USD_CEILING");
   if (account?.staleFeed) reasons.push("MARKET_DATA_STALE");
   if (account?.executionUncertain) reasons.push("EXECUTION_STATE_UNCERTAIN");
-  const risk = {
-    allowed: reasons.length === 0,
-    reasons,
-    paperSizing,
-    proposedStopRiskMon,
-    collateralBalanceMon: Number(account?.collateralBalanceMon),
-    entryBudgetMon: entryBudget
-  };
-  const record = { schemaVersion: 1, signalId: signalId2, status: risk.allowed ? "DRY_RUN_APPROVED" : "REJECTED", createdAt: now, risk, paperSizing, preflight, liveSubmissionPerformed: false };
+  const risk = { allowed: reasons.length === 0, reasons, paperSizing, sharedPaperRisk, proposedStopRiskMon,
+    proposedStopRiskUsd, aggregateLiveRiskUsd, marginCeilingUsd,
+    collateralBalanceMon: Number(account?.collateralBalanceMon), entryBudgetMon: entryBudget };
+  const record = { schemaVersion: 1, signalId: signalId2, status: risk.allowed ? "DRY_RUN_APPROVED" : "REJECTED",
+    createdAt: now, risk, paperSizing, preflight, liveSubmissionPerformed: false };
   if (store?.put) await store.put("ciel:leverup:execution:v1:" + signalId2, JSON.stringify(record), { expirationTtl: 604800 });
   return record;
 }
@@ -29992,7 +30000,7 @@ async function prepareLeverUpAdvisorPlan({
     if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
     const plan = {
       ...builtPlan,
-      preflight: { ...builtPlan.preflight, monUsdPrice: monUsdPrice2 },
+      preflight: { ...builtPlan.preflight, monUsdPrice: monUsdPrice2, marginCeilingUsd: monTradeCeilingUsd },
       marginCeilingUsd: candidateSymbol === "MON" ? monTradeCeilingUsd : null,
       entryBudgetMon,
       paperRiskMarginCeilingMon,
@@ -36493,7 +36501,7 @@ remove conflicting LR state diagnostics
     return true;
   }, "persistRejectedAudit");
   const maxProposalsPerCycle = 5;
-  const sharedRangeSymbols = String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL,MON").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
+  const sharedRangeSymbols = [...new Set([...String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL").split(",").map(x => x.trim().toUpperCase()).filter(Boolean), "MON"])];
   for (let rangeOffset = 0; rangeOffset < sharedRangeSymbols.length; rangeOffset += 4) {
     await Promise.all(sharedRangeSymbols.slice(rangeOffset, rangeOffset + 4).map(symbol => getSharedRangeContext(env, symbol, now, 0).catch(() => null)));
   }
@@ -36741,7 +36749,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const candidateUsdcStartingBalance = Number(latestUsdcPaperState?.startingBalanceMon ?? usdcPaperStartingBalance);
     const candidateUsdcOpenRisk = (latestUsdcPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateUsdcStartingBalance), 0);
     const usdcPaperLimits = paperMarginLimits(USDC_PAPER_COLLATERAL, candidateUsdcCash, candidateUsdcStartingBalance, USDC_PAPER_LEVERAGE, candidate.stopPct, candidateUsdcOpenRisk, candidate.strategy);
-    const reviewSizingLimits = liveMode ? sizingLimits : usdcPaperLimits;
+    const reviewSizingLimits = usdcPaperLimits;
     if (liveMode && paperTradingEnabled && !sizingLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_UNAVAILABLE", minMarginMon: sizingLimits.minMarginMon, maxMarginMon: sizingLimits.maxMarginMon, minimumStopRiskMon: Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null, tradeRiskLimitPct: sizingLimits.tradeRiskLimitPct, tradeRiskBudgetMon: sizingLimits.tradeRiskBudgetMon, remainingPortfolioRiskMon: sizingLimits.remainingPortfolioRiskMon, availablePaperMarginMon: paperCash });
     if (!liveMode && paperTradingEnabled && !usdcPaperLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_USDC_SIZE_UNAVAILABLE", collateralUSDC: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, proposedStopRiskUSDC: USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100, availablePaperBalanceUSDC: candidateUsdcCash, tradeRiskBudgetUSDC: usdcPaperLimits.tradeRiskBudgetMon, remainingPortfolioRiskUSDC: usdcPaperLimits.remainingPortfolioRiskMon });
     const deterministicLocalReview = candidate.strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST" || candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM" || candidate.strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION";
