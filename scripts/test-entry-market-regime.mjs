@@ -5,8 +5,13 @@ const source = await readFile(new URL("../production/ciel2.worker.js", import.me
 function extractFunction(name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Missing function: ${name}`);
-  const end = source.indexOf(`\n__name(${name},`, start);
-  assert.notEqual(end, -1, `Missing end marker: ${name}`);
+  let end = source.indexOf(`\\n__name(${name},`, start);
+  if (end < 0) {
+    const nextFunction = source.indexOf("\\nfunction ", start + 1);
+    const nextAsyncFunction = source.indexOf("\\nasync function ", start + 1);
+    const candidates = [nextFunction, nextAsyncFunction].filter((value) => value > start);
+    end = candidates.length ? Math.min(...candidates) : source.length;
+  }
   return source.slice(start, end);
 }
 const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; return classifyEntryMarketRegime;")();
