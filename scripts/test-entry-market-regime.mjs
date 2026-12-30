@@ -269,18 +269,11 @@ const limitReach = {
   rejectionValidationStatus: "CONFIRMED", rangePositionEntryConfirmed: true,
   limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 1440, rangeType: "POST_IMPULSE_CONSOLIDATION" }
 };
-assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable in a per-symbol stable range");
-assert.equal(decide(limitReach, bullish).allowed, true, "a different market-wide regime must not override this symbol's confirmed local range");
-assert.equal(decide(limitReach, { state: "MIXED", direction: "MIXED" }).allowed, true,
-  "a mixed global regime must not suppress a locally confirmed range entry");
-assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, bullish).allowed, false,
-  "Limit Reach still needs its fresh edge rejection");
-assert.equal(decide({ ...limitReach, rangePositionEntryConfirmed: false }, bullish).allowed, false,
-  "Limit Reach still needs a confirmed entry position at the range edge");
-assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION", observationWindowMinutes: 240 } }, bullish).allowed, false,
-  "Limit Reach still needs a confirmed per-symbol stable range");
-assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 90 } }, bullish).allowed, false,
-  "a short pause cannot qualify as a four-hour local range");
+for (const marketContext of [stable, bullish, { state: "MIXED", direction: "MIXED" }]) {
+  const suspended = decide(limitReach, marketContext);
+  assert.equal(suspended.allowed, false, "Limit Reach must remain suspended regardless of global or local regime");
+  assert.equal(suspended.reason, "LIMIT_REACH_SUSPENDED_BY_USER");
+}
 
 const oneMinuteWindow = rejectionWindow(true, 5 * 60_000);
 assert.equal(oneMinuteWindow.lookbackBars, 6, "1m Limit Reach confirmation must cover one five-minute scan interval plus margin");
