@@ -10,10 +10,10 @@ const testAgentKey = "0x" + "0".repeat(63) + "2";
 const agent = privateKeyToAccount(testAgentKey).address;
 const wmon = LEVERUP_TOKENS.WMON.toLowerCase();
 const lvmon = LEVERUP_TOKENS.LVMON.toLowerCase();
-const baseSnapshot = (ratio) => ({
+const baseSnapshot = (ratio, symbol = "BTC") => ({
   checkedAt: 1_800_000_000_000, blockNumber: "123", traderAddress: trader, agentAddress: agent,
-  market: { symbol: "BTC", pairName: "BTC/USD", base: "0x3333333333333333333333333333333333333333", status: "AVAILABLE", executionVenue: "POOL" },
-  pairView: { leverageMargins: [{ notionalUsdRaw: (100n * 10n ** 18n).toString(), maxLeverage: 100, tier: 0 }], minHoldingSeconds: 60 },
+  market: { symbol, pairName: symbol + "/USD", base: symbol === "MON" ? "0x4444444444444444444444444444444444444444" : "0x3333333333333333333333333333333333333333", status: "AVAILABLE", executionVenue: "POOL" },
+  pairView: { leverageMargins: [{ notionalUsdRaw: (100n * 10n ** 18n).toString(), maxLeverage: symbol === "MON" ? 25 : 100, tier: 0 }], minHoldingSeconds: 60 },
   minimumNotionalRaw: (20n * 10n ** 18n).toString(),
   nativeMonBalanceRaw: (50n * 10n ** 18n).toString(), nativeMonBalanceMon: 50,
   oraclePriceRaw: (1000n * 10n ** 18n).toString(), monUsdPriceRaw: (19038n * 10n ** 12n).toString(),
@@ -29,7 +29,7 @@ const env = {
   LEVERUP_MIN_LEVERAGE: "50",
   LEVERUP_TOTAL_ALLOCATION_USD: "0.9129835", LEVERUP_RESERVE_USD: "0.45649175",
   LEVERUP_MAX_TRADE_MARGIN_USD: "0.45649175", LEVERUP_MIN_TRADE_MARGIN_USD: "0.23737571",
-  LEVERUP_COLLATERAL_50X_USD: "0.43", LEVERUP_COLLATERAL_100X_USD: "0.23",
+  LEVERUP_COLLATERAL_50X_USD: "0.43", LEVERUP_COLLATERAL_100X_USD: "0.23", LEVERUP_MON_MAX_TRADE_MARGIN_USD: "0.90",
   LEVERUP_TRADER_ADDRESS: trader, LEVERUP_TRADER_PRIVATE_KEY: testTraderKey, LEVERUP_AGENT_ADDRESS: agent,
   LEVERUP_AGENT_PRIVATE_KEY: testAgentKey,
   CIEL_STATE: { put: async () => {} }, DB: { prepare: () => ({ bind() { return this; }, first: async () => null }) },
@@ -42,11 +42,11 @@ const reviewed = { verdict: "APPROVE", paperMarginMon: 12.2, liveMarginMon: 1 };
 const paperSizing = { feasible: true, selectedMarginMon: 12.2, minMarginMon: 12.0813, maxMarginMon: 12.5, leverage: 100, availableBalanceMon: 100, startingBalanceMon: 100, openRiskMon: 0, tradeRiskBudgetMon: 5, portfolioRiskBudgetMon: 10, riskBudgetMon: 5, sameSymbolAlreadyOpen: false };
 let seenPlanArgs = null, seenPersist = null;
 const dependencies = {
-  readSnapshot: async ({ collateralRatio }) => baseSnapshot(collateralRatio),
+  readSnapshot: async ({ collateralRatio, symbol }) => baseSnapshot(collateralRatio, symbol || "BTC"),
   buildPlan: (args) => {
     seenPlanArgs = args;
     return {
-      selectedLeverage: 100, tierMaxLeverage: 100, marginMonUsed: String(args.desiredMarginMon),
+      selectedLeverage: args.inferredLeverage, tierMaxLeverage: Number(args.snapshot.pairView.leverageMargins[0].maxLeverage), marginMonUsed: String(args.desiredMarginMon),
       amountInRaw: BigInt(Math.ceil(Number(args.desiredMarginMon) * 1.014 * 1e18)).toString(),
       feeToken: "0x0000000000000000000000000000000000000000", antiDdosFee: "0",
       nonce: String(args.now), deadline: Math.floor(args.now / 1000) + 300,
@@ -54,11 +54,12 @@ const dependencies = {
         BigInt(Math.ceil(Number(args.desiredMarginMon) * 1.014 * 1e18)), 10000000000n,
         BigInt(args.snapshot.oraclePriceRaw), args.stopLossPriceRaw, args.takeProfitPriceRaw, 0, 0n],
       notionalUsd: 20, preflight: {
-        preflightPassed: true, status: "AVAILABLE", requestedLeverage: 100,
-        marketMaxLeverage: 100, maxLeverageForNotional: 100, checkedAt: args.now,
-        pair: "BTC/USD", pairBase: "0x3333333333333333333333333333333333333333",
+        preflightPassed: true, status: "AVAILABLE", requestedLeverage: args.inferredLeverage,
+        marketMaxLeverage: Number(args.snapshot.pairView.leverageMargins[0].maxLeverage),
+        maxLeverageForNotional: Number(args.snapshot.pairView.leverageMargins[0].maxLeverage), checkedAt: args.now,
+        pair: args.snapshot.market.pairName, pairBase: args.snapshot.market.base,
         notionalUsdRaw: "20000000000000000000", oraclePriceRaw: "1000000000000000000000",
-        monUsdPriceRaw: "19038000000000000", collateralRatio: 0.95, minimumCollateralMon: 11.0,
+        monUsdPriceRaw: args.snapshot.monUsdPriceRaw, collateralRatio: args.snapshot.collateralRatio, minimumCollateralMon: 11.0,
         marginBudget: { availableMarginMon: 25 }, protocolFeeConfig: {}, slippageConfig: {},
         marketInfo: {}, longHoldingFeeRateRaw: "0", shortHoldingFeeRateRaw: "0",
         estimatedProtocolCosts: { openFeeUsd: 0.006, holdingFeeUsd: 0.001, fundingFeeUsd: 0.002 },
@@ -112,7 +113,7 @@ assert.throws(() => buildBudgetedLeverUpPlan({
   planArgs: { desiredMarginMon: 25 }, maxEntryBudgetMon: 25, minimumMarginMon: 13,
 }), /MINIMUM_MARGIN_PLUS_ENTRY_COSTS/);
 assert.equal(collateral50({ leverage: 75, minimumNotionalUsd: 40 }), 0.66);
-assert.throws(() => collateral50({ leverage: 25, minimumNotionalUsd: 20 }), /SCHEDULE_INPUT_INVALID/);
+assert.equal(collateral50({ leverage: 25, minimumNotionalUsd: 20 }), 0.86);
 
 const ready = await prepareLeverUpAdvisorPlan({
   env: { ...env }, candidate, reviewed, paperSizing,
@@ -127,27 +128,27 @@ assert.equal(lowScoreReady.status, "PREFLIGHT_PASS_LIVE_DISABLED",
   "a valid low technical score must not be blocked from LeverUp preflight");
 assert.equal(ready.liveExecutionEnabled, false);
 assert.equal(ready.killSwitchEnabled, true);
-assert.equal(ready.selectedLeverage, 100);
+assert.equal(ready.selectedLeverage, 50);
 assert.equal(seenPlanArgs.tokenIn.toLowerCase(), lvmon,
   "hosted-agent 1CT planning must use LVMON exclusively as collateral");
 assert.equal(ready.dryRunSigning.signed, true,
   "dry-run must locally verify the hosted-agent EIP-712 signature without submitting an intent");
 assert.equal(ready.coordination.status, "DRY_RUN_APPROVED",
   "dry-run portfolio checks must use the LVMON balance and remain non-submitting");
-assert.equal(ready.minimumCollateralUsd, 0.23,
-  "100x live advisor sizing must use the configured $0.23 LVMON collateral target");
+assert.equal(ready.minimumCollateralUsd, 0.43,
+  "non-MON live entries retain the normal 50x collateral target");
 assert.equal(ready.minimumNotionalUsd, 20);
 assert.equal(ready.bufferedMinimumNotionalUsd, 21,
   "the default 5% headroom must lift a $20 venue minimum to $21");
 assert.equal(ready.minimumNotionalBufferBps, 500);
-assert.ok(Math.abs(ready.collateralRatio - (21 / (100 * 0.23))) < 1e-12,
-  "100x collateral ratio must encode 5% notional headroom without increasing the configured collateral target");
+assert.ok(Math.abs(ready.collateralRatio - (21 / (50 * 0.43))) < 1e-12,
+  "non-MON live collateral ratio keeps the standard 50x target with 5% notional headroom");
 assert.ok(Math.abs((21 / (50 * 0.43)) - 0.9767441860465116) < 1e-12,
   "50x HYPE sizing must also have headroom while retaining the $0.43 collateral target");
-assert.ok(Math.abs(ready.venueMinimumMarginMon - (0.23 / 0.019038)) < 1e-6,
-  "100x minimum collateral must convert the $0.23 target using the fresh MON/USD oracle");
-assert.ok(Math.abs(ready.minimumMarginMon - (0.23 / 0.019038)) < 1e-6,
-  "the 100x minimum collateral must be exactly the configured $0.23 target; the legacy generic margin floor must not override it");
+assert.ok(Math.abs(ready.venueMinimumMarginMon - (0.43 / 0.019038)) < 1e-6,
+  "50x minimum collateral must convert the $0.43 target using the fresh MON/USD oracle");
+assert.ok(Math.abs(ready.minimumMarginMon - (0.43 / 0.019038)) < 1e-6,
+  "the normal 50x minimum collateral must use the configured $0.43 target");
 assert.equal(seenPlanArgs.desiredMarginMon, paperSizing.selectedMarginMon, "live must use the exact paper-selected margin");
 assert.equal(seenPlanArgs.maxTradeMarginMon, paperSizing.maxMarginMon, "live max margin must come from paper sizing");
 assert.equal(seenPlanArgs.reserveMon, 0, "a separate LeverUp reserve must not shrink paper-sized margin");
@@ -183,7 +184,26 @@ const below50 = await prepareLeverUpAdvisorPlan({
   reviewed, paperSizing, signalId: "SIG-25", now: 1_800_000_000_000, dependencies,
 });
 assert.equal(below50.status, "PREFLIGHT_PASS_LIVE_DISABLED", "paper-selected leverage controls live preflight");
-assert.equal(below50.selectedLeverage, paperSizing.leverage);
+assert.equal(below50.selectedLeverage, 50, "non-MON live execution remains at the standard 50x policy");
+
+const monCandidate = { ...candidate, symbol: "MON" };
+const monPaperSizing = {
+  ...paperSizing, selectedMarginMon: 0.90 / 0.019038, maxMarginMon: 100,
+  leverage: 25, availableBalanceMon: 100, tradeRiskBudgetMon: 5,
+  portfolioRiskBudgetMon: 10, riskBudgetMon: 5, sameSymbolAlreadyOpen: false,
+};
+const monReady = await prepareLeverUpAdvisorPlan({
+  env: { ...env }, candidate: monCandidate, reviewed, paperSizing: monPaperSizing,
+  signalId: "SIG-MON-25X-090", now: 1_800_000_000_000, dependencies,
+});
+assert.equal(monReady.status, "PREFLIGHT_PASS_LIVE_DISABLED");
+assert.equal(monReady.selectedLeverage, 25, "MON alone uses its 25x market limit");
+assert.equal(monReady.minimumCollateralUsd, 0.86, "MON's 25x tier requires the $0.86 minimum collateral estimate");
+assert.equal(monReady.marginCeilingUsd, 0.90, "MON live margin ceiling is $0.90");
+assert.ok(seenPlanArgs.desiredMarginMon * 0.019038 <= 0.90 + 1e-8,
+  "MON's planned live collateral must not exceed $0.90 USD");
+assert.ok(seenPlanArgs.desiredMarginMon * 0.019038 >= 0.86 - 1e-8,
+  "MON's planned live collateral must clear the 25x venue minimum");
 
 const oneExistingPosition = await prepareLeverUpAdvisorPlan({
   env: { ...env }, candidate, reviewed, paperSizing,
