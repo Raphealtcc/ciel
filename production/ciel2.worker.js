@@ -31825,26 +31825,11 @@ function evaluateAdaptiveMarketPosition2({
   const profitDeclineConfirmed = currentNetProfitPct > 0 && recent.length >= 6 &&
     closeScore >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
     adverseStreak >= 3 && givebackPct >= profitGivebackThreshold;
-  // If an armed profit floor has already been crossed and net PnL is now
-  // negative, require stronger evidence of thesis deterioration before closing.
-  // Do not keep holding solely because the market has already gapped through
-  // the protected floor; that was allowing winners to become full stop losses.
-  const negativeProfitTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 && profitProtectionArmed &&
-    recent.length >= 6 && closeScore >= 4 && adverseStreak >= 2 &&
-    givebackPct >= profitGivebackThreshold;
-  // A very large giveback can justify an earlier protective exit with one
-  // confirmed adverse step, but only when at least three independent
-  // deterioration signals remain present. This catches the recorded DOGE
-  // case without treating every small pullback below breakeven as a reversal.
-  const severeGivebackTrailReversalConfirmed = structureProfile && currentNetProfitPct <= 0 &&
-    profitProtectionArmed && recent.length >= 6 && closeScore >= 3 && adverseStreak >= 1 &&
-    givebackPct >= Math.max(1.0, peakFavourablePct * 0.7, profitGivebackThreshold);
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
-  if (profitDeclineConfirmed || negativeProfitTrailReversalConfirmed || severeGivebackTrailReversalConfirmed) {
+  if (profitDeclineConfirmed) {
     return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
-      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed,
-      negativeProfitTrailReversalConfirmed, severeGivebackTrailReversalConfirmed, state: nextState };
+      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
   }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
@@ -31931,8 +31916,7 @@ function evaluateAdaptiveMarketPosition2({
     }
     if (!stopIsValid) {
       return { action: "HOLD", reason: "PROFIT_TRAIL_BREACHED_BELOW_NET_BREAKEVEN_HOLD",
-        profitProtectionTriggered: false, negativeProfitTrailReversalConfirmed,
-        severeGivebackTrailReversalConfirmed, ...metrics, state: nextState };
+        profitProtectionTriggered: false, ...metrics, state: nextState };
     }
     nextState.dynamicNetProfitStopPrice = proposedStop;
   }
