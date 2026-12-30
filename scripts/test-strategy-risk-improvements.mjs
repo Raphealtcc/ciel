@@ -5,8 +5,8 @@ assert.ok(source.includes('reason: "EXPANDED_10_SHADOW_ONLY"'));
 assert.ok(!source.includes("candidates.push(monLimitReach)"));
 assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"];'),
   "normal strategy rotation keeps multiday and hourly trend strategies in its primary cycle");
-assert.ok(source.includes('"MULTIDAY_TREND_FOLLOWING",\n    "5M_TREND+1M_PULLBACK+RECLAIM",\n    "1H_TREND+5M_PULLBACK+RECLAIM",\n    "LIMIT_REACH_RANGE_REVERSAL"'),
-  "volatile review order prioritizes multiday, 5m pullback, then hourly trend");
+assert.ok(source.includes('"MULTIDAY_TREND_FOLLOWING",\n    "1H_TREND+5M_PULLBACK+RECLAIM",\n    "LIMIT_REACH_RANGE_REVERSAL"'),
+  "volatile review keeps all three core strategies and gives multiday directional setups the first tie-break");
 assert.ok(source.includes("BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE"));
 assert.ok(source.includes("lastManagementReviewAtMs"));
 assert.ok(source.includes("lastManagementReview: t.lastManagementReview || null"));
