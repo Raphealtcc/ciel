@@ -31343,6 +31343,7 @@ function freshUsdcPaperState(now = Date.now()) { return { version: 1, currency: 
 __name(freshUsdcPaperState, "freshUsdcPaperState");
 __name2(freshPaperState, "freshPaperState");
 function paperCollateralUsdForLeverage(leverage) {
+  if (Number(leverage) === 25) return 0.86;
   if (Number(leverage) === 50) return 0.43;
   if (Number(leverage) >= 100) return 0.23;
   return null;
@@ -31408,7 +31409,7 @@ function choosePaperMargin(aiMarginMon, limits) {
 __name(choosePaperMargin, "choosePaperMargin");
 __name2(choosePaperMargin, "choosePaperMargin");
 async function openPaperTrade(storage, params) {
-  if (!["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(String(params?.symbol || "").trim().toUpperCase())) return { opened: false, reason: "Market is outside the configured 50x+ trading universe. Unsupported symbol." };
+  if (!["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"].includes(String(params?.symbol || "").trim().toUpperCase())) return { opened: false, reason: "Market is outside the configured paper trading universe. Unsupported symbol." };
   if (!storage) return { opened: false, reason: "Durable Object paper storage is unavailable." };
   const side = String(params?.side || "").trim().toUpperCase();
   if (side !== "LONG" && side !== "SHORT") return { opened: false, reason: "INVALID_TRADE_SIDE: expected LONG or SHORT; entry rejected." };
@@ -35948,8 +35949,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   for (const sym of rotatedSymbols) {
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]);
     const requiredPaperMargin = minimumMarginForMarketLeverage(marketMaxLeverage, monUsdPrice2);
-    if (sym === "MON") scanDiagnostics.push({ symbol: sym, reason: "WATCHLIST_ONLY_MAX_25X_BELOW_50X_ENTRY_FLOOR", limitReachScanOnly: true });
-    else if (requiredPaperMargin === null) scanDiagnostics.push({ symbol: sym, reason: Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) > 0 && Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) < 50 ? "WATCHLIST_ONLY_MAX_" + Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) + "X_BELOW_50X_ENTRY_FLOOR" : "PAPER_MARKET_TIER_UNSUPPORTED" });
+    if (requiredPaperMargin === null) scanDiagnostics.push({ symbol: sym, reason: Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) > 0 ? "MARKET_LEVERAGE_TIER_UNSUPPORTED" : "PAPER_MARKET_TIER_UNSUPPORTED" });
     if (paperCash + 1e-9 < requiredPaperMargin) scanDiagnostics.push({ symbol: sym, reason: "PAPER_INSUFFICIENT_FREE_MARGIN", requiredPaperMargin, availablePaperMargin: paperCash });
     if (openPaperSymbols.has(sym)) scanDiagnostics.push({ symbol: sym, reason: "PAPER_POSITION_ALREADY_OPEN" });
     const marketRows = hist.get(sym) || [];
