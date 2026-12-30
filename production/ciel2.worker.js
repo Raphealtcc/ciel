@@ -26371,6 +26371,10 @@ var ERC20_READ_ABI = [
 ];
 var LEVERUP_API = "https://service.leverup.xyz";
 var MIN_EXECUTION_LEVERAGE = 50;
+function minimumExecutionLeverageForSymbol(symbol) {
+  const normalized = String(symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+  return normalized === "MON" ? 25 : MIN_EXECUTION_LEVERAGE;
+}
 var LEVERUP_TOKENS = Object.freeze({
   WMON: "0x3bd359C1119dA7Da1D913D1C4D2B7c461115433A",
   LVMON: "0x91b81bfbe3A747230F0529Aa28d8b2Bc898E6D56",
@@ -26875,44 +26879,25 @@ function selectLeverageTier(leverageMargins, notionalUsd) {
 }
 __name(selectLeverageTier, "selectLeverageTier");
 __name2(selectLeverageTier, "selectLeverageTier");
-function selectInferredLeverage(inferredLeverage, tierMaxLeverage, marketMaxLeverage) {
-  const inferred = Number(inferredLeverage);
-  const tierMax = Number(tierMaxLeverage);
-  const marketMax = Number(marketMaxLeverage);
-  if (!Number.isFinite(inferred) || inferred < MIN_EXECUTION_LEVERAGE) {
-    throw new Error("INFERENCE_BELOW_50X: skip the trade instead of forcing leverage upward");
-  }
-  if (!Number.isFinite(tierMax) || tierMax < MIN_EXECUTION_LEVERAGE || !Number.isFinite(marketMax) || marketMax < MIN_EXECUTION_LEVERAGE) {
-    throw new Error("MARKET_MAX_LEVERAGE_BELOW_50X");
-  }
-  return Math.min(inferred, tierMax, marketMax, 50);
+function selectInferredLeverage(inferredLeverage, tierMaxLeverage, marketMaxLeverage, symbol = "") {
+  const inferred = Number(inferredLeverage), tierMax = Number(tierMaxLeverage), marketMax = Number(marketMaxLeverage);
+  const minimum = minimumExecutionLeverageForSymbol(symbol);
+  const maximum = minimum === 25 ? 25 : 50;
+  if (!Number.isFinite(inferred) || inferred < minimum) throw new Error("INFERENCE_BELOW_MARKET_EXECUTION_FLOOR_" + minimum + "X");
+  if (!Number.isFinite(tierMax) || tierMax < minimum || !Number.isFinite(marketMax) || marketMax < minimum) throw new Error("MARKET_MAX_LEVERAGE_BELOW_EXECUTION_FLOOR_" + minimum + "X");
+  return Math.min(inferred, tierMax, marketMax, maximum);
 }
 __name(selectInferredLeverage, "selectInferredLeverage");
 __name2(selectInferredLeverage, "selectInferredLeverage");
-function assertMinimumLeverage({
-  requestedLeverage,
-  marketMaxLeverage,
-  leverageMargins,
-  notionalUsd
-}) {
-  const requested = Number(requestedLeverage);
-  if (!Number.isFinite(requested) || requested < MIN_EXECUTION_LEVERAGE) {
-    throw new Error("LEVERAGE_BELOW_50X: CIEL may not open below 50x");
-  }
-  if (!Number.isFinite(Number(marketMaxLeverage)) || Number(marketMaxLeverage) < MIN_EXECUTION_LEVERAGE) {
-    throw new Error("MARKET_MAX_LEVERAGE_BELOW_50X: market is not eligible");
-  }
+function assertMinimumLeverage({ requestedLeverage, marketMaxLeverage, leverageMargins, notionalUsd, symbol = "" }) {
+  const requested = Number(requestedLeverage), minimum = minimumExecutionLeverageForSymbol(symbol);
+  if (!Number.isFinite(requested) || requested < minimum) throw new Error("LEVERAGE_BELOW_MARKET_EXECUTION_FLOOR_" + minimum + "X");
+  if (!Number.isFinite(Number(marketMaxLeverage)) || Number(marketMaxLeverage) < minimum) throw new Error("MARKET_MAX_LEVERAGE_BELOW_EXECUTION_FLOOR_" + minimum + "X: market is not eligible");
   const tier = selectLeverageTier(leverageMargins, notionalUsd);
   if (!tier) throw new Error("NO_LEVERAGE_TIER_FOR_NOTIONAL");
-  if (Number(tier.maxLeverage) < MIN_EXECUTION_LEVERAGE) {
-    throw new Error("NOTIONAL_TIER_MAX_BELOW_50X");
-  }
-  if (requested > Number(tier.maxLeverage)) {
-    throw new Error("REQUESTED_LEVERAGE_EXCEEDS_NOTIONAL_TIER_MAX");
-  }
-  if (requested > Number(marketMaxLeverage)) {
-    throw new Error("REQUESTED_LEVERAGE_EXCEEDS_MARKET_MAX");
-  }
+  if (Number(tier.maxLeverage) < minimum) throw new Error("NOTIONAL_TIER_MAX_BELOW_EXECUTION_FLOOR_" + minimum + "X");
+  if (requested > Number(tier.maxLeverage)) throw new Error("REQUESTED_LEVERAGE_EXCEEDS_NOTIONAL_TIER_MAX");
+  if (requested > Number(marketMaxLeverage)) throw new Error("REQUESTED_LEVERAGE_EXCEEDS_MARKET_MAX");
   return { requestedLeverage: requested, tierMaxLeverage: Number(tier.maxLeverage), tier };
 }
 __name(assertMinimumLeverage, "assertMinimumLeverage");
@@ -26921,13 +26906,14 @@ function calculateMinimumCollateralMon({
   minimumNotionalUsd,
   leverage,
   monUsdPrice: monUsdPrice2,
-  collateralRatio
+  collateralRatio,
+  symbol = ""
 }) {
   const minNotional = Number(minimumNotionalUsd);
   const lev = Number(leverage);
   const price = Number(monUsdPrice2);
   const ratio = Number(collateralRatio);
-  if (![minNotional, lev, price, ratio].every(Number.isFinite) || minNotional <= 0 || lev < MIN_EXECUTION_LEVERAGE || price <= 0 || ratio <= 0 || ratio > 1) {
+  if (![minNotional, lev, price, ratio].every(Number.isFinite) || minNotional <= 0 || lev < minimumExecutionLeverageForSymbol(symbol) || price <= 0 || ratio <= 0 || ratio > 1) {
     throw new Error("MINIMUM_COLLATERAL_INPUTS_INVALID_OR_UNVERIFIED");
   }
   return minNotional / (lev * price * ratio);
@@ -27030,12 +27016,13 @@ function buildLeverUpPreflight({
   const marketMaxLeverage = Math.max(...pairView.leverageMargins.map((x) => Number(x.maxLeverage)));
   const tier = selectLeverageTier(pairView.leverageMargins, BigInt(Math.round(notionalUsd * 1e18)));
   if (!tier) throw new Error("NO_LEVERAGE_TIER_FOR_NOTIONAL");
-  const selectedLeverage = selectInferredLeverage(requestedLeverage, tier.maxLeverage, marketMaxLeverage);
+  const selectedLeverage = selectInferredLeverage(requestedLeverage, tier.maxLeverage, marketMaxLeverage, market.pairName);
   const leverage = assertMinimumLeverage({
     requestedLeverage: selectedLeverage,
     marketMaxLeverage,
     leverageMargins: pairView.leverageMargins,
-    notionalUsd: BigInt(Math.round(notionalUsd * 1e18))
+    notionalUsd: BigInt(Math.round(notionalUsd * 1e18)),
+    symbol: market.pairName
   });
   const estimatedCosts = estimateProtocolCosts({
     notionalUsd,
@@ -27049,7 +27036,8 @@ function buildLeverUpPreflight({
     minimumNotionalUsd: notionalUsd,
     leverage: leverage.requestedLeverage,
     monUsdPrice: Number(monUsdPriceRaw) / 1e18,
-    collateralRatio
+    collateralRatio,
+    symbol: market.pairName
   });
   const margin = assertMarginBudget({
     availableMarginMon,
@@ -27151,7 +27139,7 @@ function buildMarketOpenPlan({
   const marketMaxLeverage = Math.max(...tiers.map((x) => Number(x.maxLeverage)));
   const minTier = selectLeverageTier(tiers, minNotionalRaw);
   if (!minTier) throw new Error("NO_TIER_FOR_GLOBAL_MINIMUM_NOTIONAL");
-  const leverage = selectInferredLeverage(inferredLeverage, minTier.maxLeverage, marketMaxLeverage);
+  const leverage = selectInferredLeverage(inferredLeverage, minTier.maxLeverage, marketMaxLeverage, snapshot.market.pairName);
   const eligibleTiers = tiers.filter((tier2) => Number(tier2.maxLeverage) >= leverage);
   if (!eligibleTiers.length) throw new Error("NO_TIER_SUPPORTS_INFERRED_LEVERAGE");
   const maxNotionalRaw = eligibleTiers.reduce((max, tier2) => {
@@ -27164,7 +27152,7 @@ function buildMarketOpenPlan({
   const maxMarginForTierRaw = maxNotionalRaw * 10n ** 18n / leverageDenominator;
   const marginUsedRaw = minBigInt(marginRaw, availableRaw, maxMarginForTierRaw);
   if (marginUsedRaw < minMarginRaw) {
-    throw new Error("INSUFFICIENT_MARGIN_FOR_50X_PLUS_TIER_MINIMUM");
+    throw new Error("INSUFFICIENT_MARGIN_FOR_MARKET_TIER_MINIMUM");
   }
   let notionalRaw = marginUsedRaw * effectiveMonPriceRaw * BigInt(leverage) / 10n ** 18n;
   if (notionalRaw < minNotionalRaw || notionalRaw > maxNotionalRaw) throw new Error("FINAL_NOTIONAL_OUTSIDE_LEVERAGE_TIER");
@@ -29786,10 +29774,10 @@ var jsonSafe = /* @__PURE__ */ __name2((value) => JSON.parse(JSON.stringify(valu
 function leverUpCollateralUsdForLeverage({ leverage, minimumNotionalUsd, collateralAt50xUsd = 0.43, collateralAt100xUsd = 0.23 }) {
   const lev = Number(leverage), notional = Number(minimumNotionalUsd);
   const at50 = Number(collateralAt50xUsd), at100 = Number(collateralAt100xUsd);
-  if (![lev, notional, at50, at100].every(Number.isFinite) || lev < 50 || notional <= 0 || at50 <= 0 || at100 <= 0) {
+  if (![lev, notional, at50, at100].every(Number.isFinite) || lev < 25 || notional <= 0 || at50 <= 0 || at100 <= 0) {
     throw new Error("LEVERUP_COLLATERAL_SCHEDULE_INPUT_INVALID");
   }
-  const base = lev <= 50 ? at50 : lev >= 100 ? at100 : at50 + (at100 - at50) * ((lev - 50) / 50);
+  const base = lev < 50 ? at50 * (50 / lev) : lev >= 100 ? at100 : at50 + (at100 - at50) * ((lev - 50) / 50);
   return base * (notional / 20);
 }
 __name(leverUpCollateralUsdForLeverage, "leverUpCollateralUsdForLeverage");
