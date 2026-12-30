@@ -39022,7 +39022,7 @@ var HyperliquidFeed = class {
     const nonCoreSymbols = allSymbols.filter((symbol) => !CANDLE_HISTORY_SYMBOLS.has(symbol) && symbol !== "QNT");
     const symbols = [...allSymbols.filter((symbol) => CANDLE_HISTORY_SYMBOLS.has(symbol)), ...nonCoreSymbols.filter((symbol, index2) => index2 % 4 === rangeSlot)];
     const statements = [];
-    const coreTrendRequiredSymbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => symbols.includes(symbol) && Number(this.latest[symbol]) > 0);
+    const coreTrendRequiredSymbols = ["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => symbols.includes(symbol) && Number(this.latest[symbol]) > 0);
     const coreTrendFreshSymbols = /* @__PURE__ */ new Set();
     const coreTrendFailures = /* @__PURE__ */ new Map();
     let coreTrendUpdated = false;
@@ -39047,7 +39047,7 @@ var HyperliquidFeed = class {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               type: "candleSnapshot",
-              req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(symbol) && (this.coreTrendCandles[symbol] || []).length < 252 ? now - 26 * 60 * 60 * 1e3 : startTime, endTime }
+              req: { coin: symbol === "KPEPE" ? "kPEPE" : symbol, interval: "5m", startTime: ["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(symbol) && (this.coreTrendCandles[symbol] || []).length < 252 ? now - 26 * 60 * 60 * 1e3 : startTime, endTime }
             }),
             signal: AbortSignal.timeout(1e4)
           });
@@ -39089,7 +39089,7 @@ var HyperliquidFeed = class {
             if (coreTrendRequiredSymbols.includes(symbol)) coreTrendFailures.set(symbol, "NO_CLOSED_5M_CANDLE");
             return;
           }
-          if (["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(symbol)) {
+          if (["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(symbol)) {
             const merged = new Map((Array.isArray(this.coreTrendCandles[symbol]) ? this.coreTrendCandles[symbol] : []).map((row) => [Number(row.open_ts_ms), row]));
             for (const candle of valid) {
               if (candle.closeAt > now) continue;
@@ -39323,7 +39323,7 @@ var HyperliquidFeed = class {
     await Promise.all(background);
     if (now - Number(this.lastCandleHealthPersistAt || 0) >= 3e4) {
       this.lastCandleHealthPersistAt = now;
-      const coreTrendHealthSymbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => Number(this.latest[symbol]) > 0);
+      const coreTrendHealthSymbols = ["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => Number(this.latest[symbol]) > 0);
       const candleAgesMs = {};
       const freshSymbols = [];
       for (const symbol of coreTrendHealthSymbols) {
@@ -39361,7 +39361,7 @@ var HyperliquidFeed = class {
     const backoffUntil = Math.max(Number(await this.state.storage.get("hyperliquidCandleBackoffUntil") || 0), legacyInfoBackoffUntil);
     if (now < backoffUntil || now - this.lastCoreScalpCandleAt < 55e3) return;
     this.lastCoreScalpCandleAt = now;
-    const symbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => Number(this.latest[symbol]) > 0);
+    const symbols = ["BTC", "ETH", "SOL", "MON", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => Number(this.latest[symbol]) > 0);
     if (!symbols.length) return;
     const cursor = Number(await this.state.storage.get("coreScalpCandleCursor") || 0) % symbols.length;
     const ordered = symbols.slice(cursor).concat(symbols.slice(0, cursor));
