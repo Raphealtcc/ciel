@@ -11,7 +11,8 @@ function extractFunction(name) {
     const nextAsyncFunction = source.indexOf("\\nasync function ", start + 1);
     const nextExportFunction = source.indexOf("\\nexport function ", start + 1);
     const nextExportAsyncFunction = source.indexOf("\\nexport async function ", start + 1);
-    const candidates = [nextFunction, nextAsyncFunction, nextExportFunction, nextExportAsyncFunction].filter((value) => value > start);
+    const nextExportBlock = source.indexOf("\\nexport {", start + 1);
+    const candidates = [nextFunction, nextAsyncFunction, nextExportFunction, nextExportAsyncFunction, nextExportBlock].filter((value) => value > start);
     end = candidates.length ? Math.min(...candidates) : source.length;
   }
   return source.slice(start, end);
