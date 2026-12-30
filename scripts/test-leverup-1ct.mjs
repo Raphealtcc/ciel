@@ -113,7 +113,7 @@ await assert.rejects(() => signAndSubmitIntent({
   actionValues: [pairBase, true, tokenIn, lvToken, 11n * 10n ** 18n, 10000000000n, 2n * 10n ** 18n, 0n, 0n, 0, 0n],
   preflight: { preflightPassed: true, requestedLeverage: 25, marketMaxLeverage: 100, maxLeverageForNotional: 100, pairBase, status: "AVAILABLE", checkedAt: Date.now() },
   fetchImpl: async () => { networkTouched = true; throw new Error("must not be called"); },
-}), /LEVERUP_MINIMUM_50X_NOT_MET/);
+}), /LEVERUP_MARKET_MINIMUM_50X_NOT_MET/);
 assert.equal(networkTouched, false, "50x floor must block before signing or network access");
 
 await assert.rejects(() => signAndSubmitIntent({
@@ -159,6 +159,18 @@ const dryRun = await signIntentDryRun({
 assert.equal(dryRun.signed, true);
 assert.equal(dryRun.signerAddress.toLowerCase(), dryAgent.toLowerCase());
 assert.match(dryRun.signatureDigest, /^0x[0-9a-f]{64}$/);
+const mon25DryRun = await signIntentDryRun({
+  env: { LEVERUP_AGENT_PRIVATE_KEY: dryKey, LEVERUP_LIVE_TRADING: "false", LEVERUP_KILL_SWITCH: "true" },
+  traderAddress: trader, agentAddress: dryAgent,
+  agentAuthorization: { authorized: true, agentAddress: dryAgent, canMarketOpen: true },
+  action: OneClickAction.MARKET_OPEN, nonce: "1785312000127",
+  deadline: Math.floor(Date.now() / 1000) + 300,
+  actionValues: [pairBase, true, tokenIn, lvToken, 11n * 10n ** 18n, 10000000000n, 2n * 10n ** 18n, 0n, 0n, 0, 0n],
+  preflight: { preflightPassed: true, requestedLeverage: 25, marketMaxLeverage: 25,
+    maxLeverageForNotional: 25, pair: "MON/USD", pairBase, status: "AVAILABLE", checkedAt: Date.now() },
+});
+assert.equal(mon25DryRun.signed, true, "MON's verified 25x exception must pass local signing validation");
+assert.equal(mon25DryRun.signerAddress.toLowerCase(), dryAgent.toLowerCase());
 await assert.rejects(() => signIntentDryRun({
   env: { LEVERUP_AGENT_PRIVATE_KEY: dryKey, LEVERUP_LIVE_TRADING: "false", LEVERUP_KILL_SWITCH: "true" },
   traderAddress: trader, agentAddress: "0x5555555555555555555555555555555555555555",
@@ -194,4 +206,4 @@ assert.equal(JSON.parse(capturedRequest.options.body).trader, trader);
 assert.equal(JSON.parse(capturedRequest.options.body).action, OneClickAction.MARKET_OPEN);
 assert.match(JSON.parse(capturedRequest.options.body).signature, /^0x[0-9a-f]+$/);
 
-console.log("PASS: 1CT ABI encoding, dynamic offsets, EIP-712, fee-token selection, hard-off, kill-switch, fresh preflight and 50x execution floor and local-only signer address verification.");
+console.log("PASS: 1CT ABI encoding, dynamic offsets, EIP-712, fee-token selection, hard-off, kill-switch, fresh preflight and 50x default / MON 25x exception and local-only signer address verification.");
