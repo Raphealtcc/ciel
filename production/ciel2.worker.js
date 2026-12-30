@@ -28388,23 +28388,40 @@ async function executeLeverUpEntry({ env, db, candidate, signalId: signalId2, sn
     return { status: "REJECTED_RISK", submitted: false, reason: "PORTFOLIO_RISK_READ_FAILED: " + String(error?.message || error).slice(0, 160) };
   }
   const paperSizing = executionPlan.paperSizing;
+  const sharedPaperRisk = paperSizing?.sharedPaperRisk || {};
+  const candidateSymbol = String(candidate?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+  const monUsdPrice = Number(snapshot.monUsdPriceRaw) / 1e18;
+  const stopRiskUsd = stopRiskMon * monUsdPrice;
+  const aggregateLiveRiskMon = Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon;
+  const aggregateLiveRiskUsd = aggregateLiveRiskMon * monUsdPrice;
   const riskReasons = [];
   if (!paperSizing || paperSizing.feasible !== true) riskReasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) riskReasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
-  if (Number(executionPlan.selectedLeverage) !== Number(paperSizing?.leverage)) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
-  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_PAPER_SIZE_RANGE");
-  if (!(stopRiskMon <= Number(paperSizing?.riskBudgetMon) + 1e-9 && stopRiskMon <= Number(paperSizing?.tradeRiskBudgetMon) + 1e-9)) riskReasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon > Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) riskReasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
-  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
+  if (sharedPaperRisk.feasible !== true) riskReasons.push("SHARED_PAPER_RISK_NOT_FEASIBLE");
+  if (sharedPaperRisk.sameSymbolAlreadyOpen === true) riskReasons.push("SHARED_PAPER_SYMBOL_ALREADY_OPEN");
+  if (Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) riskReasons.push("LIVE_MARGIN_DOES_NOT_MATCH_LIVE_PLAN");
+  if (Number(executionPlan.selectedLeverage) !== Number(paperSizing?.leverage)) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
+  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_LIVE_SIZING_BALANCE");
+  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("LIVE_SIZING_BALANCE_DOES_NOT_COVER_MARGIN");
+  if (!(Number(sharedPaperRisk.availableBalanceUsd) >= Number(sharedPaperRisk.requiredCollateralUsd))) riskReasons.push("USDC_PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_COLLATERAL");
+  if (!Number.isFinite(monUsdPrice) || monUsdPrice <= 0 || !Number.isFinite(stopRiskUsd) ||
+      stopRiskUsd > Number(sharedPaperRisk.tradeRiskBudgetUsd) + 1e-9 ||
+      stopRiskUsd > Number(sharedPaperRisk.remainingPortfolioRiskUsd) + 1e-9) riskReasons.push("STOP_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
+  if (!Number.isFinite(aggregateLiveRiskUsd) || aggregateLiveRiskUsd > Number(sharedPaperRisk.portfolioRiskBudgetUsd) + 1e-9) riskReasons.push("AGGREGATE_LIVE_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
+  const marginCeilingUsd = candidateSymbol === "MON" ? Number(executionPlan.marginCeilingUsd ?? 0.90) : null;
+  if (candidateSymbol === "MON" && (!(marginCeilingUsd > 0) || margin * monUsdPrice > marginCeilingUsd + 1e-8)) riskReasons.push("MON_LIVE_MARGIN_EXCEEDS_0_90_USD_CEILING");
   if (!(collateralBalanceMon + 1e-9 >= entryBudgetMon)) riskReasons.push("REAL_COLLATERAL_DOES_NOT_COVER_MARGIN_AND_FEES");
   if (now - Number(snapshot.checkedAt || 0) > 3e4) riskReasons.push("LEVERUP_ACCOUNT_SNAPSHOT_STALE");
   const risk = {
     allowed: riskReasons.length === 0,
     reasons: riskReasons,
     paperSizing,
+    sharedPaperRisk,
     proposedStopRiskMon: stopRiskMon,
-    aggregateStopRiskMon: Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon,
-    portfolioRiskBudgetMon: Number(paperSizing?.portfolioRiskBudgetMon),
+    proposedStopRiskUsd: stopRiskUsd,
+    aggregateLiveRiskMon,
+    aggregateLiveRiskUsd,
+    portfolioRiskBudgetUsd: Number(sharedPaperRisk.portfolioRiskBudgetUsd),
+    marginCeilingUsd,
     collateralBalanceMon,
     entryBudgetMon
   };
