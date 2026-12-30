@@ -36031,7 +36031,6 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
           const limitReachRegime = symbolLimitReachRegime;
           const limitReach = null;
           scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "LIMIT_REACH_SUSPENDED_BY_USER", marketRegime: limitReachRegime.regime });
-remove conflicting LR state diagnostics
           if (limitReach) {
             limitReach.limitReachBuildId = limitReachBuildId;
             limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_9" : "EXPANDED_10";
