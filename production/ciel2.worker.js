@@ -30004,6 +30004,7 @@ async function prepareLeverUpAdvisorPlan({
     const venueMinimumMarginMon = Math.ceil(minimumCollateralUsd / monUsdPrice2 * 1e8) / 1e8;
     const minimumMarginMon = venueMinimumMarginMon;
     const monTradeCeilingUsd = candidateSymbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;
+    if (candidateSymbol === "MON" && (!Number.isFinite(monTradeCeilingUsd) || monTradeCeilingUsd <= 0)) throw new Error("LEVERUP_MON_MAX_TRADE_MARGIN_USD_INVALID");
     const monTradeCeilingMon = candidateSymbol === "MON" ? Math.floor((monTradeCeilingUsd / monUsdPrice2) * 1e8) / 1e8 : Infinity;
     const desiredMarginMon = candidateSymbol === "MON" ? Math.min(Number(paperSizing.selectedMarginMon), monTradeCeilingMon) : Number(paperSizing.selectedMarginMon);
     const paperRiskMarginCeilingMon = Number(paperSizing.maxMarginMon);
