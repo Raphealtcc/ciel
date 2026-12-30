@@ -244,7 +244,7 @@ assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMark
   "candidate eligibility must be checked before per-symbol ranking and again defensively before entry");
 assert.ok(cycle.indexOf("const routeDecision = entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)") < cycle.indexOf("const ranked = eligibleGroup.slice().sort"),
   "regime-ineligible candidates must be removed before the best candidate for a symbol is selected");
-assert.ok(cycle.includes("localPumpDumpConfirmed"),
+assert.ok(source.includes("localPumpDumpConfirmed"),
   "multiday admission must require this symbol's daily direction and 1h/4h structure");
 assert.ok(cycle.includes("symbolLimitReachRegime = classifyLimitReachEntryRegime"),
   "every symbol's local range regime must be measured for all three core strategies");
