@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   MIN_EXECUTION_LEVERAGE,
+  minimumExecutionLeverageForSymbol,
   assertMinimumLeverage,
   calculateMinimumCollateralMon,
   assertMarginBudget,
@@ -23,6 +24,9 @@ const tiers = [
   { notionalUsdRaw: "100000000000000000000", tier: 1, maxLeverage: 50, initialLostPRaw: "0", liqLostPRaw: "0" },
 ];
 assert.equal(MIN_EXECUTION_LEVERAGE, 50);
+assert.equal(minimumExecutionLeverageForSymbol("MON/USD"), 25);
+assert.equal(minimumExecutionLeverageForSymbol("MON"), 25);
+assert.equal(minimumExecutionLeverageForSymbol("BTC/USD"), 50);
 const pairView = normalizePairView({
   name: "BTC/USD", base: "0x1111111111111111111111111111111111111111",
   basePosition: 0, pairType: 0, status: 0, maxLongOiUsd: 1n, maxShortOiUsd: 2n,
@@ -61,7 +65,9 @@ assert.ok(Math.abs(calculateNotionalFromMarginMon({ marginMon: 22, leverage: 50,
 assert.ok(Math.abs(calculateNotionalFromMarginMon({ marginMon: 11, leverage: 100, monUsdPrice: 0.026, collateralRatio: 0.7 }) - 20.02) < 1e-9);
 assert.equal(selectInferredLeverage(100, 50, 100), 50);
 assert.equal(selectInferredLeverage(75, 100, 100), 75);
-assert.throws(() => selectInferredLeverage(25, 100, 100), /INFERENCE_BELOW_50X/);
+assert.throws(() => selectInferredLeverage(25, 100, 100), /INFERENCE_BELOW_MARKET_EXECUTION_FLOOR_50X/);
+assert.equal(selectInferredLeverage(25, 25, 25, "MON/USD"), 25);
+assert.throws(() => selectInferredLeverage(25, 25, 50, "BTC/USD"), /INFERENCE_BELOW_MARKET_EXECUTION_FLOOR_50X/);
 assert.throws(() => selectInferredLeverage(100, 25, 100), /MARKET_MAX_LEVERAGE_BELOW_50X/);
 assert.equal(assertMinimumLeverage({ requestedLeverage: 100, marketMaxLeverage: 100, leverageMargins: tiers, notionalUsd: 20n * 10n ** 18n }).tierMaxLeverage, 100);
 assert.equal(assertMinimumLeverage({ requestedLeverage: 50, marketMaxLeverage: 50, leverageMargins: tiers, notionalUsd: 21n * 10n ** 18n }).tierMaxLeverage, 50);
@@ -73,7 +79,21 @@ const min50 = calculateMinimumCollateralMon({ minimumNotionalUsd: 20, leverage: 
 const min100 = calculateMinimumCollateralMon({ minimumNotionalUsd: 20, leverage: 100, monUsdPrice: 0.019038, collateralRatio: 0.95 });
 assert.ok(min50 > 22 && min50 < 22.2);
 assert.ok(min100 > 11 && min100 < 11.1);
-assert.throws(() => calculateMinimumCollateralMon({ minimumNotionalUsd: 20, leverage: 25, monUsdPrice: 0.019, collateralRatio: 0.95 }), /INVALID_OR_UNVERIFIED/);
+assert.throws(() => calculateMinimumCollateralMon({ minimumNotionalUsd: 20, leverage: 25, monUsdPrice: 0.019, collateralRatio: 0.95 }), /MINIMUM_COLLATERAL_INPUTS_INVALID_OR_UNVERIFIED/);
+const mon25Minimum = calculateMinimumCollateralMon({
+  minimumNotionalUsd: 20, leverage: 25, monUsdPrice: 0.019038, collateralRatio: 0.95, symbol: "MON/USD",
+});
+assert.ok(mon25Minimum > 44 && mon25Minimum < 45);
+assert.equal(assertMinimumLeverage({
+  requestedLeverage: 25, marketMaxLeverage: 25,
+  leverageMargins: [{ notionalUsdRaw: "20000000000000000000", tier: 0, maxLeverage: 25 }],
+  notionalUsd: 20n * 10n ** 18n, symbol: "MON/USD",
+}).requestedLeverage, 25);
+assert.throws(() => assertMinimumLeverage({
+  requestedLeverage: 25, marketMaxLeverage: 25,
+  leverageMargins: [{ notionalUsdRaw: "20000000000000000000", tier: 0, maxLeverage: 25 }],
+  notionalUsd: 20n * 10n ** 18n,
+}), /LEVERAGE_BELOW_MARKET_EXECUTION_FLOOR_50X/);
 assert.throws(() => assertMarginBudget({ availableMarginMon: 20, requiredMinimumMon: min50, safetyBufferPct: 5 }), /INSUFFICIENT_MARGIN/);
 assert.doesNotThrow(() => assertMarginBudget({ availableMarginMon: 30, requiredMinimumMon: min50, safetyBufferPct: 5 }));
 
