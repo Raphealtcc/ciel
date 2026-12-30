@@ -16,9 +16,9 @@ assert.ok(worker.includes('return Math.min(inferred, tierMax, marketMax, maximum
 assert.ok(readonly.includes('return normalized === "MON" ? 25 : MIN_EXECUTION_LEVERAGE'));
 assert.ok(oneClick.includes('return normalized === "MON" ? 25 : 50'));
 
-assert.match(worker, /USDC_PAPER_STARTING_BALANCE\\s*=\\s*20/);
-assert.match(worker, /USDC_PAPER_COLLATERAL\\s*=\\s*5/);
-assert.match(worker, /USDC_PAPER_LEVERAGE\\s*=\\s*20/);
+assert.ok(worker.includes("USDC_PAPER_STARTING_BALANCE = 20"));
+assert.ok(worker.includes("USDC_PAPER_COLLATERAL = 5"));
+assert.ok(worker.includes("USDC_PAPER_LEVERAGE = 20"));
 assert.ok(worker.includes('const sizingLeverage = String(candidate.symbol).toUpperCase() === "MON" ? 25 : 50;'));
 assert.ok(worker.includes('const monLiveMarginCeilingUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));'));
 assert.ok(worker.includes('const monTradeCeilingUsd = candidateSymbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;'));
@@ -45,7 +45,7 @@ assert.ok(coordinator.includes("sharedPaperRisk.feasible"));
 assert.ok(coordinator.includes("aiCloseEligible === true"));
 
 assert.match(wrangler, /"WATCH_SYMBOLS": "[^"]*,MON"/);
-assert.equal((wrangler.match(/"LEVERUP_MON_MAX_TRADE_MARGIN_USD": "0\\.90"/g) || []).length, 2,
+assert.equal(wrangler.split('"LEVERUP_MON_MAX_TRADE_MARGIN_USD": "0.90"').length - 1, 2,
   "production and preview configs must both carry the MON-only 0.90 USD margin cap");
 
 console.log("PASS: MON is paper/live tradeable at its 25x market limit with a $0.90 live-only margin cap; other live markets retain 50x; USDC paper sizing remains $5 collateral at 20x; live entries inherit paper risk restrictions.");
