@@ -271,9 +271,10 @@ export async function prepareLeverUpAdvisorPlan({
       (feeTokenForBudget === collateralToken.toLowerCase() ? BigInt(builtPlan.antiDdosFee || 0) : 0n);
     const entryBudgetMon = Number(entrySpendRaw) / 1e18;
     if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
+    const effectivePaperSizing = { ...paperSizing, selectedMarginMon: Number(builtPlan.marginMonUsed), leverage: Number(builtPlan.selectedLeverage) };
     const plan = { ...builtPlan, preflight: { ...builtPlan.preflight, pair: candidateSymbol, monUsdPrice, marginCeilingUsd: monTradeCeilingUsd },
       marginCeilingUsd: candidateSymbol === "MON" ? monTradeCeilingUsd : null,
-      entryBudgetMon, entryBudgetCeilingMon: maxTradeMarginMon, totalAllocationMon, reserveMon, paperSizing: jsonSafe(paperSizing) };
+      entryBudgetMon, entryBudgetCeilingMon: maxTradeMarginMon, totalAllocationMon, reserveMon, paperSizing: jsonSafe(effectivePaperSizing) };
     const traderSigner = inspectLeverUpTraderSigner({ env });
     const authorized = traderSigner.status === "PASS" && traderSigner.matchesConfiguredTrader === true;
     let status = authorized ? (liveMode ? "PREFLIGHT_PASS_LIVE_ENABLED" : "PREFLIGHT_PASS_LIVE_DISABLED") : "BLOCKED_TRADER_SIGNER";
@@ -325,12 +326,12 @@ export async function prepareLeverUpAdvisorPlan({
           preflight: { status: "PREFLIGHT_PASS_LIVE_DISABLED", pair: candidateSymbol, monUsdPrice, marginCeilingUsd: monTradeCeilingUsd, selectedLeverage: plan.selectedLeverage,
             inferredLeverage, marginMonUsed: plan.marginMonUsed, entryBudgetMon, stopRiskMon, stopPct },
           account: { collateralBalanceMon, openPositions: snapshot.indexedPositions || [], staleFeed: false },
-          portfolio: {}, paperSizing, env, store: env.CIEL_STATE, now,
+          portfolio: {}, paperSizing: effectivePaperSizing, env, store: env.CIEL_STATE, now,
         });
       } catch (error) { coordination = { status: "REJECTED", reason: errorMessage(error), risk: { reasons: ["PORTFOLIO_RISK_EVALUATION_FAILED"] } }; }
     }
     if (authorized && liveMode) {
-      coordination = await executeLeverUpEntry({ env, db: env.DB, candidate, signalId, snapshot, plan, now, dependencies });
+      coordination = await executeLeverUpEntry({ env, db: env.DB, candidate, signalId, snapshot, plan: { ...plan, paperSizing: effectivePaperSizing }, now, dependencies });
     }
     const record = result(status, reason, {
       account, ledgerId, ledgerPersisted, inferredLeverage, selectedLeverage: plan.selectedLeverage,
