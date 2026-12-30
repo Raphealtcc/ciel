@@ -13952,13 +13952,16 @@ function limitReachEmpiricalGate(candidate, breadth) { /* CIEL_LIMIT_REACH_EMPIR
     Number.isFinite(n15) && n15 >= 4 && Number.isFinite(up5) && Number.isFinite(up15);
   const broadUp = breadthReady && up5 >= 65 && up15 >= 65;
   const broadDown = breadthReady && up5 <= 35 && up15 <= 35;
+  const localRange = candidate?.symbolLimitReachRegime || candidate?.limitReachLocalRegime || {};
+  const perSymbolRangeConfirmed = String(localRange.regime || "").toUpperCase() === "RANGE" &&
+    Number(localRange.observationWindowMinutes) >= 240;
   let reason = null;
 
-  // Do not hard-code paper expectancy by side/variant. Block only entries
-  // that oppose a confirmed extreme broad-market direction.
-  if (side === "LONG" && broadDown) {
+  // A confirmed local range is a symbol-level regime. Do not veto its edge
+  // solely because broad peer breadth is trending in the opposite direction.
+  if (!perSymbolRangeConfirmed && side === "LONG" && broadDown) {
     reason = "LIMIT_REACH_LONG_OPPOSES_BROAD_DOWN_BREADTH";
-  } else if (side === "SHORT" && broadUp) {
+  } else if (!perSymbolRangeConfirmed && side === "SHORT" && broadUp) {
     reason = "LIMIT_REACH_SHORT_OPPOSES_BROAD_UP_BREADTH";
   }
   return {
