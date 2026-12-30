@@ -26246,8 +26246,10 @@ function assertLiveExecutionAllowed({
   if (agentAuthorization[requiredPermission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true) throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
-    if (Number(preflight.requestedLeverage) < 50 || Number(preflight.marketMaxLeverage) < 50 || Number(preflight.maxLeverageForNotional) < 50) {
-      throw new Error("LEVERUP_MINIMUM_50X_NOT_MET");
+    const normalizedPreflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+    const requiredLeverage = normalizedPreflightSymbol === "MON" ? 25 : 50;
+    if (Number(preflight.requestedLeverage) < requiredLeverage || Number(preflight.marketMaxLeverage) < requiredLeverage || Number(preflight.maxLeverageForNotional) < requiredLeverage) {
+      throw new Error("LEVERUP_MARKET_MINIMUM_" + requiredLeverage + "X_NOT_MET");
     }
     if (!preflight.pairBase || preflight.status !== "AVAILABLE") throw new Error("LEVERUP_PREFLIGHT_MARKET_INVALID");
     const checkedAt = Number(preflight.checkedAt);
@@ -26282,7 +26284,9 @@ async function signIntentDryRun({
   if (!permission || agentAuthorization[permission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true || preflight.status !== "AVAILABLE") throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
-    if (Number(preflight.requestedLeverage) < 50 || Number(preflight.marketMaxLeverage) < 50 || Number(preflight.maxLeverageForNotional) < 50) throw new Error("LEVERUP_MINIMUM_50X_NOT_MET");
+    const normalizedPreflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+    const requiredLeverage = normalizedPreflightSymbol === "MON" ? 25 : 50;
+    if (Number(preflight.requestedLeverage) < requiredLeverage || Number(preflight.marketMaxLeverage) < requiredLeverage || Number(preflight.maxLeverageForNotional) < requiredLeverage) throw new Error("LEVERUP_MARKET_MINIMUM_" + requiredLeverage + "X_NOT_MET");
     const checkedAt = Number(preflight.checkedAt);
     if (!Number.isFinite(checkedAt) || checkedAt > now + 5e3 || now - checkedAt > maxPreflightAgeMs) throw new Error("LEVERUP_PREFLIGHT_STALE");
   }
@@ -27835,9 +27839,11 @@ async function prepareLeverUpExecution({ signal, preflight, account, portfolio, 
   const leverage = Number(preflight.selectedLeverage || preflight.inferredLeverage);
   const proposedStopRiskMon = Number(preflight.stopRiskMon);
   const reasons = [];
+  const preflightSymbol = String(preflight?.pair || signal?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+  const requiredLiveLeverage = preflightSymbol === "MON" ? 25 : 50;
   if (!paperSizing || paperSizing.feasible !== true) reasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (!(margin > 0 && Number.isFinite(margin)) || Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) reasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
-  if (!(leverage >= 50) || leverage !== Number(paperSizing?.leverage)) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
+  if (!(margin > 0 && Number.isFinite(margin)) || margin > Number(paperSizing?.availableBalanceMon) + 1e-9) reasons.push("LIVE_MARGIN_OUTSIDE_PAPER_AVAILABLE_MARGIN");
+  if (!Number.isFinite(leverage) || leverage !== requiredLiveLeverage) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
   if (!(Number(account?.collateralBalanceMon) >= entryBudget)) reasons.push("INSUFFICIENT_REAL_COLLATERAL_FOR_MARGIN_AND_FEES");
   if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
   if (!(proposedStopRiskMon >= 0) || proposedStopRiskMon > Number(paperSizing?.riskBudgetMon) + 1e-9 || proposedStopRiskMon > Number(paperSizing?.tradeRiskBudgetMon) + 1e-9) reasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
@@ -28378,9 +28384,16 @@ async function executeLeverUpEntry({ env, db, candidate, signalId: signalId2, sn
   const paperSizing = executionPlan.paperSizing;
   const riskReasons = [];
   if (!paperSizing || paperSizing.feasible !== true) riskReasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) riskReasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
-  if (Number(executionPlan.selectedLeverage) !== Number(paperSizing?.leverage)) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
-  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_PAPER_SIZE_RANGE");
+  const candidateSymbol = String(candidate?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+  const requiredLiveLeverage = candidateSymbol === "MON" ? 25 : 50;
+  if (Number(executionPlan.selectedLeverage) !== requiredLiveLeverage) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
+  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_SHARED_PAPER_AVAILABLE_MARGIN");
+  if (candidateSymbol === "MON") {
+    const monCeilingUsd = Math.min(0.90, Number(effectiveEnv?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
+    const monUsdPrice = Number(executionPlan.preflight?.monUsdPrice || (executionPlan.preflight?.monUsdPriceRaw ? Number(executionPlan.preflight.monUsdPriceRaw) / 1e18 : 0));
+    const monMarginCeiling = monUsdPrice > 0 && Number.isFinite(monCeilingUsd) && monCeilingUsd > 0 ? monCeilingUsd / monUsdPrice : 0;
+    if (!(monMarginCeiling > 0) || margin > monMarginCeiling + 1e-8) riskReasons.push("MON_LIVE_MARGIN_EXCEEDS_0_90_USD_CEILING");
+  }
   if (!(stopRiskMon <= Number(paperSizing?.riskBudgetMon) + 1e-9 && stopRiskMon <= Number(paperSizing?.tradeRiskBudgetMon) + 1e-9)) riskReasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
   if (Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon > Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) riskReasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
   if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
