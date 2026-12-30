@@ -30003,7 +30003,7 @@ async function prepareLeverUpAdvisorPlan({
     if (!(monUsdPrice2 > 0)) throw new Error("MON_USD_PRICE_UNAVAILABLE");
     const venueMinimumMarginMon = Math.ceil(minimumCollateralUsd / monUsdPrice2 * 1e8) / 1e8;
     const minimumMarginMon = venueMinimumMarginMon;
-    const monTradeCeilingUsd = candidateSymbol === "MON" ? 0.90 : null;
+    const monTradeCeilingUsd = candidateSymbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;
     const monTradeCeilingMon = candidateSymbol === "MON" ? Math.floor((monTradeCeilingUsd / monUsdPrice2) * 1e8) / 1e8 : Infinity;
     const desiredMarginMon = candidateSymbol === "MON" ? Math.min(Number(paperSizing.selectedMarginMon), monTradeCeilingMon) : Number(paperSizing.selectedMarginMon);
     const paperRiskMarginCeilingMon = Number(paperSizing.maxMarginMon);
@@ -36820,8 +36820,9 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     }
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
     const selectedPaperMargin = sizingLimits.feasible ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, sizingLimits) : null;
+    const monLiveMarginCeilingUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
     const selectedLeverUpMargin = String(candidate.symbol).toUpperCase() === "MON" && Number.isFinite(selectedPaperMargin) && monUsdPrice2 > 0
-      ? Math.min(selectedPaperMargin, Math.floor((0.90 / monUsdPrice2) * 1e8) / 1e8)
+      ? Math.min(selectedPaperMargin, Math.floor((monLiveMarginCeilingUsd / monUsdPrice2) * 1e8) / 1e8)
       : selectedPaperMargin;
     const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin : Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin : 0;
     const marginSizingSource = Number.isFinite(selectedPaperMargin) ? reviewed.verdict === "APPROVE" && typeof reviewed.paperMarginMon === "number" && Number.isFinite(reviewed.paperMarginMon) ? "GEMINI_AI" : "MINIMUM_FALLBACK" : "PAPER_SIZE_UNAVAILABLE";
