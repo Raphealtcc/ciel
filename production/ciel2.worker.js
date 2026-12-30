@@ -36881,24 +36881,26 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const usdcPortfolioRiskBudgetMon = Number.isFinite(monUsdConversion) ? Number(usdcPaperLimits.portfolioRiskBudgetMon) / monUsdConversion : 0;
     const usdcAvailableBalanceMon = Number.isFinite(monUsdConversion) ? Number(candidateUsdcCash) / monUsdConversion : 0;
     const usdcOpenRiskAsMon = Number.isFinite(monUsdConversion) ? Number(candidateUsdcOpenRisk) / monUsdConversion : 0;
-    const sharedPaperMaxMarginMon = Math.min(Number(sizingLimits.maxMarginMon), usdcAvailableBalanceMon);
-    const sharedPaperRiskBudgetMon = Math.min(Number(sizingLimits.riskBudgetMon), usdcRiskBudgetMon);
-    const sharedPaperTradeRiskBudgetMon = Math.min(Number(sizingLimits.tradeRiskBudgetMon), usdcTradeRiskBudgetMon);
-    const sharedPaperPortfolioRiskBudgetMon = Math.min(Number(sizingLimits.portfolioRiskBudgetMon), usdcPortfolioRiskBudgetMon);
-    const sharedPaperOpenRiskMon = Number(sizingLimits.openRiskMon || 0) + usdcOpenRiskAsMon;
-    const paperSizing = { ...sizingLimits,
+    // Live execution is constrained by the USDC paper account's risk and
+    // availability limits, not by the legacy MON paper account's smaller margin cap.
+    const sharedPaperMaxMarginMon = usdcAvailableBalanceMon;
+    const sharedPaperRiskBudgetMon = usdcRiskBudgetMon;
+    const sharedPaperTradeRiskBudgetMon = usdcTradeRiskBudgetMon;
+    const sharedPaperPortfolioRiskBudgetMon = usdcPortfolioRiskBudgetMon;
+    const sharedPaperOpenRiskMon = usdcOpenRiskAsMon;
+    const paperSizing = { ...usdcPaperLimits,
       maxMarginMon: sharedPaperMaxMarginMon,
       riskBudgetMon: sharedPaperRiskBudgetMon,
       tradeRiskBudgetMon: sharedPaperTradeRiskBudgetMon,
       portfolioRiskBudgetMon: sharedPaperPortfolioRiskBudgetMon,
       openRiskMon: sharedPaperOpenRiskMon,
-      feasible: Boolean(sizingLimits.feasible && usdcPaperLimits.feasible && Number.isFinite(selectedPaperMargin) && Number.isFinite(monUsdConversion)),
-      selectedMarginMon: selectedPaperMargin,
+      feasible: Boolean(usdcPaperLimits.feasible && Number.isFinite(monUsdConversion) && monUsdConversion > 0),
+      selectedMarginMon: USDC_PAPER_COLLATERAL / monUsdConversion,
       leverage: sizingLeverage,
-      sameSymbolAlreadyOpen: openPaperSymbols.has(candidate.symbol) || usdcOpenPaperSymbols.has(candidate.symbol),
-      availableBalanceMon: Math.min(Number(sizingLimits.availableBalanceMon), usdcAvailableBalanceMon),
-      startingBalanceMon: Math.min(Number(sizingLimits.startingBalanceMon), Number(candidateUsdcStartingBalance) / monUsdConversion),
-      proposedStopRiskMon: Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null
+      sameSymbolAlreadyOpen: usdcOpenPaperSymbols.has(candidate.symbol) || openPaperSymbols.has(candidate.symbol),
+      availableBalanceMon: usdcAvailableBalanceMon,
+      startingBalanceMon: Number(candidateUsdcStartingBalance) / monUsdConversion,
+      proposedStopRiskMon: Number.isFinite(USDC_PAPER_COLLATERAL) ? USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100 / monUsdConversion : null
     };
     const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });
     if (candidate.reversalRequestId && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source === "LIVE") {
