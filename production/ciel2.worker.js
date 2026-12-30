@@ -13975,6 +13975,58 @@ function limitReachEmpiricalGate(candidate, breadth) { /* CIEL_LIMIT_REACH_EMPIR
 }
 __name(limitReachEmpiricalGate, "limitReachEmpiricalGate");
 
+function strategyResearchEntryGate(candidate = {}, market = {}) {
+  const strategy = String(candidate?.strategy || "").toUpperCase();
+  const side = String(candidate?.side || "").toUpperCase();
+  const flow = market?.orderFlow || candidate?.orderFlow || {};
+  const liquidity = flow?.liquidityMap || {};
+  const flowStatus = String(flow.status || "").toUpperCase();
+  const liquidityStatus = String(liquidity.status || "").toUpperCase();
+  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+  const tradeCount = finite(flow.tradeCount), tradeImbalance = finite(flow.tradeImbalance);
+  const bookEvents = finite(flow.bookEvents), activeBuckets = finite(flow.active10sBuckets), bookImbalance = finite(flow.bookImbalance);
+  const signedTrade = tradeImbalance === null ? null : tradeImbalance * (side === "LONG" ? 1 : -1);
+  const signedBook = bookImbalance === null ? null : bookImbalance * (side === "LONG" ? 1 : -1);
+  const freshTradePressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
+    tradeCount !== null && tradeCount >= 5 && signedTrade !== null;
+  const freshBookPressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
+    bookEvents !== null && bookEvents >= 2 && activeBuckets !== null && activeBuckets >= 2 &&
+    liquidityStatus === "READY" && signedBook !== null;
+  const volumeRatio = finite(candidate?.chartEvidence?.volumeRatio ?? candidate?.volumeRatio);
+  const premiumBps = finite(market?.premiumBps ?? candidate?.premiumBps ?? candidate?.chartEvidence?.premiumBps);
+  const vetoes = [];
+  if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
+    if (flowStatus === "STALE") vetoes.push("HOURLY_TREND_ORDER_FLOW_STALE");
+    if (volumeRatio !== null && volumeRatio < 1.2) vetoes.push("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2");
+  }
+  if (strategy === "MULTIDAY_TREND_FOLLOWING" && premiumBps !== null && Math.abs(premiumBps) >= 8) {
+    vetoes.push("MULTIDAY_EXTREME_MARK_PREMIUM");
+  }
+  if (strategy === "LIMIT_REACH_RANGE_REVERSAL" && freshTradePressure && freshBookPressure &&
+      signedTrade <= -0.20 && signedBook <= -0.10) {
+    vetoes.push("LIMIT_REACH_TRADE_AND_BOOK_FLOW_OPPOSE_EDGE");
+  } else if (freshTradePressure && signedTrade <= -0.25 &&
+      ["LIMIT_REACH_RANGE_REVERSAL", "1H_TREND+5M_PULLBACK+RECLAIM", "MULTIDAY_TREND_FOLLOWING"].includes(strategy)) {
+    vetoes.push(strategy === "LIMIT_REACH_RANGE_REVERSAL"
+      ? "LIMIT_REACH_FRESH_TRADE_FLOW_OPPOSES_ENTRY"
+      : "TREND_ENTRY_FRESH_TRADE_FLOW_OPPOSES_ENTRY");
+  }
+  return {
+    allowed: vetoes.length === 0,
+    vetoes,
+    evidence: {
+      flowStatus,
+      tradeCount,
+      signedTradeImbalance: signedTrade,
+      freshTradePressure,
+      liquidityStatus,
+      signedBookImbalance: signedBook,
+      freshBookPressure,
+      volumeRatio,
+      premiumBps
+    }
+  };
+}
 function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null, strategyStats = {} }) {
   const vetoes = [];
   const components = [];
@@ -13992,6 +14044,8 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   const flowStatus = String(orderFlow.status || "").toUpperCase();
   const tradeCount = finite3(orderFlow.tradeCount);
   const tradeImbalance = finite3(orderFlow.tradeImbalance);
+  const researchGate = strategyResearchEntryGate(candidate, market);
+  vetoes.push(...researchGate.vetoes);
   const counter = isCounterTrend(candidate);
   const forecastParts = forecast?.components || {};
   const trendHorizonReturnPct = candidate?.mode === "TREND_HOLD" && !counter ? finite3(forecastParts.return60mPct) : null;
@@ -33787,10 +33841,35 @@ __name2(candidateMarketRegimePriority, "candidateMarketRegimePriority");
 
 function adaptiveStrategyPriority(candidate = {}) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
-  if (strategy === "MULTIDAY_TREND_FOLLOWING") return 0.035;
-  if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.02;
-  if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.015;
-  if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.01;
+  const side = String(candidate?.side || "").toUpperCase();
+  const localRange = candidate?.symbolLimitReachRegime || candidate?.limitReachLocalRegime || {};
+  const stableForSymbol = String(localRange.regime || "").toUpperCase() === "RANGE" &&
+    Number(localRange.observationWindowMinutes) >= 240;
+  const daily = candidate?.multiDayTrend || candidate?.chartEvidence?.multiDayTrend || {};
+  const returns = candidate?.multiTimeframeComparison?.returns || {};
+  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+  const r15 = finite(returns["15m"]), r1h = finite(returns["1h"]), r4h = finite(returns["4h"]);
+  const dailyAligned = ["LONG", "SHORT"].includes(side) &&
+    String(daily.direction || "").toUpperCase() === side &&
+    Number(daily.availableHorizons) >= 5 && Number(daily.strength) >= 0.3;
+  const symbolTrendAligned = side === "LONG"
+    ? r1h !== null && r4h !== null && r1h >= 0.12 && r4h >= 0.22 && (r15 === null || r15 >= -0.25)
+    : side === "SHORT"
+      ? r1h !== null && r4h !== null && r1h <= -0.12 && r4h <= -0.22 && (r15 === null || r15 <= 0.25)
+      : false;
+  if (stableForSymbol) {
+    if (strategy === "LIMIT_REACH_RANGE_REVERSAL" || strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.06;
+    if (strategy === "MULTIDAY_TREND_FOLLOWING") return -0.06;
+    return 0;
+  }
+  if (dailyAligned && symbolTrendAligned) {
+    if (strategy === "MULTIDAY_TREND_FOLLOWING") return 0.08;
+    if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.04;
+    if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return -0.06;
+    return 0;
+  }
+  // No permanent strategy preference: the research score decides when the
+  // symbol has not established either a stable-range or a directional regime.
   return 0;
 }
 __name(adaptiveStrategyPriority, "adaptiveStrategyPriority");
@@ -34710,11 +34789,9 @@ __name2(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
 function buildStrategyReviewOrder(rotatedPrimaryStrategies, rotatedSecondaryStrategies, strategyCandidateQueues, volatile = false) {
   const volatilePrimaryOrder = [
     "MULTIDAY_TREND_FOLLOWING",
-    "5M_TREND+1M_PULLBACK+RECLAIM",
     "1H_TREND+5M_PULLBACK+RECLAIM",
     "LIMIT_REACH_RANGE_REVERSAL"
-  ];
-  const primaryBase = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
+  ];  const primaryBase = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
   const secondaryBase = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
   const sweepStrategy = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
   const ordered = primaryBase.filter((strategy) => strategy !== sweepStrategy && strategyCandidateQueues?.has?.(strategy))
@@ -35520,12 +35597,20 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   const side = String(candidate?.side || "").toUpperCase();
   const state = String(marketRegime?.state || "MIXED").toUpperCase();
   const direction = String(marketRegime?.direction || "MIXED").toUpperCase();
+  const localRegime = candidate?.symbolLimitReachRegime || candidate?.limitReachLocalRegime || {};
+  const localRange = String(localRegime.regime || "").toUpperCase() === "RANGE" &&
+    Number(localRegime.observationWindowMinutes) >= 240;
+  const returns = candidate?.multiTimeframeComparison?.returns || {};
+  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+  const r15 = finite(returns["15m"]), r1h = finite(returns["1h"]), r4h = finite(returns["4h"]);
+  const localDirectional = side === "LONG"
+    ? r1h !== null && r4h !== null && r1h >= 0.12 && r4h >= 0.22 && (r15 === null || r15 >= -0.25)
+    : side === "SHORT"
+      ? r1h !== null && r4h !== null && r1h <= -0.12 && r4h <= -0.22 && (r15 === null || r15 <= 0.25)
+      : false;
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") {
     const freshEdge = candidate?.edgeRejectionConfirmed === true && candidate?.rangePositionEntryConfirmed === true &&
       (!candidate?.rejectionValidationStatus || String(candidate.rejectionValidationStatus).toUpperCase() === "CONFIRMED");
-    const localRegime = candidate?.limitReachLocalRegime || {};
-    const localRange = String(localRegime.regime || "").toUpperCase() === "RANGE" &&
-      Number(localRegime.observationWindowMinutes) >= 240;
     return localRange && freshEdge
       ? { allowed: true, reason: "PER_SYMBOL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
       : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_STABLE_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
@@ -35535,21 +35620,29 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
     const hourlyAligned = side === "LONG" ? Number(evidence.hourlyEma9) > Number(evidence.hourlyEma21)
       : side === "SHORT" ? Number(evidence.hourlyEma9) < Number(evidence.hourlyEma21) : false;
     const reclaimConfirmed = ["PREVIOUS_CANDLE_BREAK", "EMA9_RECOVERY"].includes(String(evidence.reclaimType || "").toUpperCase());
-    const aligned = state === "BULLISH" || state === "BEARISH" ? side === direction : state === "STABLE";
-    return aligned && hourlyAligned && reclaimConfirmed
-      ? { allowed: true, reason: state === "STABLE" ? "STABLE_REGIME_QUALIFIED_1H_5M_RECLAIM" : "DIRECTIONAL_REGIME_ALIGNED_1H_5M_RECLAIM" }
-      : { allowed: false, reason: state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" : !aligned ? "HOURLY_ENTRY_SIDE_NOT_ALIGNED_WITH_MARKET_REGIME" : !hourlyAligned ? "HOURLY_ENTRY_1H_BIAS_NOT_CONFIRMED" : "HOURLY_ENTRY_5M_RECLAIM_NOT_CONFIRMED" };
+    const globalAligned = (state === "BULLISH" || state === "BEARISH") && side === direction;
+    const perSymbolRegimeConfirmed = localRange || localDirectional;
+    const allowed = hourlyAligned && reclaimConfirmed && (globalAligned || perSymbolRegimeConfirmed || state === "STABLE");
+    return allowed
+      ? { allowed: true, reason: localRange ? "PER_SYMBOL_STABLE_RANGE_QUALIFIED_1H_5M_RECLAIM" :
+          localDirectional ? "PER_SYMBOL_DIRECTION_QUALIFIED_1H_5M_RECLAIM" :
+            state === "STABLE" ? "STABLE_REGIME_QUALIFIED_1H_5M_RECLAIM" : "GLOBAL_DIRECTION_ALIGNED_1H_5M_RECLAIM" }
+      : { allowed: false, reason: !hourlyAligned ? "HOURLY_ENTRY_1H_BIAS_NOT_CONFIRMED" :
+          !reclaimConfirmed ? "HOURLY_ENTRY_5M_RECLAIM_NOT_CONFIRMED" :
+            "HOURLY_ENTRY_REQUIRES_PER_SYMBOL_OR_GLOBAL_DIRECTION_CONFIRMATION" };
   }
   if (strategy === "MULTIDAY_TREND_FOLLOWING") {
     const daily = candidate?.multiDayTrend || candidate?.chartEvidence?.multiDayTrend || null;
-    return marketRegime?.multidayEligible === true && ["BULLISH", "BEARISH"].includes(state) &&
-      side === direction && daily && Number(daily.availableHorizons) >= 5 &&
-      Number(daily.strength) >= 0.3 && String(daily.direction || "").toUpperCase() === side
-      ? { allowed: true, reason: "DIRECTIONAL_REGIME_AND_GLOBAL_MULTIDAY_CONTEXT_ALIGNED" }
-      : { allowed: false, reason: state === "STABLE" ? "MULTIDAY_DISABLED_IN_STABLE_REGIME" :
-        state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" :
-          marketRegime?.multidayEligible !== true ? "MULTIDAY_GLOBAL_DAILY_CONSENSUS_NOT_CONFIRMED" :
-            side !== direction ? "MULTIDAY_SIDE_NOT_ALIGNED_WITH_CONFIRMED_DIRECTION" : "MULTIDAY_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" };
+    const dailyAligned = daily && Number(daily.availableHorizons) >= 5 &&
+      Number(daily.strength) >= 0.3 && String(daily.direction || "").toUpperCase() === side;
+    const globalAligned = marketRegime?.multidayEligible === true &&
+      ["BULLISH", "BEARISH"].includes(state) && side === direction;
+    const localPumpDumpConfirmed = !localRange && dailyAligned && localDirectional;
+    return dailyAligned && !localRange && (globalAligned || localPumpDumpConfirmed)
+      ? { allowed: true, reason: localPumpDumpConfirmed ? "PER_SYMBOL_MULTIDAY_TREND_AND_1H_4H_CONFIRMATION" : "GLOBAL_AND_SYMBOL_MULTIDAY_CONTEXT_ALIGNED" }
+      : { allowed: false, reason: localRange ? "MULTIDAY_DISABLED_IN_PER_SYMBOL_STABLE_RANGE" :
+          !dailyAligned ? "MULTIDAY_SYMBOL_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" :
+            "MULTIDAY_REQUIRES_SYMBOL_1H_4H_DIRECTION_CONFIRMATION" };
   }
   return { allowed: true, reason: "EXISTING_SHADOW_ACTIONABILITY_FILTER" };
 }
@@ -35823,7 +35916,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     scanDiagnostics.push({
       symbol: "*",
       strategy: "LIMIT_REACH_RANGE_REVERSAL",
-      reason: "LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY",
+      reason: "LIMIT_REACH_GLOBAL_VOLATILITY_ADVISORY_ONLY",
       volatilityReason: limitReachVolatilityMode.reason,
       sampleCount: limitReachVolatilityMode.sampleCount,
       expandedPct: limitReachVolatilityMode.expandedPct,
@@ -35853,6 +35946,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     if (openPaperSymbols.has(sym)) scanDiagnostics.push({ symbol: sym, reason: "PAPER_POSITION_ALREADY_OPEN" });
     const marketRows = hist.get(sym) || [];
     const beforeCount = candidates.length;
+    let symbolLimitReachRegime = null;
     const baseSignals = [analyse(sym, marketRows, now, scanDiagnostics)];
     const confidenceFloor = setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95);
     const isTrendEligible = trendEntryMarketSet.has(sym);
@@ -35879,15 +35973,16 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       if (!candles || candles.five.length < 40) {
         scanDiagnostics.push({ symbol: sym, strategy: "TREND_BREAKOUT_RETEST", reason: "INSUFFICIENT_CLOSED_5M_HISTORY" });
       } else {
+        symbolLimitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now);
         if (limitReachHistorySymbols.includes(sym)) {
-          const limitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now);
-          const limitReach = limitReachVolatilityMode.active || limitReachRegime.regime !== "RANGE"
+          const limitReachRegime = symbolLimitReachRegime;
+          const limitReach = limitReachRegime.regime !== "RANGE"
             ? null
             : analyzeLimitReach(sym, limitReachHistoricalCandles.get(sym) || candles.five, now, scanDiagnostics, candles.one, prices[sym], lastTickAt);
-          if (limitReachVolatilityMode.active) scanDiagnostics.push({
+          if (limitReachVolatilityMode.active && limitReachRegime.regime === "RANGE") scanDiagnostics.push({
             symbol: sym,
             strategy: "LIMIT_REACH_RANGE_REVERSAL",
-            reason: "LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY",
+            reason: "LIMIT_REACH_LOCAL_RANGE_OVERRIDES_GLOBAL_VOLATILITY",
             medianAtrExpansionRatio: limitReachVolatilityMode.medianAtrExpansionRatio
           });
           else if (limitReachRegime.regime !== "RANGE") scanDiagnostics.push({
@@ -35948,6 +36043,14 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
           }
         }
       }
+    }
+    for (let candidateIndex = beforeCount; candidateIndex < candidates.length; candidateIndex++) {
+      const symbolCandidate = candidates[candidateIndex];
+      if (symbolLimitReachRegime) symbolCandidate.symbolLimitReachRegime = symbolLimitReachRegime;
+      const symbolComparison = multiTimeframeComparison.bySymbol?.[sym] || null;
+      if (symbolComparison) symbolCandidate.multiTimeframeComparison = symbolComparison;
+      const symbolDailyTrend = multiDayTrendBySymbol.get(sym) || null;
+      if (symbolDailyTrend && !symbolCandidate.multiDayTrend) symbolCandidate.multiDayTrend = symbolDailyTrend;
     }
     if (sym === "MON" && limitReachHistorySymbols.includes(sym) && !limitReachVolatilityMode.active) {
       const monData = coreScalpData.get(sym) || {};
@@ -36154,8 +36257,24 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       continue;
     }
     if (feasible.length) {
-      selectedRiskCandidates.push(feasible[0].candidate);
-      for (const item of sized) if (item !== feasible[0]) scanDiagnostics.push({ symbol, side: item.candidate.side, strategy: item.candidate.strategy, reason: "SYMBOL_CANDIDATE_SUPERSEDED_BY_BEST_FEASIBLE_SETUP" });
+      const primaryItem = feasible[0];
+      selectedRiskCandidates.push(primaryItem.candidate);
+      const fallbackItem = feasible.slice(1).find((item) =>
+        String(item.candidate.strategy || "").toUpperCase() !== String(primaryItem.candidate.strategy || "").toUpperCase());
+      if (fallbackItem) {
+        selectedRiskCandidates.push(fallbackItem.candidate);
+        scanDiagnostics.push({
+          symbol,
+          side: fallbackItem.candidate.side,
+          strategy: fallbackItem.candidate.strategy,
+          reason: "SYMBOL_CANDIDATE_QUEUED_AS_QUALITY_FALLBACK",
+          primaryStrategy: primaryItem.candidate.strategy
+        });
+      }
+      for (const item of sized) {
+        if (item === primaryItem || item === fallbackItem) continue;
+        scanDiagnostics.push({ symbol, side: item.candidate.side, strategy: item.candidate.strategy, reason: "SYMBOL_CANDIDATE_SUPERSEDED_BY_BEST_FEASIBLE_SETUP" });
+      }
       continue;
     }
     const riskRejected = sized.find((item) => item.requiredStopRiskMon !== null && item.requiredStopRiskMon > Number(item.limits.tradeRiskBudgetMon) + 1e-9);
@@ -36220,7 +36339,14 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }
   if (reversalQueueChanged) await writeCielPositionReversalQueue(env, activeReversalQueue, now);
   const candidateProcessingOrder = candidates.slice().sort((a, b) => Number(Boolean(b.reversalRequestId)) - Number(Boolean(a.reversalRequestId)));
+  const acceptedProposalSymbolsThisCycle = new Set();
   for (const candidate of candidateProcessingOrder) {
+    const candidateSymbolKey = String(candidate?.symbol || "").toUpperCase();
+    if (acceptedProposalSymbolsThisCycle.has(candidateSymbolKey)) {
+      scanDiagnostics.push({ symbol: candidateSymbolKey, strategy: candidate?.strategy || null,
+        reason: "SYMBOL_QUALITY_FALLBACK_SKIPPED_AFTER_EARLIER_CANDIDATE_ACCEPTED" });
+      continue;
+    }
     // adaptiveScore was calculated before per-symbol selection; do not overwrite
     // it with an empty feature snapshot after the learner has already selected.
     if (!candidate.adaptivePreliminary) {
@@ -36252,7 +36378,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     });
     candidates.splice(index, 1);
   }
-  const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];
+  const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"];
   const primaryStrategyOffset = Math.floor(now / (5 * 6e4)) % primaryStrategyOrder.length;
   const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset).concat(primaryStrategyOrder.slice(0, primaryStrategyOffset));
   const strategyCandidateQueues = /* @__PURE__ */ new Map();
@@ -36741,6 +36867,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
         [{ text: "Skip this setup", callback_data: "skip:" + id }]
       ]).catch((error) => console.error("Proposal message failed", String(error)));
       proposalCountThisCycle++;
+      acceptedProposalSymbolsThisCycle.add(candidateSymbolKey);
       recordCandidateReview(candidate, "PROPOSAL", "PROPOSAL_CREATED", { signalId: id, reviewVerdict: reviewed.verdict, technicalScore: candidate.confidence });
     } else {
       recordCandidateReview(candidate, "PERSISTENCE", "PROPOSAL_INSERT_NO_ROWS_CHANGED");
