@@ -147,7 +147,6 @@ export async function prepareLeverUpAdvisorPlan({
   if (!/^0x[0-9a-fA-F]{40}$/.test(traderAddress) || !/^0x[0-9a-fA-F]{40}$/.test(agentAddress)) {
     return result("BLOCKED_WALLET_CONFIGURATION", "Trader or agent public address is missing or invalid.");
   }
-  const symbol = String(candidate.symbol || "").toUpperCase();
   const minimumLeverage = symbol === "MON" ? 25 : Number(env?.LEVERUP_MIN_LEVERAGE || 50);
   if (!Number.isFinite(minimumLeverage) || minimumLeverage < (symbol === "MON" ? 25 : 50)) return result("BLOCKED_LEVERAGE_POLICY",
     "Configured LeverUp minimum leverage is below the market-specific execution floor.");
