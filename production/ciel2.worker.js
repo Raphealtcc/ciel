@@ -36825,16 +36825,38 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     }
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;
     const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;
-    const paperStopRiskUsd = USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100;
+    const latestUsdcTrades = Array.isArray(latestUsdcPaperState?.trades) ? latestUsdcPaperState.trades : [];
+    const latestUsdcOpenSymbols = new Set(latestUsdcTrades.filter((trade) => trade.status === "OPEN").map((trade) => String(trade.symbol || "").toUpperCase()));
+    const paperReentryCooldown = shouldSuppressRecentPaperReentry({
+      trades: latestUsdcTrades,
+      candidate: { symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, entry: Number(candidate.entry),
+        rejectionAtMs: Number(candidate.rejectionAtMs) || null, edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true,
+        rangeBottom: Number(candidate.rangeBottom) || null, rangePeak: Number(candidate.rangePeak) || null },
+      now
+    });
+    const paperDuplicateSignal = latestUsdcTrades.some((trade) => trade.signalId === id);
+    const paperSameSymbolOpen = latestUsdcOpenSymbols.has(String(candidate.symbol || "").toUpperCase());
+    const paperDirectionalStopPct = paperDirectionalStopRiskPct({
+      side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, stopPct: Number(candidate.stopPct)
+    });
+    const paperStopRiskUsd = USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * (paperDirectionalStopPct ?? Number(candidate.stopPct)) / 100;
+    const sharedPaperRiskBlockReasons = [];
+    if (!usdcPaperLimits.feasible || candidateUsdcCash + 1e-9 < USDC_PAPER_COLLATERAL) sharedPaperRiskBlockReasons.push("PAPER_INSUFFICIENT_FREE_COLLATERAL");
+    if (paperSameSymbolOpen) sharedPaperRiskBlockReasons.push("PAPER_POSITION_ALREADY_OPEN");
+    if (paperDuplicateSignal) sharedPaperRiskBlockReasons.push("PAPER_DUPLICATE_SIGNAL");
+    if (paperReentryCooldown.suppress) sharedPaperRiskBlockReasons.push(paperReentryCooldown.reason || "PAPER_REENTRY_COOLDOWN");
+    if (paperStopRiskUsd > Number(usdcPaperLimits.tradeRiskBudgetMon) + 1e-9) sharedPaperRiskBlockReasons.push("PAPER_TRADE_STOP_RISK_EXCEEDED");
+    if (paperStopRiskUsd > Number(usdcPaperLimits.remainingPortfolioRiskMon) + 1e-9) sharedPaperRiskBlockReasons.push("PAPER_PORTFOLIO_STOP_RISK_EXCEEDED");
     const sharedPaperRisk = {
-      feasible: Boolean(usdcPaperLimits.feasible && !usdcOpenPaperSymbols.has(candidate.symbol) &&
-        candidateUsdcCash + 1e-9 >= USDC_PAPER_COLLATERAL &&
-        paperStopRiskUsd <= Number(usdcPaperLimits.tradeRiskBudgetMon) + 1e-9 &&
-        paperStopRiskUsd <= Number(usdcPaperLimits.remainingPortfolioRiskMon) + 1e-9),
-      sameSymbolAlreadyOpen: usdcOpenPaperSymbols.has(candidate.symbol),
+      feasible: sharedPaperRiskBlockReasons.length === 0,
+      blockReasons: sharedPaperRiskBlockReasons,
+      sameSymbolAlreadyOpen: paperSameSymbolOpen,
+      duplicateSignal: paperDuplicateSignal,
+      reentryCooldown: paperReentryCooldown,
       availableBalanceUsd: candidateUsdcCash,
       requiredCollateralUsd: USDC_PAPER_COLLATERAL,
       paperLeverage: USDC_PAPER_LEVERAGE,
+      proposedStopRiskPct: paperDirectionalStopPct ?? Number(candidate.stopPct),
       proposedStopRiskUsd: paperStopRiskUsd,
       tradeRiskBudgetUsd: Number(usdcPaperLimits.tradeRiskBudgetMon),
       portfolioRiskBudgetUsd: Number(usdcPaperLimits.portfolioRiskBudgetMon),
