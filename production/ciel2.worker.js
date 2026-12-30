@@ -29271,6 +29271,7 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     const calculatedScalpTarget = scalpEntryPrice > 0 && scalpTargetPct > 0 ? scalpEntryPrice * (position.isLong ? 1 + scalpTargetPct / 100 : 1 - scalpTargetPct / 100) : 0;
     const liveTargetPrice = liveTrailProfile === "SCALP" ? Number(candidate?.targetPrice) > 0 ? Number(candidate.targetPrice) : calculatedScalpTarget : isLimitReachStrategy ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : Number(candidate?.targetPrice || 0);
     const fixedStopTriggered = fixedAction.action === "MARKET_CLOSE" && ["STOP_LOSS_TRIGGERED", "PROFIT_LOCKED_TRAILING_STOP"].includes(fixedAction.reason);
+    const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || candidate.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
     if (fixedStopTriggered) {
       const rawPrice = /* @__PURE__ */ __name2((value) => {
         try {
@@ -29299,7 +29300,6 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
     let broadBias = null;
     if (fixedAction.action !== "PARTIAL_CLOSE" && !fixedStopTriggered) {
-      const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
       const book = marketData.orderBooks?.[positionSymbol];
       const bookFresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 18e4);
       const bidSize = bookFresh ? Number(book.bid_size) || 0 : 0;
