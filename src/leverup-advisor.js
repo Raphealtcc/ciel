@@ -395,9 +395,11 @@ export async function runLeverUpMarketPreflights({ env, traderAddress, agentAddr
       const minimumTier = selectLeverageTier(tiers, minimumNotionalRaw);
       if (!minimumTier) throw new Error("NO_LEVERAGE_TIER_FOR_VENUE_MINIMUM");
       const marketMaxLeverage = Math.max(...tiers.map((tier) => Number(tier.maxLeverage)));
-      const desiredLeverage = Number(env?.LEVERUP_DEFAULT_LEVERAGE || 100);
+      const preflightSymbol = String(snapshot.market?.pairName || snapshot.market?.symbol || symbol).toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+      const requiredLeverage = preflightSymbol === "MON" ? 25 : 50;
+      const desiredLeverage = preflightSymbol === "MON" ? 25 : Number(env?.LEVERUP_DEFAULT_LEVERAGE || 100);
       const leverage = Math.min(desiredLeverage, Number(minimumTier.maxLeverage), marketMaxLeverage);
-      if (!Number.isFinite(leverage) || leverage < 50) throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_50X");
+      if (!Number.isFinite(leverage) || leverage < requiredLeverage) throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_" + requiredLeverage + "X");
       const minimumNotionalUsd = Number(minimumNotionalRaw) / 1e18;
       const monUsdPrice = Number(snapshot.monUsdPriceRaw) / 1e18;
       const minimumCollateralUsd = leverUpCollateralUsdForLeverage({
