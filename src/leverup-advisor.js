@@ -86,10 +86,10 @@ const jsonSafe = (value) => JSON.parse(JSON.stringify(value, (_key, item) => typ
 export function leverUpCollateralUsdForLeverage({ leverage, minimumNotionalUsd, collateralAt50xUsd = 0.43, collateralAt100xUsd = 0.23 }) {
   const lev = Number(leverage), notional = Number(minimumNotionalUsd);
   const at50 = Number(collateralAt50xUsd), at100 = Number(collateralAt100xUsd);
-  if (![lev, notional, at50, at100].every(Number.isFinite) || lev < 50 || notional <= 0 || at50 <= 0 || at100 <= 0) {
+  if (![lev, notional, at50, at100].every(Number.isFinite) || lev < 25 || notional <= 0 || at50 <= 0 || at100 <= 0) {
     throw new Error("LEVERUP_COLLATERAL_SCHEDULE_INPUT_INVALID");
   }
-  const base = lev <= 50 ? at50 : lev >= 100 ? at100 : at50 + (at100 - at50) * ((lev - 50) / 50);
+  const base = lev < 50 ? at50 * (50 / lev) : lev >= 100 ? at100 : at50 + (at100 - at50) * ((lev - 50) / 50);
   return base * (notional / 20);
 }
 
@@ -145,9 +145,10 @@ export async function prepareLeverUpAdvisorPlan({
   if (!/^0x[0-9a-fA-F]{40}$/.test(traderAddress) || !/^0x[0-9a-fA-F]{40}$/.test(agentAddress)) {
     return result("BLOCKED_WALLET_CONFIGURATION", "Trader or agent public address is missing or invalid.");
   }
-  const minimumLeverage = Number(env?.LEVERUP_MIN_LEVERAGE || 50);
-  if (!Number.isFinite(minimumLeverage) || minimumLeverage < 50) return result("BLOCKED_LEVERAGE_POLICY",
-    "Configured LeverUp minimum leverage is below 50x.");
+  const symbol = String(candidate.symbol || "").toUpperCase();
+  const minimumLeverage = symbol === "MON" ? 25 : Number(env?.LEVERUP_MIN_LEVERAGE || 50);
+  if (!Number.isFinite(minimumLeverage) || minimumLeverage < (symbol === "MON" ? 25 : 50)) return result("BLOCKED_LEVERAGE_POLICY",
+    "Configured LeverUp minimum leverage is below the market-specific execution floor.");
 
   // The operator-provided venue minima are USD collateral amounts, not a protocol CR.
   // Derive an equivalent ratio after reading the live minimum notional and selected leverage.
@@ -195,13 +196,13 @@ export async function prepareLeverUpAdvisorPlan({
     const minimumNotionalRaw = BigInt(snapshot.minimumNotionalRaw);
     const minimumTier = selectLeverageTier(tiers, minimumNotionalRaw);
     if (!minimumTier) throw new Error("NO_LEVERAGE_TIER_FOR_VENUE_MINIMUM");
-    const inferredLeverage = Number(paperSizing.leverage);
-    if (!Number.isFinite(inferredLeverage) || inferredLeverage < 50) throw new Error("PAPER_SELECTED_LEVERAGE_INVALID");
+    const inferredLeverage = symbol === "MON" ? 25 : 50;
+    if (!Number.isFinite(inferredLeverage) || inferredLeverage < minimumLeverage) throw new Error("LIVE_LEVERAGE_BELOW_MARKET_EXECUTION_FLOOR");
     const leverageForMinimum = Math.min(inferredLeverage, Number(minimumTier.maxLeverage), marketMaxLeverage);
-    if (leverageForMinimum < 50 || leverageForMinimum !== inferredLeverage) {
-    if (marketMaxLeverage < 50) throw new Error(String(candidate.symbol || "UNKNOWN").toUpperCase() + "_WATCHLIST_ONLY_MAX_" + marketMaxLeverage + "X_BELOW_50X_ENTRY_FLOOR");
-    throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_50X");
-  }
+    if (leverageForMinimum < minimumLeverage || leverageForMinimum !== inferredLeverage) {
+      if (marketMaxLeverage < minimumLeverage) throw new Error(symbol + "_MARKET_MAX_" + marketMaxLeverage + "X_BELOW_" + minimumLeverage + "X_EXECUTION_FLOOR");
+      throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_" + minimumLeverage + "X");
+    }
 
     const minimumNotionalUsd = Number(minimumNotionalRaw) / 1e18;
     const configuredBufferBps = Number(env?.LEVERUP_MIN_NOTIONAL_BUFFER_BPS ?? 500);
@@ -224,12 +225,17 @@ export async function prepareLeverUpAdvisorPlan({
     if (!(monUsdPrice > 0)) throw new Error("MON_USD_PRICE_UNAVAILABLE");
     const venueMinimumMarginMon = Math.ceil((minimumCollateralUsd / monUsdPrice) * 1e8) / 1e8;
     const minimumMarginMon = venueMinimumMarginMon;
-    const desiredMarginMon = Number(paperSizing.selectedMarginMon);
-    const maxTradeMarginMon = Number(paperSizing.maxMarginMon);
+    const paperSelectedMarginMon = Number(paperSizing.selectedMarginMon);
+    const paperMaxMarginMon = Number(paperSizing.maxMarginMon);
+    const monTradeCeilingUsd = symbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;
+    if (symbol === "MON" && (!Number.isFinite(monTradeCeilingUsd) || monTradeCeilingUsd <= 0)) throw new Error("LEVERUP_MON_MAX_TRADE_MARGIN_USD_INVALID");
+    const monTradeCeilingMon = symbol === "MON" ? Math.floor((monTradeCeilingUsd / monUsdPrice) * 1e8) / 1e8 : Infinity;
+    const maxTradeMarginMon = Math.min(paperMaxMarginMon, monTradeCeilingMon);
+    const desiredMarginMon = Math.min(paperSelectedMarginMon, maxTradeMarginMon);
     const totalAllocationMon = Number(paperSizing.startingBalanceMon);
     const reserveMon = 0;
-    if (!(desiredMarginMon >= minimumMarginMon - 1e-8)) throw new Error("PAPER_MARGIN_BELOW_ACTUAL_VENUE_MINIMUM");
-    if (!(desiredMarginMon <= maxTradeMarginMon + 1e-8)) throw new Error("PAPER_MARGIN_EXCEEDS_PAPER_SIZE_CEILING");
+    if (!(desiredMarginMon >= minimumMarginMon - 1e-8)) throw new Error("LIVE_MARGIN_BELOW_ACTUAL_VENUE_MINIMUM");
+    if (!(desiredMarginMon <= maxTradeMarginMon + 1e-8)) throw new Error("LIVE_MARGIN_EXCEEDS_EXECUTION_CEILING");
 
     const expectedHoldSeconds = Math.max(0, Number(candidate.holdMinutes ??
       180) * 60);
@@ -237,6 +243,12 @@ export async function prepareLeverUpAdvisorPlan({
     if (!(stopPct > 0 && targetPct > 0 && stopPct < 100 && targetPct < 100)) throw new Error("CIEL_STOP_OR_TARGET_INVALID");
     const stopBps = BigInt(Math.max(1, Math.round(stopPct * 100)));
     if (stopBps >= 10_000n) throw new Error("CIEL_STOP_OUT_OF_RANGE");
+    const proposedStopRiskMon = desiredMarginMon * leverageForMinimum * stopPct / 100;
+    if (proposedStopRiskMon > Number(paperSizing.riskBudgetMon) + 1e-9 ||
+        proposedStopRiskMon > Number(paperSizing.tradeRiskBudgetMon) + 1e-9 ||
+        Number(paperSizing.openRiskMon) + proposedStopRiskMon > Number(paperSizing.portfolioRiskBudgetMon) + 1e-9) {
+      throw new Error("LIVE_STOP_RISK_EXCEEDS_PAPER_RESTRICTIONS");
+    }
     const oracleRaw = BigInt(snapshot.oraclePriceRaw), isLong = candidate.side === "LONG";
     const stopLossPriceRaw = isLong ? oracleRaw * (10_000n - stopBps) / 10_000n : oracleRaw * (10_000n + stopBps) / 10_000n;
     // Telegram targetPct is advisory; fixed exchange TP is deliberately unset.
@@ -257,6 +269,7 @@ export async function prepareLeverUpAdvisorPlan({
     const entryBudgetMon = Number(entrySpendRaw) / 1e18;
     if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
     const plan = { ...builtPlan, entryBudgetMon, entryBudgetCeilingMon: maxTradeMarginMon,
+      marginCeilingUsd: symbol === "MON" ? monTradeCeilingUsd : null,
       totalAllocationMon, reserveMon, paperSizing: jsonSafe(paperSizing) };
     const traderSigner = inspectLeverUpTraderSigner({ env });
     const authorized = traderSigner.status === "PASS" && traderSigner.matchesConfiguredTrader === true;
