@@ -25,9 +25,9 @@ function extractFunction(source, name) {
 }
 
 const policy = new Function(
-  extractFunction(worker, "minimumExecutionLeverageForSymbol") + "\\n" +
-  extractFunction(worker, "selectInferredLeverage") + "\\n" +
-  extractFunction(worker, "paperCollateralUsdForLeverage") + "\\n" +
+  extractFunction(worker, "minimumExecutionLeverageForSymbol") + "\n" +
+  extractFunction(worker, "selectInferredLeverage") + "\n" +
+  extractFunction(worker, "paperCollateralUsdForLeverage") + "\n" +
   extractFunction(worker, "leverUpCollateralUsdForLeverage") +
   "\\nreturn { minimumExecutionLeverageForSymbol, selectInferredLeverage, paperCollateralUsdForLeverage, leverUpCollateralUsdForLeverage };"
 )();
