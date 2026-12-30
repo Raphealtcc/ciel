@@ -212,14 +212,29 @@ assert.equal(decide({ ...hourlyLong, chartEvidence: { ...hourlyLong.chartEvidenc
 assert.equal(decide(hourlyLong, bullish).allowed, true, "directional hourly entries must align with the broad direction");
 assert.equal(decide({ ...hourlyLong, side: "SHORT" }, bullish).allowed, false,
   "opposite-side hourly candidates must be rejected in a bullish regime");
+const perSymbolStable = { ...hourlyLong, symbolLimitReachRegime: { regime: "RANGE", observationWindowMinutes: 1440 } };
+assert.equal(decide(perSymbolStable, { state: "MIXED", direction: "MIXED" }).allowed, true,
+  "a symbol's own stable range must qualify 1h+5m even when the broad market is mixed");
+assert.equal(decide({ ...hourlyLong, multiTimeframeComparison: { returns: { "15m": 0.1, "1h": 0.2, "4h": 0.35 } } },
+  { state: "MIXED", direction: "MIXED" }).allowed, true,
+  "a symbol's own aligned hourly and four-hour trend must qualify 1h+5m in a mixed broad market");
 
-const multidayLong = { strategy: "MULTIDAY_TREND_FOLLOWING", side: "LONG", multiDayTrend: { direction: "LONG", strength: 0.5, availableHorizons: 6 } };
+const multidayLong = { strategy: "MULTIDAY_TREND_FOLLOWING", side: "LONG",
+  multiDayTrend: { direction: "LONG", strength: 0.5, availableHorizons: 6 } };
 assert.equal(decide(multidayLong, bullish).allowed, true, "multiday requires aligned directional state and reliable daily trend");
 assert.equal(decide({ ...multidayLong, side: "SHORT" }, bullish).allowed, false,
   "multiday must not trade against the confirmed broad direction");
 assert.equal(decide(multidayLong, stable).allowed, false, "multiday entries are disabled in stable mode");
+const localMultidayLong = { ...multidayLong,
+  symbolLimitReachRegime: { regime: "TREND", observationWindowMinutes: 240 },
+  multiTimeframeComparison: { returns: { "15m": 0.18, "1h": 0.3, "4h": 0.5 } } };
+assert.equal(decide(localMultidayLong, { state: "MIXED", direction: "MIXED" }).allowed, true,
+  "a symbol's aligned daily, hourly and four-hour pump/dump context can qualify multiday without global consensus");
+assert.equal(decide({ ...localMultidayLong, symbolLimitReachRegime: { regime: "RANGE", observationWindowMinutes: 1440 } },
+  { state: "MIXED", direction: "MIXED" }).allowed, false,
+  "multiday must stand down when this symbol itself is stable");
 assert.equal(decide(hourlyLong, { state: "MIXED", direction: "MIXED" }).allowed, false,
-  "mixed or transitioning conditions must wait");
+  "mixed or transitioning conditions without per-symbol confirmation must wait");
 
 const cycleStart = source.indexOf("async function runAdvisorCycle(");
 const cycleEnd = source.indexOf("__name(runAdvisorCycle", cycleStart);
@@ -229,8 +244,10 @@ assert.equal(cycle.split("entryMarketRegimeStrategyDecision(candidate, entryMark
   "candidate eligibility must be checked before per-symbol ranking and again defensively before entry");
 assert.ok(cycle.indexOf("const routeDecision = entryMarketRegimeStrategyDecision(candidate, entryMarketRegime)") < cycle.indexOf("const ranked = eligibleGroup.slice().sort"),
   "regime-ineligible candidates must be removed before the best candidate for a symbol is selected");
-assert.ok(cycle.includes("entryMarketRegime.multidayEligible === true && side === entryMarketRegime.direction"),
-  "a locally aligned daily trend must not convert an hourly setup into a multiday setup without global daily consensus");
+assert.ok(source.includes("localPumpDumpConfirmed"),
+  "multiday admission must require this symbol's daily direction and 1h/4h structure");
+assert.ok(cycle.includes("symbolLimitReachRegime = classifyLimitReachEntryRegime"),
+  "every symbol's local range regime must be measured for all three core strategies");
 assert.ok(cycle.indexOf("const regimeEligibleCandidates") < cycle.indexOf("const actionableTrendStrategies"),
   "the final shared defensive gate must remain before any mode-specific entry handling");
 assert.equal(source.split("assessDirectionalEntryLocation(rows, side, 48)").length - 1, 2,

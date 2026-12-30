@@ -107,6 +107,11 @@ assert.equal(limitReachEmpiricalGate(intradayLong, broadUp).allowed, true);
 
 assert.equal(limitReachEmpiricalGate(baselineLong, mixed).allowed, true);
 assert.equal(limitReachEmpiricalGate(intradayShort, mixed).allowed, true);
+const confirmedSymbolRange = { regime: "RANGE", observationWindowMinutes: 1440 };
+assert.equal(limitReachEmpiricalGate({ ...baselineLong, symbolLimitReachRegime: confirmedSymbolRange }, broadDown).allowed, true,
+  "a confirmed per-symbol range must not be vetoed solely by opposite global breadth");
+assert.equal(limitReachEmpiricalGate({ ...intradayShort, limitReachLocalRegime: confirmedSymbolRange }, broadUp).allowed, true,
+  "a confirmed per-symbol post-impulse range must remain eligible against broad bullish breadth");
 
 const missing = limitReachEmpiricalGate(intradayShort, null);
 assert.equal(missing.allowed, true);

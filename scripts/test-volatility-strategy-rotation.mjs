@@ -37,10 +37,10 @@ assert.equal(resolve(classify([1.8]),activated,now+5*60*1000).active,true,
 const sweep = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
 const primary = [
   "MULTIDAY_TREND_FOLLOWING",
-  "1H_TREND+5M_PULLBACK+RECLAIM"
+  "1H_TREND+5M_PULLBACK+RECLAIM",
+  "LIMIT_REACH_RANGE_REVERSAL"
 ];
 const secondary = [
-  "LIMIT_REACH_RANGE_REVERSAL",
   "5M_TREND_CONTINUATION+BREAKOUT_RETEST"
 ];
 const strategies = [
@@ -63,15 +63,17 @@ assert.equal(normalOrder.at(-1),sweep,
 const volatileOrder=order(primary,secondary,queues,true);
 assert.deepEqual(volatileOrder.slice(0,3),[
   "MULTIDAY_TREND_FOLLOWING",
-  "5M_TREND+1M_PULLBACK+RECLAIM",
-  "1H_TREND+5M_PULLBACK+RECLAIM"
-],"volatile regime follows the explicit multiday, five-minute pullback, then hourly review order");
+  "1H_TREND+5M_PULLBACK+RECLAIM",
+  "LIMIT_REACH_RANGE_REVERSAL"
+],"volatile review keeps the three core strategies available while multiday has the first directional tie-break");
 assert.ok(volatileOrder.includes("LIMIT_REACH_RANGE_REVERSAL"),
-  "Limit Reach remains in the catalog but its candidate generation is separately suspended in volatility");
+  "Limit Reach remains available for symbols whose own classifier still confirms a stable range");
 assert.equal(volatileOrder.at(-1),sweep,
   "multi-market level sweeps are not promoted ahead of the trend strategies in volatile mode");
 
-assert.ok(source.includes("LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY"));
+assert.ok(source.includes("LIMIT_REACH_LOCAL_RANGE_OVERRIDES_GLOBAL_VOLATILITY"));
+assert.ok(source.includes("symbolLimitReachRegime = classifyLimitReachEntryRegime"),
+  "every core symbol gets a local range classification rather than inheriting one broad market label");
 assert.ok(source.includes("measureMarketAtrExpansion(coreScalpData, trendEntrySymbols, now)"));
 assert.ok(!source.includes("limitReachFirst"));
 assert.ok(!source.includes("preferredLimitReach"));
@@ -82,5 +84,9 @@ assert.ok(source.includes("candidate.adaptiveScore ?? candidate.confidence"));
 assert.ok(source.includes("candidateBreadthPriority(candidate, marketBreadth)"));
 assert.ok(source.includes("candidate === preferredExpansion ? 0.015 : 0"),
   "confirmed expansion is only a small tie-break, not a selection override");
+assert.ok(source.includes("SYMBOL_CANDIDATE_QUEUED_AS_QUALITY_FALLBACK"),
+  "the runner-up strategy remains available if the top candidate fails final quality review");
+assert.ok(source.includes("acceptedProposalSymbolsThisCycle"),
+  "only one candidate per symbol may proceed to a proposal/open in a scan cycle");
 
-console.log("PASS: volatility rotation suspends Limit Reach, preserves multiday/hourly trend priority, and keeps sweeps behind higher-priority trend reviews.");
+console.log("PASS: three core strategies remain available; symbol-local regime evidence controls priority, with sweeps demoted.");
