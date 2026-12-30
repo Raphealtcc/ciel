@@ -36578,7 +36578,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
     const candidate = candidates[candidateIndex];
     const candidateSymbol = String(candidate.symbol || "").toUpperCase();
-    if ((liveMode ? openPaperSymbols : usdcOpenPaperSymbols).has(candidateSymbol)) {
+    if (openPaperSymbols.has(candidateSymbol) || usdcOpenPaperSymbols.has(candidateSymbol)) {
       scanDiagnostics.push({ symbol: candidateSymbol, strategy: candidate.strategy, reason: "PAPER_POSITION_ALREADY_OPEN" });
       recordCandidateReview(candidate, "PAPER_DUPLICATE", "PAPER_POSITION_ALREADY_OPEN");
       continue;
@@ -36820,8 +36820,8 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const candidateUsdcOpenRisk = (latestUsdcPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateUsdcStartingBalance), 0);
     const usdcPaperLimits = paperMarginLimits(USDC_PAPER_COLLATERAL, candidateUsdcCash, candidateUsdcStartingBalance, USDC_PAPER_LEVERAGE, candidate.stopPct, candidateUsdcOpenRisk, candidate.strategy);
     const reviewSizingLimits = usdcPaperLimits;
-    if (liveMode && paperTradingEnabled && !sizingLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_UNAVAILABLE", minMarginMon: sizingLimits.minMarginMon, maxMarginMon: sizingLimits.maxMarginMon, minimumStopRiskMon: Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null, tradeRiskLimitPct: sizingLimits.tradeRiskLimitPct, tradeRiskBudgetMon: sizingLimits.tradeRiskBudgetMon, remainingPortfolioRiskMon: sizingLimits.remainingPortfolioRiskMon, availablePaperMarginMon: paperCash });
-    if (!liveMode && paperTradingEnabled && !usdcPaperLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_USDC_SIZE_UNAVAILABLE", collateralUSDC: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, proposedStopRiskUSDC: USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100, availablePaperBalanceUSDC: candidateUsdcCash, tradeRiskBudgetUSDC: usdcPaperLimits.tradeRiskBudgetMon, remainingPortfolioRiskUSDC: usdcPaperLimits.remainingPortfolioRiskMon });
+    if (liveMode && paperTradingEnabled && !sizingLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "LEVERUP_PAPER_SIZE_UNAVAILABLE", minMarginMon: sizingLimits.minMarginMon, maxMarginMon: sizingLimits.maxMarginMon, minimumStopRiskMon: Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null, tradeRiskLimitPct: sizingLimits.tradeRiskLimitPct, tradeRiskBudgetMon: sizingLimits.tradeRiskBudgetMon, remainingPortfolioRiskMon: sizingLimits.remainingPortfolioRiskMon, availablePaperMarginMon: paperCash });
+    if (paperTradingEnabled && !usdcPaperLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "SHARED_USDC_PAPER_SIZE_UNAVAILABLE", collateralUSDC: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, proposedStopRiskUSDC: USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100, availablePaperBalanceUSDC: candidateUsdcCash, tradeRiskBudgetUSDC: usdcPaperLimits.tradeRiskBudgetMon, remainingPortfolioRiskUSDC: usdcPaperLimits.remainingPortfolioRiskMon });
     const deterministicLocalReview = candidate.strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST" || candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM" || candidate.strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION";
     if (!deterministicLocalReview && expensiveReviewChecks >= 10) {
       deferredReviewCandidates.push({ candidate, queuedAtMs: Number(candidate.reviewQueueQueuedAtMs) || now });
@@ -36875,7 +36875,31 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     }
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;
     const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;
-    const paperSizing = { ...sizingLimits, feasible: Boolean(sizingLimits.feasible && Number.isFinite(selectedPaperMargin)), selectedMarginMon: selectedPaperMargin, leverage: sizingLeverage, sameSymbolAlreadyOpen: openPaperSymbols.has(candidate.symbol), availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon, proposedStopRiskMon: Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null };
+    const monUsdConversion = monUsdPrice2 > 0 ? monUsdPrice2 : NaN;
+    const usdcRiskBudgetMon = Number.isFinite(monUsdConversion) ? Number(usdcPaperLimits.riskBudgetMon) / monUsdConversion : 0;
+    const usdcTradeRiskBudgetMon = Number.isFinite(monUsdConversion) ? Number(usdcPaperLimits.tradeRiskBudgetMon) / monUsdConversion : 0;
+    const usdcPortfolioRiskBudgetMon = Number.isFinite(monUsdConversion) ? Number(usdcPaperLimits.portfolioRiskBudgetMon) / monUsdConversion : 0;
+    const usdcAvailableBalanceMon = Number.isFinite(monUsdConversion) ? Number(candidateUsdcCash) / monUsdConversion : 0;
+    const usdcOpenRiskAsMon = Number.isFinite(monUsdConversion) ? Number(candidateUsdcOpenRisk) / monUsdConversion : 0;
+    const sharedPaperMaxMarginMon = Math.min(Number(sizingLimits.maxMarginMon), usdcAvailableBalanceMon);
+    const sharedPaperRiskBudgetMon = Math.min(Number(sizingLimits.riskBudgetMon), usdcRiskBudgetMon);
+    const sharedPaperTradeRiskBudgetMon = Math.min(Number(sizingLimits.tradeRiskBudgetMon), usdcTradeRiskBudgetMon);
+    const sharedPaperPortfolioRiskBudgetMon = Math.min(Number(sizingLimits.portfolioRiskBudgetMon), usdcPortfolioRiskBudgetMon);
+    const sharedPaperOpenRiskMon = Number(sizingLimits.openRiskMon || 0) + usdcOpenRiskAsMon;
+    const paperSizing = { ...sizingLimits,
+      maxMarginMon: sharedPaperMaxMarginMon,
+      riskBudgetMon: sharedPaperRiskBudgetMon,
+      tradeRiskBudgetMon: sharedPaperTradeRiskBudgetMon,
+      portfolioRiskBudgetMon: sharedPaperPortfolioRiskBudgetMon,
+      openRiskMon: sharedPaperOpenRiskMon,
+      feasible: Boolean(sizingLimits.feasible && usdcPaperLimits.feasible && Number.isFinite(selectedPaperMargin) && Number.isFinite(monUsdConversion)),
+      selectedMarginMon: selectedPaperMargin,
+      leverage: sizingLeverage,
+      sameSymbolAlreadyOpen: openPaperSymbols.has(candidate.symbol) || usdcOpenPaperSymbols.has(candidate.symbol),
+      availableBalanceMon: Math.min(Number(sizingLimits.availableBalanceMon), usdcAvailableBalanceMon),
+      startingBalanceMon: Math.min(Number(sizingLimits.startingBalanceMon), Number(candidateUsdcStartingBalance) / monUsdConversion),
+      proposedStopRiskMon: Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null
+    };
     const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });
     if (candidate.reversalRequestId && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source === "LIVE") {
       const sent = leverUpPlan?.coordination?.submitted === true || ["SUBMITTED", "EXECUTED", "RECONCILED", "PENDING", "UNCERTAIN"].includes(String(leverUpPlan?.coordination?.status || "").toUpperCase());
