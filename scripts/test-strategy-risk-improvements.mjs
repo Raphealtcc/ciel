@@ -107,5 +107,45 @@ const multidayAgainst = researchGate({
   strategy: "MULTIDAY_TREND_FOLLOWING", side: "LONG"
 }, { premiumBps: 0, orderFlow: freshAgainstFlow });
 assert.ok(multidayAgainst.vetoes.includes("TREND_ENTRY_FRESH_TRADE_FLOW_OPPOSES_ENTRY"));
+const wideSpreadHourly = researchGate({
+  strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
+  chartEvidence: { volumeRatio: 1.5 }
+}, { spreadBps: 1.0, orderFlow: cleanFlow });
+assert.ok(wideSpreadHourly.vetoes.includes("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS"));
+const wideSpreadRange = researchGate({
+  strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG"
+}, { spreadBps: 0.8, orderFlow: cleanFlow });
+assert.ok(wideSpreadRange.vetoes.includes("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS"));
+const tightSpreadRange = researchGate({
+  strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG"
+}, { spreadBps: 0.7, orderFlow: missingFlow });
+assert.equal(tightSpreadRange.allowed, true,
+  "missing orderflow must not block a fresh locally confirmed range edge when execution spread is acceptable");
 
-console.log("PASS: empirically supported stale-flow, relative-volume, opposing-flow and premium safeguards.");
+const priorityStart = source.indexOf("function adaptiveStrategyPriority(");
+const priorityEnd = source.indexOf("\\n__name(adaptiveStrategyPriority,", priorityStart);
+assert.ok(priorityStart >= 0 && priorityEnd > priorityStart, "adaptive strategy priority helper must remain present");
+const strategyPriority = new Function(source.slice(priorityStart, priorityEnd) +
+  "; return adaptiveStrategyPriority;")();
+const localStableCandidate = {
+  symbolLimitReachRegime: { regime: "RANGE", observationWindowMinutes: 1440 },
+  multiDayTrend: { direction: "LONG", strength: 0.5, availableHorizons: 6 },
+  multiTimeframeComparison: { returns: { "15m": 0.1, "1h": 0.2, "4h": 0.3 } },
+  side: "LONG"
+};
+assert.equal(strategyPriority({ ...localStableCandidate, strategy: "LIMIT_REACH_RANGE_REVERSAL" }), 0.06);
+assert.equal(strategyPriority({ ...localStableCandidate, strategy: "1H_TREND+5M_PULLBACK+RECLAIM" }), 0.06);
+assert.equal(strategyPriority({ ...localStableCandidate, strategy: "MULTIDAY_TREND_FOLLOWING" }), -0.06);
+const localPumpCandidate = {
+  multiDayTrend: { direction: "LONG", strength: 0.5, availableHorizons: 6 },
+  multiTimeframeComparison: { returns: { "15m": 0.2, "1h": 0.3, "4h": 0.5 } },
+  side: "LONG"
+};
+assert.equal(strategyPriority({ ...localPumpCandidate, strategy: "MULTIDAY_TREND_FOLLOWING" }), 0.08);
+assert.equal(strategyPriority({ ...localPumpCandidate, strategy: "1H_TREND+5M_PULLBACK+RECLAIM" }), 0.04);
+assert.equal(strategyPriority({ ...localPumpCandidate, strategy: "LIMIT_REACH_RANGE_REVERSAL" }), -0.06);
+assert.equal(strategyPriority({ strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG" }), 0,
+  "without stable or directional evidence there is no static strategy advantage");
+
+console.log("PASS: empirically supported stale-flow, relative-volume, opposing-flow, spread and premium safeguards.");
+console.log("PASS: strategy opportunity is balanced by per-symbol stable versus directional regime evidence.");
