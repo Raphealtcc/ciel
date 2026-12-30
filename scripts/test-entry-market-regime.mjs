@@ -5,14 +5,106 @@ const source = await readFile(new URL("../production/ciel2.worker.js", import.me
 function extractFunction(name) {
   const start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `Missing function: ${name}`);
-  const end = source.indexOf(`\n__name(${name},`, start);
-  assert.notEqual(end, -1, `Missing end marker: ${name}`);
+  let end = source.indexOf(`\n__name(${name},`, start);
+  if (end < 0) {
+    const nextFunction = source.indexOf("\nfunction ", start + 1);
+    const nextAsyncFunction = source.indexOf("\nasync function ", start + 1);
+    const nextExportFunction = source.indexOf("\nexport function ", start + 1);
+    const nextExportAsyncFunction = source.indexOf("\nexport async function ", start + 1);
+    const nextExportBlock = source.indexOf("\nexport {", start + 1);
+    const candidates = [nextFunction, nextAsyncFunction, nextExportFunction, nextExportAsyncFunction, nextExportBlock].filter((value) => value > start);
+    end = candidates.length ? Math.min(...candidates) : source.length;
+  }
   return source.slice(start, end);
 }
 const classify = new Function(extractFunction("classifyEntryMarketRegime") + "; return classifyEntryMarketRegime;")();
 const decide = new Function(extractFunction("entryMarketRegimeStrategyDecision") + "; return entryMarketRegimeStrategyDecision;")();
 const rejectionWindow = new Function(extractFunction("limitReachRejectionWindow") + "; return limitReachRejectionWindow;")();
 const assessEntryLocation = new Function(extractFunction("assessDirectionalEntryLocation") + "; return assessDirectionalEntryLocation;")();
+
+const hourlyAnalyzerSource = extractFunction("analyzeHourlyTrendPullback");
+const multiDayAnalyzerSource = extractFunction("analyzeMultiDayTrendPullback");
+assert.ok(!hourlyAnalyzerSource.includes("if (!entryLocation.allowed)"),
+  "a valid 1H/5m pullback-reclaim must not be rejected solely because price is near the prior four-hour range extreme");
+assert.ok(!multiDayAnalyzerSource.includes("if (!entryLocation.allowed)"),
+  "a valid multiday pullback-reclaim or breakout must not be rejected solely by the generic four-hour range-location veto");
+assert.ok(multiDayAnalyzerSource.includes("!hourlyUp&&hFast>hPrior&&hLast>hFast"),
+  "multiday may admit an early rising hourly recovery before EMA9 crosses EMA21 when higher-timeframe returns align");
+assert.ok(multiDayAnalyzerSource.includes("hourlyUp||upwardTransition"),
+  "the multiday hourly-alignment gate must recognize the explicitly confirmed early recovery");
+
+const earlyHourlyRecovery = decide({
+  symbol: "HYPE", side: "LONG", strategy: "1H_TREND+5M_PULLBACK+RECLAIM",
+  multiTimeframeComparison: { returns: { "15m": 0.15, "1h": 0.4, "4h": 0.8 } },
+  chartEvidence: { hourlyEma9: 99.8, hourlyEma21: 100, hourlyPriorEma9: 99.5,
+    hourlyReturn6hPct: 0.9, reclaimConfirmed: true, reclaimType: "EMA9_RECOVERY" }
+}, { state: "MIXED", direction: "MIXED", multidayEligible: false });
+assert.equal(earlyHourlyRecovery.allowed, true,
+  "the route gate must honour the hourly analyzer's confirmed rising-EMA9 early recovery when 15m/1h/4h direction agrees");
+
+const suspendedLimitReach = decide({
+  symbol: "ETH", side: "LONG", strategy: "LIMIT_REACH_RANGE_REVERSAL",
+  edgeRejectionConfirmed: true, rangePositionEntryConfirmed: true,
+  symbolLimitReachRegime: { regime: "RANGE", observationWindowMinutes: 240 }
+}, { state: "STABLE", direction: "MIXED", multidayEligible: false });
+assert.equal(suspendedLimitReach.allowed, false);
+assert.equal(suspendedLimitReach.reason, "LIMIT_REACH_SUSPENDED_BY_USER");
+assert.ok(source.includes('const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);'),
+  "only Multiday and 1H+5m remain in the actionable trend rotation");
+assert.ok(source.includes('reason: "LIMIT_REACH_SUSPENDED_BY_USER"'),
+  "the scanner must record the explicit user suspension");
+assert.ok(source.includes('var USDC_PAPER_STARTING_BALANCE = 20;'));
+assert.ok(source.includes('var USDC_PAPER_COLLATERAL = 5;'));
+assert.ok(source.includes('var USDC_PAPER_LEVERAGE = 20;'));
+assert.ok(source.includes('"VIRTUAL", "MON"'),
+  "MON must be included in the paper symbol allowlist without changing the USDC sizing constants");
+
+const selectLivePositionAction = new Function(extractFunction("selectLeverUpPositionAction") + "; return selectLeverUpPositionAction;")();
+const aiCloseWithoutEvidence = selectLivePositionAction({
+  fixedAction: { action: "HOLD" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "CLOSE", confidence: 99 }, aiCloseEligible: false,
+  positionSide: "LONG"
+});
+assert.equal(aiCloseWithoutEvidence.action, "HOLD",
+  "live AI must not close a losing position without the same adverse-evidence gate used by paper");
+const aiCloseWithEvidence = selectLivePositionAction({
+  fixedAction: { action: "HOLD" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "CLOSE", confidence: 99 }, aiCloseEligible: true,
+  positionSide: "LONG"
+});
+assert.equal(aiCloseWithEvidence.action, "MARKET_CLOSE");
+const aiCloseDuringVenueHold = selectLivePositionAction({
+  fixedAction: { action: "WAIT", reason: "MINIMUM_HOLD_NOT_REACHED" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "CLOSE", confidence: 99 }, aiCloseEligible: true,
+  positionSide: "LONG"
+});
+assert.equal(aiCloseDuringVenueHold.action, "WAIT");
+assert.equal(aiCloseDuringVenueHold.aiClosePending, true,
+  "the venue's earliest-close constraint must remain binding");
+const aiReverseWithEvidence = selectLivePositionAction({
+  fixedAction: { action: "HOLD" }, adaptive: { action: "HOLD" },
+  aiReview: { status: "REVIEWED", action: "REVERSE", confidence: 99, reversalConfirmed: true },
+  aiCloseEligible: true, positionSide: "SHORT"
+});
+assert.equal(aiReverseWithEvidence.action, "MARKET_CLOSE");
+assert.equal(aiReverseWithEvidence.reverseSide, "LONG");
+
+const liveManagerSource = extractFunction("runLeverUpPositionManager");
+const paperManagerSource = extractFunction("managePaperTrades");
+const sharedLiveExitSource = extractFunction("evaluateAdaptiveLeverUpExit");
+assert.ok(liveManagerSource.includes('liveTrailProfile === "STRUCTURE" ? 24 : 16'));
+assert.ok(liveManagerSource.includes('liveTrailProfile === "STRUCTURE" ? 180e3 : 45e3'));
+assert.ok(liveManagerSource.includes("aiCloseEligible"));
+assert.ok(liveManagerSource.includes("GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85"));
+assert.ok(liveManagerSource.includes("const maxHoldAdverseClose = false"),
+  "live max-hold expiry should trigger an adverse review, not an automatic close");
+assert.ok(paperManagerSource.includes("evaluateAdaptiveMarketPosition2"));
+assert.ok(sharedLiveExitSource.includes("evaluateAdaptiveMarketPosition("),
+  "live adaptive exits must continue to wrap the same adaptive position manager used by paper");
+assert.ok(!source.includes("negativeProfitTrailReversalConfirmed"));
+assert.ok(!source.includes("severeGivebackTrailReversalConfirmed"));
+
+
 const localStart = source.indexOf("function classifyLimitReachEntryRegime(");
 const localEnd = source.indexOf("\nfunction analyzeLimitReach(", localStart);
 assert.ok(localStart >= 0 && localEnd > localStart, "Limit Reach local range classifier must remain present");
@@ -22,11 +114,11 @@ const locationBars = Array.from({ length: 49 }, (_, i) => ({
   c: i === 48 ? 99 : 95
 }));
 const longAtTop = assessEntryLocation(locationBars, "LONG", 48);
-assert.equal(longAtTop.allowed, false, "long entries at the upper 20% of the prior four-hour range must be blocked");
+assert.equal(longAtTop.allowed, false, "the range-location diagnostic must flag a long entry near the upper 20% of the prior four-hour range");
 assert.equal(longAtTop.reason, "DIRECTIONAL_LONG_TOO_CLOSE_TO_INTRADAY_RANGE_HIGH");
 assert.equal(longAtTop.position, 0.9);
 const shortAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "SHORT", 48);
-assert.equal(shortAtBottom.allowed, false, "short entries at the lower 20% of the prior four-hour range must be blocked");
+assert.equal(shortAtBottom.allowed, false, "the range-location diagnostic must flag a short entry near the lower 20% of the prior four-hour range");
 const longAtBottom = assessEntryLocation(locationBars.map((bar, i) => ({ ...bar, c: i === 48 ? 91 : 95 })), "LONG", 48);
 assert.equal(longAtBottom.allowed, true, "long entries near the lower range edge remain eligible");
 const shortAtTop = assessEntryLocation(locationBars, "SHORT", 48);
@@ -177,18 +269,11 @@ const limitReach = {
   rejectionValidationStatus: "CONFIRMED", rangePositionEntryConfirmed: true,
   limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 1440, rangeType: "POST_IMPULSE_CONSOLIDATION" }
 };
-assert.equal(decide(limitReach, stable).allowed, true, "qualified Limit Reach is actionable in a per-symbol stable range");
-assert.equal(decide(limitReach, bullish).allowed, true, "a different market-wide regime must not override this symbol's confirmed local range");
-assert.equal(decide(limitReach, { state: "MIXED", direction: "MIXED" }).allowed, true,
-  "a mixed global regime must not suppress a locally confirmed range entry");
-assert.equal(decide({ ...limitReach, edgeRejectionConfirmed: false }, bullish).allowed, false,
-  "Limit Reach still needs its fresh edge rejection");
-assert.equal(decide({ ...limitReach, rangePositionEntryConfirmed: false }, bullish).allowed, false,
-  "Limit Reach still needs a confirmed entry position at the range edge");
-assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "TRANSITION", observationWindowMinutes: 240 } }, bullish).allowed, false,
-  "Limit Reach still needs a confirmed per-symbol stable range");
-assert.equal(decide({ ...limitReach, limitReachLocalRegime: { regime: "RANGE", observationWindowMinutes: 90 } }, bullish).allowed, false,
-  "a short pause cannot qualify as a four-hour local range");
+for (const marketContext of [stable, bullish, { state: "MIXED", direction: "MIXED" }]) {
+  const suspended = decide(limitReach, marketContext);
+  assert.equal(suspended.allowed, false, "Limit Reach must remain suspended regardless of global or local regime");
+  assert.equal(suspended.reason, "LIMIT_REACH_SUSPENDED_BY_USER");
+}
 
 const oneMinuteWindow = rejectionWindow(true, 5 * 60_000);
 assert.equal(oneMinuteWindow.lookbackBars, 6, "1m Limit Reach confirmation must cover one five-minute scan interval plus margin");

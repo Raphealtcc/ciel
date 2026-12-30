@@ -3,16 +3,16 @@ import { readFile } from "node:fs/promises";
 const source=await readFile("production/ciel2.worker.js","utf8");
 assert.ok(source.includes('reason: "EXPANDED_10_SHADOW_ONLY"'));
 assert.ok(!source.includes("candidates.push(monLimitReach)"));
-assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"];'),
-  "normal strategy rotation keeps multiday and hourly trend strategies in its primary cycle");
-assert.ok(source.includes('"MULTIDAY_TREND_FOLLOWING",\n    "1H_TREND+5M_PULLBACK+RECLAIM",\n    "LIMIT_REACH_RANGE_REVERSAL"'),
-  "volatile review keeps all three core strategies and gives multiday directional setups the first tie-break");
+assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];'),
+  "primary strategy rotation contains only Multiday and 1H+5m while Limit Reach is suspended");
+assert.ok(source.includes('"MULTIDAY_TREND_FOLLOWING",\n    "1H_TREND+5M_PULLBACK+RECLAIM"'),
+  "volatile review retains the two active trend strategies and gives multiday directional setups the first tie-break");
 assert.ok(source.includes("BROAD_15M_CONFLICT_REQUIRES_ADDITIONAL_EVIDENCE"));
 assert.ok(source.includes("lastManagementReviewAtMs"));
 assert.ok(source.includes("lastManagementReview: t.lastManagementReview || null"));
 assert.ok(source.includes("SYMBOL_CANDIDATE_QUEUED_AS_QUALITY_FALLBACK"));
 assert.ok(source.includes("acceptedProposalSymbolsThisCycle"));
-assert.ok(source.includes("LIMIT_REACH_GLOBAL_VOLATILITY_ADVISORY_ONLY"));
+assert.ok(source.includes("LIMIT_REACH_SUSPENDED_BY_USER"));
 assert.ok(source.includes("function strategyResearchEntryGate"));
 
 console.log("PASS: core strategy balance, research-quality vetoes, one-symbol fallback review, and existing risk telemetry are active.");
@@ -68,7 +68,8 @@ const hourlyLowVolume = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.1 }
 }, { orderFlow: cleanFlow });
-assert.ok(hourlyLowVolume.vetoes.includes("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2"));
+assert.equal(hourlyLowVolume.allowed, true, "the research gate must not duplicate the hourly analyzer’s adaptive touch-volume confirmation");
+assert.ok(!hourlyLowVolume.vetoes.includes("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2"));
 const hourlyClean = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.5 }

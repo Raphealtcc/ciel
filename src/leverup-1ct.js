@@ -12,6 +12,11 @@ export const LEVERUP_1CT = Object.freeze({
   zeroAddress: "0x0000000000000000000000000000000000000000",
 });
 
+function minimumExecutionLeverageForSymbol(symbol) {
+  const normalized = String(symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+  return normalized === "MON" ? 25 : 50;
+}
+
 export const OneClickAction = Object.freeze({
   MARKET_OPEN: 0,
   MARKET_CLOSE: 1,
@@ -188,12 +193,14 @@ export function assertLiveExecutionAllowed({
   if (!requiredPermission) throw new Error("LEVERUP_ACTION_NOT_ALLOWED_BY_CIEL");
   if (agentAuthorization[requiredPermission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   // Exits remain available even if entry data is stale. Only new market opens
-  // require a fresh, passing 50x+ preflight.
+  // require a fresh, passing market-specific leverage preflight.
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true) throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
-    if (Number(preflight.requestedLeverage) < 50 || Number(preflight.marketMaxLeverage) < 50 ||
-        Number(preflight.maxLeverageForNotional) < 50) {
-      throw new Error("LEVERUP_MINIMUM_50X_NOT_MET");
+    const preflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+    const requiredLeverage = minimumExecutionLeverageForSymbol(preflightSymbol);
+    if (Number(preflight.requestedLeverage) < requiredLeverage || Number(preflight.marketMaxLeverage) < requiredLeverage ||
+        Number(preflight.maxLeverageForNotional) < requiredLeverage) {
+      throw new Error("LEVERUP_MARKET_MINIMUM_" + requiredLeverage + "X_NOT_MET");
     }
     if (!preflight.pairBase || preflight.status !== "AVAILABLE") throw new Error("LEVERUP_PREFLIGHT_MARKET_INVALID");
     const checkedAt = Number(preflight.checkedAt);
@@ -219,7 +226,9 @@ export async function signIntentDryRun({
   if (!permission || agentAuthorization[permission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true || preflight.status !== "AVAILABLE") throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
-    if (Number(preflight.requestedLeverage) < 50 || Number(preflight.marketMaxLeverage) < 50 || Number(preflight.maxLeverageForNotional) < 50) throw new Error("LEVERUP_MINIMUM_50X_NOT_MET");
+    const preflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
+    const requiredLeverage = minimumExecutionLeverageForSymbol(preflightSymbol);
+    if (Number(preflight.requestedLeverage) < requiredLeverage || Number(preflight.marketMaxLeverage) < requiredLeverage || Number(preflight.maxLeverageForNotional) < requiredLeverage) throw new Error("LEVERUP_MARKET_MINIMUM_" + requiredLeverage + "X_NOT_MET");
     const checkedAt = Number(preflight.checkedAt);
     if (!Number.isFinite(checkedAt) || checkedAt > now + 5_000 || now - checkedAt > maxPreflightAgeMs) throw new Error("LEVERUP_PREFLIGHT_STALE");
   }
