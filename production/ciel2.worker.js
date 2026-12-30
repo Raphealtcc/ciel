@@ -30017,7 +30017,7 @@ async function prepareLeverUpAdvisorPlan({
     if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
     const plan = {
       ...builtPlan,
-      preflight: { ...builtPlan.preflight, monUsdPrice: monUsdPrice2, marginCeilingUsd: monTradeCeilingUsd },
+      preflight: { ...builtPlan.preflight, pair: candidateSymbol, monUsdPrice: monUsdPrice2, marginCeilingUsd: monTradeCeilingUsd },
       marginCeilingUsd: candidateSymbol === "MON" ? monTradeCeilingUsd : null,
       entryBudgetMon,
       paperRiskMarginCeilingMon,
