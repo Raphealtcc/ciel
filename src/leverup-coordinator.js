@@ -1447,7 +1447,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       const rangeExit = liveTrailProfile !== "STRUCTURE" && !fixedStopTriggered && rangeConflict && movePct <= -0.05;
       if (rangeExit) adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: "SHARED_RANGE_REJECTION_EXIT", rangeConflict };
       if (typeof dependencies.evaluateBroadMarketPositionBias === "function") {
-        broadBias = dependencies.evaluateBroadMarketPositionBias({ side: position.isLong ? "LONG" : "SHORT", symbol: positionSymbol, entryPrice, currentPrice, adaptive, context: marketBreadthContext, now });
+        broadBias = dependencies.evaluateBroadMarketPositionBias({ side: position.isLong ? "LONG" : "SHORT", symbol: positionSymbol, entryPrice, currentPrice, adaptive: { ...adaptive, trailProfile: liveTrailProfile }, context: marketBreadthContext, now });
         if (broadBias?.action === "CLOSE") adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: broadBias.reason || "BROAD_MARKET_CONFIRMED_REVERSAL_EXIT", broadMarketBias: broadBias };
         else if (broadBias?.action === "HOLD" && adaptive.action === "MARKET_CLOSE") adaptive = { ...adaptive, action: "HOLD", reason: broadBias.reason || "BROAD_MARKET_HOLD_VETO", broadMarketBias: broadBias };
       }
@@ -1489,7 +1489,7 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     const signedTrendPct = Number(adaptive.trendPct || 0) * direction;
     const signedMomentumPct = Number(adaptive.momentumPct || 0) * direction;
     const adaptiveAgainst = liveTrailProfile === "STRUCTURE"
-      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.state?.adverseStreak || adaptive.state?.history?.length || 0) >= 4 && signedTrendPct < 0 && signedMomentumPct < 0
+      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.adverseStreak ?? adaptive.state?.adverseStreak ?? 0) >= 4 && signedTrendPct < 0 && signedMomentumPct < 0
       : Number(adaptive.closeScore || 0) >= 2 && Number(adaptive.adverseStreak || 0) >= 2 && signedTrendPct < 0 && signedMomentumPct < 0;
     const holdExpired = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true && movePct < 0 && Number(adaptive.closeScore || 0) >= 3 && signedTrendPct < 0;
     const aiCloseEligible = !deterministicExitAlreadyTriggered && adaptive.action !== "MARKET_CLOSE" && broadBias?.action !== "HOLD" &&
