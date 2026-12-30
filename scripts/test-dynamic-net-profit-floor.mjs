@@ -36,6 +36,10 @@ const severeGiveback = context.evaluate({
   targetPrice: 98,
   state: {
     peakFavourablePct: 0.8512072816147631,
+    dynamicNetProfitProtectionArmed: true,
+    dynamicNetProfitPeakPct: 0.7912072816147631,
+    dynamicNetProfitFloorPct: 0.23736218448442892,
+    dynamicNetProfitStopPrice: 99.6,
     lowWaterPrice: 99.14879271838524,
     highWaterPrice: 100,
     history: [100.10,100.12,100.14,100.16,100.18,100.22,100.25,100.17].map((price,i)=>({
