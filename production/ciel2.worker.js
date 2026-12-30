@@ -14005,7 +14005,7 @@ function strategyResearchEntryGate(candidate = {}, market = {}) {
   }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     if (flowStatus === "STALE") vetoes.push("HOURLY_TREND_ORDER_FLOW_STALE");
-    if (volumeRatio !== null && volumeRatio < 1.2) vetoes.push("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2");
+    // analyzeHourlyTrendPullback already enforces an adaptive baseline/touch-volume reclaim gate; avoid a second, conflicting 1.2x-average veto.
   }
   if (strategy === "MULTIDAY_TREND_FOLLOWING" && premiumBps !== null && Math.abs(premiumBps) >= 8) {
     vetoes.push("MULTIDAY_EXTREME_MARK_PREMIUM");
@@ -29848,6 +29848,7 @@ async function prepareLeverUpAdvisorPlan({
     ...extra
   }), "result");
   if (!candidate?.symbol) return result("BLOCKED", "CIEL candidate symbol is missing.");
+  if (String(candidate?.strategy || "").toUpperCase().includes("LIMIT_REACH")) return result("BLOCKED_STRATEGY_SUSPENDED", "LIMIT_REACH_SUSPENDED_BY_USER");
   if (!isTemporaryMarketAllowed(candidate.symbol)) return result("BLOCKED_TEMPORARY_MARKET_UNIVERSE", "All configured 50x+ markets are eligible for new LeverUp entries; ZEC and below-50x markets are excluded.");
   if (candidate?.confidence != null && !isRecommendationScoreEligible(Number(candidate.confidence) * 100)) {
     return result(
@@ -31409,7 +31410,8 @@ function choosePaperMargin(aiMarginMon, limits) {
 __name(choosePaperMargin, "choosePaperMargin");
 __name2(choosePaperMargin, "choosePaperMargin");
 async function openPaperTrade(storage, params) {
-  if (!["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(String(params?.symbol || "").trim().toUpperCase())) return { opened: false, reason: "Market is outside the configured 50x+ trading universe. Unsupported symbol." };
+  if (String(params?.strategy || "").toUpperCase().includes("LIMIT_REACH")) return { opened: false, reason: "LIMIT_REACH_SUSPENDED_BY_USER" };
+  if (!["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"].includes(String(params?.symbol || "").trim().toUpperCase())) return { opened: false, reason: "Market is outside the configured USDC paper trading universe. Unsupported symbol." };
   if (!storage) return { opened: false, reason: "Durable Object paper storage is unavailable." };
   const side = String(params?.side || "").trim().toUpperCase();
   if (side !== "LONG" && side !== "SHORT") return { opened: false, reason: "INVALID_TRADE_SIDE: expected LONG or SHORT; entry rejected." };
@@ -31441,7 +31443,7 @@ async function openPaperTrade(storage, params) {
   const now = Number(params.now) || Date.now();
   const symbol = String(params.symbol || "").toUpperCase();
   const maxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]);
-  if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };
+  if (!Number.isFinite(maxLeverage) || maxLeverage < USDC_PAPER_LEVERAGE) return { opened: false, reason: "Market maximum leverage is below the unchanged USDC paper leverage." };
   const selectedLeverage = USDC_PAPER_LEVERAGE;
   if (!(selectedLeverage > 0 && selectedLeverage <= maxLeverage)) return { opened: false, reason: "Requested paper leverage exceeds the verified market maximum." };
   let result = null;
@@ -33971,8 +33973,9 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     }
   }
   if (fourHourDirection && fourHourDirection !== side) return reject("HOURLY_PULLBACK_4H_DIRECTION_CONFLICT", { side, fourHourDirection });
+  // Keep range position as diagnostic context; the validated pullback/reclaim or
+  // volume-confirmed breakout below is the actual entry-location gate.
   const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
-  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes = rows.map((x) => x.c), f9 = ema2(closes.slice(-80), 9), f21 = ema2(closes.slice(-80), 21);
   if (f9.length < 2 || f21.length !== f9.length) return reject("HOURLY_PULLBACK_5M_EMA_UNAVAILABLE");
   const fast5 = f9.at(-1), priorFast5 = f9.at(-2), slow5 = f21.at(-1);
@@ -34023,7 +34026,7 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     cci: null,
     stochRsi: null,
     rangePositionPct: null,
-    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType, entryRangePosition: entryLocation.position, entryRangeHigh: entryLocation.rangeHigh, entryRangeLow: entryLocation.rangeLow, entryRangeLookbackBars: entryLocation.lookbackBars },
+    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyPriorEma9: priorHFast, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType, entryRangePosition: entryLocation.position, entryRangeHigh: entryLocation.rangeHigh, entryRangeLow: entryLocation.rangeLow, entryRangeLookbackBars: entryLocation.lookbackBars },
     reason: earlyReclaim ? "A confirmed 1h trend and six-hour move align with a closed 5m EMA9 pullback, a strong recovery candle above/below EMA9, and elevated relative volume. It need not clear the previous candle's entire high/low." : "A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh previous-candle break and volume confirmation."
   };
 }
@@ -35618,16 +35621,17 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
       ? r1h !== null && r4h !== null && r1h <= -0.12 && r4h <= -0.22 && (r15 === null || r15 <= 0.25)
       : false;
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") {
-    const freshEdge = candidate?.edgeRejectionConfirmed === true && candidate?.rangePositionEntryConfirmed === true &&
-      (!candidate?.rejectionValidationStatus || String(candidate.rejectionValidationStatus).toUpperCase() === "CONFIRMED");
-    return localRange && freshEdge
-      ? { allowed: true, reason: "PER_SYMBOL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
-      : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_STABLE_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
+    return { allowed: false, reason: "LIMIT_REACH_SUSPENDED_BY_USER" };
   }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     const evidence = candidate?.chartEvidence || {};
-    const hourlyAligned = side === "LONG" ? Number(evidence.hourlyEma9) > Number(evidence.hourlyEma21)
-      : side === "SHORT" ? Number(evidence.hourlyEma9) < Number(evidence.hourlyEma21) : false;
+    const hourlyRecovery = side === "LONG"
+      ? finite(evidence.hourlyPriorEma9) !== null && Number(evidence.hourlyEma9) > Number(evidence.hourlyPriorEma9) && Number(evidence.hourlyReturn6hPct) >= 0.75
+      : side === "SHORT"
+        ? finite(evidence.hourlyPriorEma9) !== null && Number(evidence.hourlyEma9) < Number(evidence.hourlyPriorEma9) && Number(evidence.hourlyReturn6hPct) <= -0.75
+        : false;
+    const hourlyAligned = side === "LONG" ? Number(evidence.hourlyEma9) > Number(evidence.hourlyEma21) || hourlyRecovery
+      : side === "SHORT" ? Number(evidence.hourlyEma9) < Number(evidence.hourlyEma21) || hourlyRecovery : false;
     const reclaimConfirmed = ["PREVIOUS_CANDLE_BREAK", "EMA9_RECOVERY"].includes(String(evidence.reclaimType || "").toUpperCase());
     const globalAligned = (state === "BULLISH" || state === "BEARISH") && side === direction;
     const perSymbolRegimeConfirmed = localRange || localDirectional;
@@ -35675,17 +35679,21 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   const return15mPct=Number(returns["15m"]),return1hPct=Number(returns["1h"]),return4hPct=Number(returns["4h"]);
   const hourlyUp=hFast>hSlow&&hFast>hPrior&&hLast>hFast;
   const hourlyDown=hFast<hSlow&&hFast<hPrior&&hLast<hFast;
-  const upwardTransition=hourlyUp&&Number.isFinite(return1hPct)&&return1hPct>=0.10&&Number.isFinite(return4hPct)&&return4hPct>=0.15&&Number.isFinite(return15mPct)&&return15mPct>=-0.08;
-  const downwardTransition=hourlyDown&&Number.isFinite(return1hPct)&&return1hPct<=-0.10&&Number.isFinite(return4hPct)&&return4hPct<=-0.15&&Number.isFinite(return15mPct)&&return15mPct<=0.08;
+  // Permit an early 1H recovery/failure before EMA9/EMA21 cross, but only when
+  // EMA9 is already turning, price has reclaimed/lost EMA9, and 15m/1h/4h returns agree.
+  const upwardTransition=!hourlyUp&&hFast>hPrior&&hLast>hFast&&Number.isFinite(return1hPct)&&return1hPct>=0.10&&Number.isFinite(return4hPct)&&return4hPct>=0.15&&Number.isFinite(return15mPct)&&return15mPct>=-0.08;
+  const downwardTransition=!hourlyDown&&hFast<hPrior&&hLast<hFast&&Number.isFinite(return1hPct)&&return1hPct<=-0.10&&Number.isFinite(return4hPct)&&return4hPct<=-0.15&&Number.isFinite(return15mPct)&&return15mPct<=0.08;
   const macroDirection=["LONG","SHORT"].includes(macroTrend.direction)?macroTrend.direction:"MIXED";
   let side=macroDirection,trendTransitionConfirmed=false;
   if(upwardTransition&&(macroDirection!=="LONG"||macroTrend.strength<0.3)){side="LONG";trendTransitionConfirmed=true;}
   else if(downwardTransition&&(macroDirection!=="SHORT"||macroTrend.strength<0.3)){side="SHORT";trendTransitionConfirmed=true;}
   if(side==="MIXED")return reject("MULTIDAY_DIRECTION_NOT_ESTABLISHED",{macroDirection,score:macroTrend.score,upwardTransition,downwardTransition,return15mPct,return1hPct,return4hPct});
-  const hourlyAligned=side==="LONG"?hourlyUp:hourlyDown;
+  if(side==="LONG"&&upwardTransition&&!hourlyUp||side==="SHORT"&&downwardTransition&&!hourlyDown)trendTransitionConfirmed=true;
+  const hourlyAligned=side==="LONG"?(hourlyUp||upwardTransition):(hourlyDown||downwardTransition);
   if(!hourlyAligned)return reject("MULTIDAY_1H_STRUCTURE_NOT_ALIGNED",{side,macroDirection,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,return15mPct,return1hPct,return4hPct,upwardTransition,downwardTransition});
+  // Keep range position as diagnostic context; the validated pullback/reclaim or
+  // volume-confirmed breakout below is the actual entry-location gate.
   const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
-  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes=rows.map(x=>x.c),fast5=ema(closes.slice(-80),9),slow5=ema(closes.slice(-80),21);
   const tr=rows.slice(-15).map((bar,i)=>{const prior=rows[Math.max(0,rows.length-15+i-1)].c;return Math.max(bar.h-bar.l,Math.abs(bar.h-prior),Math.abs(bar.l-prior));});
   const atr=tr.reduce((x,y)=>x+y,0)/tr.length;
@@ -35985,34 +35993,9 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         symbolLimitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now);
         if (limitReachHistorySymbols.includes(sym)) {
           const limitReachRegime = symbolLimitReachRegime;
-          const limitReach = limitReachRegime.regime !== "RANGE"
-            ? null
-            : analyzeLimitReach(sym, limitReachHistoricalCandles.get(sym) || candles.five, now, scanDiagnostics, candles.one, prices[sym], lastTickAt);
-          if (limitReachVolatilityMode.active && limitReachRegime.regime === "RANGE") scanDiagnostics.push({
-            symbol: sym,
-            strategy: "LIMIT_REACH_RANGE_REVERSAL",
-            reason: "LIMIT_REACH_LOCAL_RANGE_OVERRIDES_GLOBAL_VOLATILITY",
-            medianAtrExpansionRatio: limitReachVolatilityMode.medianAtrExpansionRatio
-          });
-          else if (limitReachRegime.regime !== "RANGE") scanDiagnostics.push({
-            symbol: sym,
-            strategy: "LIMIT_REACH_RANGE_REVERSAL",
-            reason: "LIMIT_REACH_SUSPENDED_NON_RANGE_REGIME",
-            marketRegime: limitReachRegime.regime,
-            regimeReason: limitReachRegime.reason,
-            timeframe: limitReachRegime.timeframe || null,
-            efficiency: limitReachRegime.efficiency ?? null,
-            emaGapPct: limitReachRegime.emaGapPct ?? null,
-            return15mPct: limitReachRegime.r15 ?? null,
-            return60mPct: limitReachRegime.r60 ?? null,
-            highTouches: limitReachRegime.highTouches ?? 0,
-            lowTouches: limitReachRegime.lowTouches ?? 0,
-            dailyWidthPct: limitReachRegime.dailyWidthPct ?? null,
-            dailyEfficiency: limitReachRegime.dailyEfficiency ?? null,
-            dailyHighTouches: limitReachRegime.dailyHighTouches ?? 0,
-            dailyLowTouches: limitReachRegime.dailyLowTouches ?? 0,
-            recentCompressionRatio: limitReachRegime.recentCompressionRatio ?? null
-          });
+          const limitReach = null;
+          scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "LIMIT_REACH_SUSPENDED_BY_USER", marketRegime: limitReachRegime.regime });
+remove conflicting LR state diagnostics
           if (limitReach) {
             limitReach.limitReachBuildId = limitReachBuildId;
             limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_9" : "EXPANDED_10";
@@ -36373,7 +36356,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     const priorLearning = await paperStorage.get("ciel:adaptive-experience:v2").catch(() => null);
     if (priorLearning?.fingerprint !== adaptiveLearning.fingerprint) await paperStorage.put("ciel:adaptive-experience:v2", adaptiveLearning).catch((error) => console.error("Adaptive paper-learning persistence failed: " + String(error).slice(0, 160)));
   }
-  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"]);
+  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);
   for (let index = candidates.length - 1; index >= 0; index--) {
     const candidate = candidates[index];
     const strategy = String(candidate?.strategy || "").toUpperCase();
@@ -36387,7 +36370,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     });
     candidates.splice(index, 1);
   }
-  const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"];
+  const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];
   const primaryStrategyOffset = Math.floor(now / (5 * 6e4)) % primaryStrategyOrder.length;
   const rotatedPrimaryStrategies = primaryStrategyOrder.slice(primaryStrategyOffset).concat(primaryStrategyOrder.slice(0, primaryStrategyOffset));
   const strategyCandidateQueues = /* @__PURE__ */ new Map();
