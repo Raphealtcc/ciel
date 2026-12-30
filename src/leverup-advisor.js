@@ -134,9 +134,9 @@ export async function prepareLeverUpAdvisorPlan({
       { technicalScore: Number(candidate.confidence) * 100, minimumTechnicalScore: 0 });
   }
   const symbol = String(candidate.symbol || "").toUpperCase();
-  const requiredPaperLeverage = symbol === "MON" ? 20 : 20;
+  const requiredPaperLeverage = symbol === "MON" ? 25 : 50;
   if (!paperSizing || paperSizing.feasible !== true || !(Number(paperSizing.selectedMarginMon) > 0) || !(Number(paperSizing.leverage) >= requiredPaperLeverage)) return result("BLOCKED_PAPER_SIZING",
-    "Paper eligibility and risk limits are not satisfied; live sizing remains separately calculated.", { paperSizing: paperSizing || null });
+    "Paper market eligibility and risk limits are not satisfied; live sizing remains separately calculated.", { paperSizing: paperSizing || null });
   if (String(env?.LEVERUP_PREFLIGHT_ENABLED || "").toLowerCase() !== "true") return result("DISABLED",
     "LeverUp advisor preflight is not enabled in Worker configuration.");
   if (!dryRunMode && !liveMode) return result("BLOCKED_SAFETY_CONFIGURATION",
