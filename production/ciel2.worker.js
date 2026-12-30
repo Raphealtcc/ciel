@@ -13993,8 +13993,13 @@ function strategyResearchEntryGate(candidate = {}, market = {}) {
     bookEvents !== null && bookEvents >= 2 && activeBuckets !== null && activeBuckets >= 2 &&
     liquidityStatus === "READY" && signedBook !== null;
   const volumeRatio = finite(candidate?.chartEvidence?.volumeRatio ?? candidate?.volumeRatio);
+  const spreadBps = finite(market?.spreadBps ?? candidate?.chartEvidence?.spreadBps);
   const premiumBps = finite(market?.premiumBps ?? candidate?.premiumBps ?? candidate?.chartEvidence?.premiumBps);
   const vetoes = [];
+  if (["LIMIT_REACH_RANGE_REVERSAL", "1H_TREND+5M_PULLBACK+RECLAIM"].includes(strategy) &&
+      spreadBps !== null && spreadBps > 0.75) {
+    vetoes.push("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS");
+  }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     if (flowStatus === "STALE") vetoes.push("HOURLY_TREND_ORDER_FLOW_STALE");
     if (volumeRatio !== null && volumeRatio < 1.2) vetoes.push("HOURLY_TREND_RELATIVE_VOLUME_BELOW_1_2");
@@ -14023,6 +14028,7 @@ function strategyResearchEntryGate(candidate = {}, market = {}) {
       signedBookImbalance: signedBook,
       freshBookPressure,
       volumeRatio,
+      spreadBps,
       premiumBps
     }
   };
