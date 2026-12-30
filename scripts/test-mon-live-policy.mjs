@@ -24,12 +24,14 @@ function extractFunction(source, name) {
   return source.slice(start, end);
 }
 
+const newline = String.fromCharCode(10);
 const policy = new Function(
-  extractFunction(worker, "minimumExecutionLeverageForSymbol") + "\n" +
-  extractFunction(worker, "selectInferredLeverage") + "\n" +
-  extractFunction(worker, "paperCollateralUsdForLeverage") + "\n" +
+  extractFunction(worker, "minimumExecutionLeverageForSymbol") + newline +
+  extractFunction(worker, "selectInferredLeverage") + newline +
+  extractFunction(worker, "paperCollateralUsdForLeverage") + newline +
   extractFunction(worker, "leverUpCollateralUsdForLeverage") +
-  "\\nreturn { minimumExecutionLeverageForSymbol, selectInferredLeverage, paperCollateralUsdForLeverage, leverUpCollateralUsdForLeverage };"
+  newline + "return { minimumExecutionLeverageForSymbol, selectInferredLeverage, paperCollateralUsdForLeverage, leverUpCollateralUsdForLeverage };"
+
 )();
 
 assert.equal(policy.minimumExecutionLeverageForSymbol("MON"), 25);
