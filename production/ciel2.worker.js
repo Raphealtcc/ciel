@@ -28524,7 +28524,7 @@ function evaluateLeverUpPositionAction({ position, currentPriceRaw, now = Date.n
 }
 __name(evaluateLeverUpPositionAction, "evaluateLeverUpPositionAction");
 __name2(evaluateLeverUpPositionAction, "evaluateLeverUpPositionAction");
-function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptive = { action: "HOLD" }, protectionRepair = null, aiReview = null, aiCloseMinConfidence = 80, positionSide = null } = {}) {
+function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptive = { action: "HOLD" }, protectionRepair = null, aiReview = null, aiCloseMinConfidence = 85, aiCloseEligible = false, positionSide = null } = {}) {
   // Hard stops, fixed exits and emergency protection always outrank model advice.
   if (fixedAction.reason === "STOP_LOSS_TRIGGERED" || fixedAction.reason === "PROFIT_LOCKED_TRAILING_STOP" || fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE") return fixedAction;
   if (protectionRepair?.action === "MARKET_CLOSE") return protectionRepair;
@@ -28542,16 +28542,16 @@ function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptiv
     const pendingStatus = String(aiReview?.status || "").toUpperCase();
     const pendingAction = String(aiReview?.action || "").toUpperCase();
     const pendingConfidence = Number(aiReview?.confidence);
-    const pendingThreshold = Math.max(60, Math.min(100, Number(aiCloseMinConfidence) || 80));
-    const aiClosePending = pendingStatus === "REVIEWED" && Number.isFinite(pendingConfidence) && pendingConfidence >= pendingThreshold &&
+    const pendingThreshold = Math.max(85, Math.min(100, Number(aiCloseMinConfidence) || 85));
+    const aiClosePending = aiCloseEligible === true && pendingStatus === "REVIEWED" && Number.isFinite(pendingConfidence) && pendingConfidence >= pendingThreshold &&
       (pendingAction === "CLOSE" || pendingAction === "REVERSE" && aiReview?.reversalConfirmed === true);
     return aiClosePending ? { ...fixedAction, aiClosePending: true, aiDecision: pendingAction, aiConfidence: pendingConfidence, aiCloseBlockReason: "VENUE_EARLIEST_CLOSE_TIME_NOT_REACHED" } : fixedAction;
   }
   const reviewStatus = String(aiReview?.status || "").toUpperCase();
   const aiAction = String(aiReview?.action || "").toUpperCase();
   const confidence = Number(aiReview?.confidence);
-  const threshold = Math.max(60, Math.min(100, Number(aiCloseMinConfidence) || 80));
-  const reviewUsable = reviewStatus === "REVIEWED" && Number.isFinite(confidence) && confidence >= threshold;
+  const threshold = Math.max(85, Math.min(100, Number(aiCloseMinConfidence) || 85));
+  const reviewUsable = aiCloseEligible === true && reviewStatus === "REVIEWED" && Number.isFinite(confidence) && confidence >= threshold;
   if (!reviewUsable) return fixedAction;
 
   if (aiAction === "CLOSE") {
@@ -29281,25 +29281,37 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
       }
     }
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
+    const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
+    const entryPrice = adaptiveLeverUpRawToPrice(position.entryPriceRaw);
+    const currentPrice = adaptiveLeverUpRawToPrice(latestPrice);
+    const direction = position.isLong ? 1 : -1;
+    const movePct = entryPrice > 0 ? direction * (currentPrice - entryPrice) / entryPrice * 100 : 0;
+    let broadBias = null;
+    const adaptiveCadence = liveTrailProfile === "LIMIT_REACH" ? { sampleLimit: 24, sampleIntervalMs: 2e4, useBookImbalance: false }
+      : liveTrailProfile === "SCALP" ? { sampleLimit: 12, sampleIntervalMs: 3e4, useBookImbalance: true }
+      : liveTrailProfile === "STRUCTURE" ? { sampleLimit: 24, sampleIntervalMs: 180e3, useBookImbalance: true }
+      : { sampleLimit: 16, sampleIntervalMs: 45e3, useBookImbalance: true };
     if (fixedAction.action !== "PARTIAL_CLOSE" && !fixedStopTriggered) {
-      const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
       const book = marketData.orderBooks?.[positionSymbol];
       const bookFresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 18e4);
       const bidSize = bookFresh ? Number(book.bid_size) || 0 : 0;
       const askSize = bookFresh ? Number(book.ask_size) || 0 : 0;
-      const liquidityImbalance = bidSize > 0 && askSize > 0 && (position.isLong ? bidSize / askSize < 0.35 : askSize / bidSize < 0.35);
+      const liquidityImbalance = adaptiveCadence.useBookImbalance && bidSize > 0 && askSize > 0 &&
+        (position.isLong ? bidSize / askSize < 0.35 : askSize / bidSize < 0.35);
       adaptive = evaluateAdaptiveLeverUpExit({
-        position,
-        currentPriceRaw: latestPrice,
-        state: adaptiveState || {},
-        now,
-        sampleLimit: liveTrailProfile === "LIMIT_REACH" ? 24 : liveTrailProfile === "SCALP" ? 12 : 16,
-        sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" ? 2e4 : liveTrailProfile === "SCALP" ? 3e4 : 45e3,
-        liquidityImbalance: liveTrailProfile === "LIMIT_REACH" ? false : liquidityImbalance,
-        trailProfile: liveTrailProfile,
-        targetPrice: liveTargetPrice
+        position, currentPriceRaw: latestPrice, state: adaptiveState || {}, now,
+        sampleLimit: adaptiveCadence.sampleLimit, sampleIntervalMs: adaptiveCadence.sampleIntervalMs,
+        liquidityImbalance, trailProfile: liveTrailProfile, targetPrice: liveTargetPrice
       });
-      const broadBias = fixedAction.action !== "WAIT" ? evaluateBroadMarketPositionBias({ side: position.isLong ? "LONG" : "SHORT", symbol: position.symbol || position.pairSymbol || position.purgeSymbol, entryPrice: adaptiveLeverUpRawToPrice(position.entryPriceRaw), currentPrice: adaptiveLeverUpRawToPrice(latestPrice), adaptive, context: marketBreadthContext, now }) : null;
+      const sharedRange = liveTrailProfile === "STRUCTURE" ? null : await getSharedRangeContext(env, positionSymbol, now, currentPrice);
+      const rangeConflict = sharedRange ? sharedRangeConflict(sharedRange, position.isLong ? "LONG" : "SHORT", currentPrice, 0.35) : null;
+      if (liveTrailProfile !== "STRUCTURE" && rangeConflict && movePct <= -0.05) {
+        adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: "SHARED_RANGE_REJECTION_EXIT", rangeConflict };
+      }
+      broadBias = fixedAction.action !== "WAIT" ? evaluateBroadMarketPositionBias({
+        side: position.isLong ? "LONG" : "SHORT", symbol: positionSymbol, entryPrice, currentPrice, adaptive,
+        context: marketBreadthContext, now
+      }) : null;
       if (broadBias?.action === "CLOSE") adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
       else if (broadBias?.action === "HOLD" && adaptive.action === "MARKET_CLOSE") adaptive = { ...adaptive, action: "HOLD", reason: broadBias.reason, broadMarketBias: broadBias };
       if (broadBias && adaptive?.state) adaptive.state = { ...adaptive.state, broadMarketBias: broadBias, broadMarketBiasAt: now };
@@ -29324,32 +29336,54 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     }
     const deterministicExitAlreadyTriggered = fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE" || adaptive.action === "MARKET_CLOSE" || maxHoldAdverseClose || scalpTimeExit || protectionRepair?.action === "MARKET_CLOSE";
     const reviewAgeMinutes = Number(position.timestamp) > 0 ? Math.max(0, (now - (Number(position.timestamp) > 1e12 ? Number(position.timestamp) : Number(position.timestamp) * 1e3)) / 6e4) : null;
-    const aiReview = deterministicExitAlreadyTriggered ? { status: "SKIPPED_DETERMINISTIC_EXIT", action: "HOLD", confidence: 0, configuredKeyCount: getGeminiApiKeys(env).length } : await (dependencies.reviewPositionWithGemini || reviewLeverUpPositionWithAI)({
-      env,
-      position,
-      currentPriceRaw: latestPrice,
-      adaptive: {
-        trendPct: adaptive.trendPct ?? null,
-        momentumPct: adaptive.momentumPct ?? null,
-        atrProxyPct: adaptive.atrProxyPct ?? null,
-        closeScore: adaptive.closeScore ?? null,
-        favourablePct: adaptive.favourablePct ?? null,
-        peakFavourablePct: adaptive.peakFavourablePct ?? adaptive.state?.profitProtection?.peakFavourablePct ?? null,
-        givebackPct: adaptive.givebackPct ?? adaptive.state?.profitProtection?.givebackPct ?? null,
-        broadMarketBias: broadBias || null
-      },
-      state: adaptive.state || adaptiveState || {},
-      marketBreadthContext,
-      positionMode: "LIVE",
-      now,
-      maxHoldReached: fixedAction.maxHoldReached === true,
-      positionAgeMinutes: reviewAgeMinutes
-    }).catch((error) => ({ status: "FAILED", action: "HOLD", confidence: 0, reason: String(error?.message || error).slice(0, 180), configuredKeyCount: getGeminiApiKeys(env).length }));
+    const adverseThresholdPct = Math.max(liveTrailProfile === "LIMIT_REACH" ? 0.16 : 0.12, Number(adaptive.atrProxyPct || 0) * 0.75);
+    const regime = marketBreadthContext?.regime || {};
+    const peer = marketBreadthContext?.marketBreadth?.bySymbol?.[positionSymbol] || null;
+    const opposite = position.isLong ? "SHORT" : "LONG";
+    const symbolReturns = marketBreadthContext?.marketBreadth?.multiTimeframeComparison?.bySymbol?.[positionSymbol]?.returns || {};
+    const higherTimeframesAgainst = position.isLong
+      ? Number(symbolReturns["1h"]) <= -0.12 && Number(symbolReturns["4h"]) <= -0.22
+      : Number(symbolReturns["1h"]) >= 0.12 && Number(symbolReturns["4h"]) >= 0.22;
+    const regimeAgainst = liveTrailProfile === "STRUCTURE"
+      ? higherTimeframesAgainst && regime.fifteenMinuteConflict !== true
+      : regime.confirmed === true && String(regime.direction || "") === opposite ||
+        regime.earlyConfirmed === true && String(regime.earlyDirection || "") === opposite &&
+        peer?.oneMinuteDirection === opposite && peer?.direction === opposite;
+    const signedTrend = direction * Number(adaptive.trendPct || 0);
+    const signedMomentum = direction * Number(adaptive.momentumPct || 0);
+    const adaptiveAgainst = liveTrailProfile === "STRUCTURE"
+      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.adverseStreak || 0) >= 4 && signedTrend < 0 && signedMomentum < 0
+      : Number(adaptive.closeScore || 0) >= 2 && Number(adaptive.adverseStreak || 0) >= 2 && signedTrend < 0 && signedMomentum < 0;
+    const holdExpired = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true && movePct < 0 && Number(adaptive.closeScore || 0) >= 3 && signedTrend < 0;
+    const lastAIReviewAtMs = Number(adaptiveState?.lastAIReviewAtMs || 0);
+    const aiCloseEligible = !deterministicExitAlreadyTriggered && movePct < 0 && movePct <= -adverseThresholdPct &&
+      adaptive.action !== "MARKET_CLOSE" && broadBias?.action !== "CLOSE" && broadBias?.action !== "HOLD" &&
+      (regimeAgainst || adaptiveAgainst || holdExpired) && !(lastAIReviewAtMs > 0 && now - lastAIReviewAtMs < 5 * 60e3);
+    const aiReview = deterministicExitAlreadyTriggered || !aiCloseEligible
+      ? { status: deterministicExitAlreadyTriggered ? "SKIPPED_DETERMINISTIC_EXIT" : "SKIPPED_NO_ADVERSE_EVIDENCE", action: "HOLD", confidence: 0, configuredKeyCount: getGeminiApiKeys(env).length }
+      : await (dependencies.reviewPositionWithGemini || reviewLeverUpPositionWithAI)({
+          env, position, currentPriceRaw: latestPrice,
+          adaptive: {
+            trendPct: adaptive.trendPct ?? null, momentumPct: adaptive.momentumPct ?? null,
+            atrProxyPct: adaptive.atrProxyPct ?? null, closeScore: adaptive.closeScore ?? null,
+            adverseStreak: adaptive.adverseStreak ?? null, favourablePct: movePct,
+            peakFavourablePct: adaptive.peakFavourablePct ?? adaptive.state?.profitProtection?.peakFavourablePct ?? null,
+            givebackPct: adaptive.givebackPct ?? adaptive.state?.profitProtection?.givebackPct ?? null,
+            broadMarketBias: broadBias || null
+          },
+          state: adaptive.state || adaptiveState || {}, marketBreadthContext,
+          positionMode: "LIVE", now, maxHoldReached: fixedAction.maxHoldReached === true,
+          positionAgeMinutes: reviewAgeMinutes
+        }).catch((error) => ({ status: "FAILED", action: "HOLD", confidence: 0, reason: String(error?.message || error).slice(0, 180), configuredKeyCount: getGeminiApiKeys(env).length }));
+    if (aiCloseEligible && env?.CIEL_STATE?.put) {
+      adaptive.state = { ...(adaptive.state || adaptiveState || {}), lastAIReviewAtMs: now };
+      await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(adaptive.state), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
+    }
     geminiConfiguredKeyCount = Math.max(geminiConfiguredKeyCount, Number(aiReview.configuredKeyCount || 0));
     aiReviewStatusCounts[aiReview.status] = (aiReviewStatusCounts[aiReview.status] || 0) + 1;
     if (aiReview.status === "REVIEWED") aiReviewed++;
     if (aiReview.status === "FAILED" && aiReviewFailures.length < 3) aiReviewFailures.push(String(aiReview.reason || "GEMINI_REVIEW_FAILED").slice(0, 180));
-    const aiCloseMinConfidence = Math.max(60, Math.min(100, Number(env?.GEMINI_POSITION_CLOSE_MIN_CONFIDENCE || 80)));
+    const aiCloseMinConfidence = Math.max(85, Math.min(100, Number(env?.GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85)));
     if (fixedAction.maxHoldReached === true && !maxHoldAdverseClose && !scalpTimeExit && env?.CIEL_STATE?.put) {
       const stateToPersist = { ...adaptive.state || adaptiveState || {}, maxHoldReviewAtMs: now + (false ? 15 : 60) * 6e4 };
       adaptive.state = stateToPersist;
@@ -29361,6 +29395,7 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
       protectionRepair,
       aiReview,
       aiCloseMinConfidence,
+      aiCloseEligible,
       positionSide: position.isLong ? "LONG" : "SHORT"
     });
     if (action.reverseConfirmed === true && !action.reverseSide) action.reverseSide = position.isLong ? "SHORT" : "LONG";
