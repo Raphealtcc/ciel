@@ -36888,6 +36888,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const sharedPaperTradeRiskBudgetMon = usdcTradeRiskBudgetMon;
     const sharedPaperPortfolioRiskBudgetMon = usdcPortfolioRiskBudgetMon;
     const sharedPaperOpenRiskMon = usdcOpenRiskAsMon;
+    const isMonCandidate = String(candidate.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "") === "MON";
     const paperSizing = { ...usdcPaperLimits,
       maxMarginMon: sharedPaperMaxMarginMon,
       riskBudgetMon: sharedPaperRiskBudgetMon,
@@ -36895,12 +36896,14 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       portfolioRiskBudgetMon: sharedPaperPortfolioRiskBudgetMon,
       openRiskMon: sharedPaperOpenRiskMon,
       feasible: Boolean(usdcPaperLimits.feasible && Number.isFinite(monUsdConversion) && monUsdConversion > 0),
-      selectedMarginMon: USDC_PAPER_COLLATERAL / monUsdConversion,
+      selectedMarginMon: isMonCandidate ? 0.90 / monUsdConversion : selectedPaperMargin,
       leverage: sizingLeverage,
       sameSymbolAlreadyOpen: usdcOpenPaperSymbols.has(candidate.symbol) || openPaperSymbols.has(candidate.symbol),
       availableBalanceMon: usdcAvailableBalanceMon,
       startingBalanceMon: Number(candidateUsdcStartingBalance) / monUsdConversion,
-      proposedStopRiskMon: Number.isFinite(USDC_PAPER_COLLATERAL) ? USDC_PAPER_COLLATERAL * USDC_PAPER_LEVERAGE * Number(candidate.stopPct) / 100 / monUsdConversion : null
+      proposedStopRiskMon: isMonCandidate
+        ? 0.90 * sizingLeverage * Number(candidate.stopPct) / 100 / monUsdConversion
+        : Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null
     };
     const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });
     if (candidate.reversalRequestId && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source === "LIVE") {
