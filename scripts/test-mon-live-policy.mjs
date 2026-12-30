@@ -40,7 +40,7 @@ assert.ok(worker.includes('sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" 
 assert.ok(advisor.includes('const monOnly = normalizedSymbol === "MON";'));
 assert.ok(advisor.includes('const reserveMon = monOnly ? 0 :'));
 assert.ok(advisor.includes('LEVERUP_MON_MAX_TRADE_MARGIN_USD'));
-assert.ok(advisor.includes('candidateSymbol === "MON" ? 25 : Number(env?.LEVERUP_MIN_LEVERAGE || 50)'));
+assert.ok(advisor.includes('candidateSymbolForPolicy === "MON" ? 25 : Number(env?.LEVERUP_MIN_LEVERAGE || 50)'));
 assert.ok(coordinator.includes("sharedPaperRisk.feasible"));
 assert.ok(coordinator.includes("aiCloseEligible === true"));
 
