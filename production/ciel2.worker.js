@@ -31819,7 +31819,9 @@ function evaluateAdaptiveMarketPosition2({
   const last = history[history.length - 1];
   if (!last || Number(now) - Number(last.at) >= sampleIntervalMs) history.push({ at: Number(now), price });
   if (history.length > sampleLimit) history.splice(0, history.length - sampleLimit);
-  const values = history.map((x) => Number(x.price)), recent = values.slice(-(structureProfile ? 24 : 8));
+  const values = history.map((x) => Number(x.price));
+  const trendWindowSize = structureProfile ? Math.max(8, Math.min(96, Number(sampleLimit) || 24)) : 8;
+  const recent = values.slice(-trendWindowSize);
   const highWaterPrice = Math.max(Number(state.highWaterPrice) || price, price);
   const lowWaterPrice = Math.min(Number(state.lowWaterPrice) > 0 ? Number(state.lowWaterPrice) : price, price);
   const stepReturns = [];
