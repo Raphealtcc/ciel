@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { evaluateAdaptiveMarketPosition, resolveAdaptivePositionProfile } from "../src/adaptive-market-position.js";
+import { evaluateAdaptiveMarketPosition, resolveAdaptivePositionProfile, resolveAdaptivePositionSampling } from "../src/adaptive-market-position.js";
 import { evaluateHardStopReversal } from "../src/adaptive-hard-stop-reversal.js";
 import { hyperliquidPriceRawForPosition, selectLeverUpPositionAction, runLeverUpPositionManager } from "../src/leverup-coordinator.js";
 import {
@@ -190,7 +190,10 @@ assert.ok(paperPatch.includes("peak favourable"));
 assert.ok(paperPatch.includes("targetPrice:String(t.strategy||\\\"\\\").toUpperCase().includes(\\\"LIMIT_REACH\\\")?(Number(t.targetPrice)||0):0"));
 assert.ok(paperPatch.includes("liquidityImbalance:imbalance"));
 assert.ok(paperPatch.includes("sampleLimit:16,sampleIntervalMs:45000"));
-assert.ok(coordinator.includes('const maxHoldAdverseClose = fixedAction.maxHoldReached === true'), "all profiles use the same adverse max-hold close rule");
+assert.ok(coordinator.includes('const maxHoldAdverseClose = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true'),
+  "structural trend expiry is a review checkpoint, not an automatic close");
+assert.ok(coordinator.includes("liveSampling.sampleLimit"));
+assert.ok(coordinator.includes("liveSampling.sampleIntervalMs"));
 assert.ok(coordinator.includes('maxHoldReviewAtMs: now + 60 * 60_000'), "all profiles use the general one-hour review extension");
 assert.ok(!coordinator.includes("scalpTimeExit"), "specialised short-term time exits are removed");
 assert.ok(coordinator.includes('nextPositionActionIntentId(db, baseSignalId)'));
@@ -218,6 +221,9 @@ assert.equal(resolveAdaptivePositionProfile({strategy:"5M_TREND_MOMENTUM_BREAKOU
 assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_PULLBACK_ENTRY",timeframe:"5m"}),"DEFAULT");
 assert.equal(resolveAdaptivePositionProfile({strategy:"LIMIT_REACH_RANGE_REVERSAL"}),"DEFAULT");
 assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"STRUCTURE");
+assert.equal(resolveAdaptivePositionProfile({strategy:"MULTIDAY_TREND_FOLLOWING"}),"STRUCTURE");
+assert.deepEqual(resolveAdaptivePositionSampling({strategy:"MULTIDAY_TREND_FOLLOWING",profile:"STRUCTURE"}), {sampleLimit:96,sampleIntervalMs:15*60_000});
+assert.deepEqual(resolveAdaptivePositionSampling({strategy:"1H_TREND+5M_PULLBACK+RECLAIM",profile:"STRUCTURE"}), {sampleLimit:72,sampleIntervalMs:5*60_000});
 assert.equal(resolveAdaptivePositionProfile({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"}),"STRUCTURE");
 assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_HOLD"}),"STRUCTURE");
 for (const strategy of ["1M_TREND_MOMENTUM_CONTINUATION","5M_TREND+1M_PULLBACK+RECLAIM","LIMIT_REACH_RANGE_REVERSAL"]) {
