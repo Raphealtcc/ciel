@@ -18,11 +18,13 @@ assert.ok(source.includes("if (originalStopHit)"), "original hard stop must rema
 
 // New proposals and paper entries must be thesis-led. Other detectors remain in
 // diagnostics/shadow processing but cannot enter the actionable queue.
-assert.ok(source.includes('new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"])'),
-  "qualified stable-regime Limit Reach must be actionable through the shared entry path");
+assert.ok(source.includes('new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"])'),
+  "only Multiday and 1H+5m trend entries may be actionable");
+assert.ok(source.includes("LIMIT_REACH_SUSPENDED_BY_USER"));
+assert.ok(!source.includes("candidates.push(monLimitReach)"));
 assert.ok(source.includes('reason: "TREND_FOLLOWING_ONLY_SHADOW"'));
-assert.ok(!source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "5M_TREND+1M_PULLBACK+RECLAIM"'), "5m/1m scalp must not be a primary actionable strategy");
-assert.ok(!source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"'), "Limit Reach must not remain in the actionable trend queue");
+assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];'),
+  "primary rotation must contain only the two long-hold trend strategies");
 
 // Trend-entry confirmation and stop placement must use participation and the
 // farther structure-invalidating pivot (not the nearest short-term pivot).
@@ -33,12 +35,14 @@ const shortPivot = Math.max(101.5, 100.6);
 assert.equal(longPivot, 98.5, "long invalidation must use the lower of hourly and 5m swing lows");
 assert.equal(shortPivot, 101.5, "short invalidation must use the higher of hourly and 5m swing highs");
 
-// A STRUCTURE position evaluates a materially longer sample window, while
-// faster profiles retain their existing sample cadence.
+// Structural positions use strategy-aware multi-hour and multi-day sample horizons.
 assert.ok(source.includes("recent = values.slice(-(structureProfile ? 24 : 8))"));
-assert.ok(source.includes('managementProfile === "STRUCTURE" ? 24 : 16'));
-assert.ok(source.includes('managementProfile === "STRUCTURE" ? 180e3 : 45e3'));
-assert.ok(source.includes('profile === "STRUCTURE" ? 180e3 : 45e3'));
+assert.ok(source.includes('managementProfile === "STRUCTURE" ? trendSampling.sampleLimit : 16'));
+assert.ok(source.includes('managementProfile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3'));
+assert.ok(source.includes('profile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3'));
+assert.ok(source.includes("sampleLimit: 96, sampleIntervalMs: 15 * 60e3"));
+assert.ok(source.includes("sampleLimit: 72, sampleIntervalMs: 5 * 60e3"));
+assert.ok(source.includes("recent.length >= (structureProfile ? 12 : 6)"));
 
 // AI review cannot be repeated every paper-manager wake for an unchanged loss.
 assert.ok(source.includes("now - lastAIReviewAtMs < 5 * 60e3"));
