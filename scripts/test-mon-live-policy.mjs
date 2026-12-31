@@ -36,7 +36,7 @@ assert.ok(worker.includes("GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85"));
 assert.ok(worker.includes("const maxHoldAdverseClose = false;"));
 assert.ok(worker.includes("liveTrendSampling.sampleLimit"));
 assert.ok(worker.includes("liveTrendSampling.sampleIntervalMs"));
-assert.ok(worker.includes("sampleLimit: 96, sampleIntervalMs: 15 * 60e3"));
+assert.ok(worker.includes("sampleLimit: 168, sampleIntervalMs: 60 * 60e3"));
 assert.ok(worker.includes("sampleLimit: 72, sampleIntervalMs: 5 * 60e3"));
 
 assert.ok(advisor.includes('const monOnly = normalizedSymbol === "MON";'));
