@@ -19,7 +19,7 @@ export function resolveAdaptivePositionSampling({ strategy, profile } = {}) {
   const key = String(strategy || "").toUpperCase();
   if (String(profile || "").toUpperCase() !== "STRUCTURE") return null;
   if (key === "MULTIDAY_TREND_FOLLOWING") {
-    return { sampleLimit: 96, sampleIntervalMs: 15 * 60_000 };
+    return { sampleLimit: 168, sampleIntervalMs: 60 * 60_000 };
   }
   if (key === "1H_TREND+5M_PULLBACK+RECLAIM") {
     return { sampleLimit: 72, sampleIntervalMs: 5 * 60_000 };
