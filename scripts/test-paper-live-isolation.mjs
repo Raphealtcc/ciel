@@ -48,10 +48,12 @@ assert.ok(entryExecution.includes("paperSizing?.riskBudgetMon"));
 assert.ok(entryExecution.includes("paperSizing?.tradeRiskBudgetMon"));
 assert.ok(entryExecution.includes("paperSizing?.portfolioRiskBudgetMon"));
 const liveManager = coordinator.slice(coordinator.indexOf("export async function runLeverUpPositionManager("));
-assert.ok(liveManager.includes("sampleLimit: 16, sampleIntervalMs: 45_000"), "live exits use the general manager sampling cadence");
+assert.ok(liveManager.includes("liveSampling.sampleLimit"), "live manager must use the saved strategy's sample limit");
+assert.ok(liveManager.includes("liveSampling.sampleIntervalMs"), "live manager must use the saved strategy's sample interval");
 assert.ok(!liveManager.includes("isScalpPosition") && !liveManager.includes("isLimitReachPosition"), "live manager has no short-term or Limit Reach-specific exit path");
 assert.ok(liveManager.includes("liquidityImbalance"), "live adaptive exit must use paper-equivalent fresh-book imbalance");
-assert.ok(liveManager.includes('const maxHoldAdverseClose = fixedAction.maxHoldReached === true'), "all strategies share the general adverse max-hold rule");
+assert.ok(liveManager.includes('const maxHoldAdverseClose = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true'),
+  "structural trend expiry is a thesis review checkpoint rather than an automatic adverse close");
 assert.ok(!liveManager.includes("scalpTimeExit"), "short-term positions do not use the specialized early time-exit path");
 assert.ok(liveManager.includes('maxHoldReviewAtMs: now + 60 * 60_000'), "all strategies use the general one-hour review extension");
 assert.ok(!liveManager.includes('liveTrailProfile !== "LIMIT_REACH" && fixedAction.maxHoldReached === true'), "Limit Reach must not have a separate live max-hold exclusion");
