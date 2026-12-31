@@ -6,7 +6,7 @@ export function resolveAdaptivePositionProfile({ strategy, strategyName, strateg
     .map((value) => String(value || "").toUpperCase()).join(" ");
   const modeIdentity = [mode, timeframe]
     .map((value) => String(value || "").toUpperCase()).join(" ");
-  const higherTimeframe = /MULTIDAY_TREND_FOLLOWING|1H_TREND\\+5M_PULLBACK\\+RECLAIM|1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|SWING|POSITIONAL|STRUCTURE/.test(strategyIdentity);
+  const higherTimeframe = /MULTIDAY_TREND_FOLLOWING|1H_TREND\+5M_PULLBACK\+RECLAIM|1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|SWING|POSITIONAL|STRUCTURE/.test(strategyIdentity);
   if (higherTimeframe) return "STRUCTURE";
   const shortTerm = /1M|ONE_MINUTE|5M|FIVE_MINUTE|MOMENTUM|PULLBACK|RECLAIM|BREAKOUT|LIMIT_REACH|CORE_PULLBACK_SCALP|RANGE_SCALP|TREND_PULLBACK_ENTRY/.test(strategyIdentity + " " + modeIdentity);
   if (shortTerm) return "DEFAULT";
