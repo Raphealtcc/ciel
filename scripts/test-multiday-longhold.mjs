@@ -44,7 +44,7 @@ assert.ok(worker.includes("!structureProfile && history.length >= 8"),
   "short-horizon counterfactual cuts must not close structural trend positions");
 assert.ok(worker.includes("recent.length >= (structureProfile ? 12 : 6)"),
   "structural winners need a longer deterioration sequence before discretionary close");
-assert.ok(worker.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(96, Number(sampleLimit) || 24)) : 8;"),
+assert.ok(worker.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(168, Number(sampleLimit) || 24)) : 8;"),
   "structural trend analysis must use the complete configured sample history");
 
 // Exercise the inlined production evaluator independently of the whole Worker.
@@ -107,14 +107,14 @@ assert.ok(Number(fullWeek.trendPct) > 15,
 
 // A negative 8-sample wiggle is not enough to close a Multiday thesis.
 const negativeHistory = Array.from({ length: 8 }, (_, i) => ({
-  at: base + i * 15 * 60_000,
+  at: base + i * 60 * 60_000,
   price: 100 - i * 0.2,
 }));
 const negativeCounterfactual = context.evaluate({
   side: "LONG", entryPrice: 100, currentPrice: 98.4, stopPrice: 85,
-  trailProfile: "STRUCTURE", sampleLimit: 96, sampleIntervalMs: 15 * 60_000,
+  trailProfile: "STRUCTURE", sampleLimit: 168, sampleIntervalMs: 60 * 60_000,
   state: { history: negativeHistory, highWaterPrice: 100 },
-  now: base + 8 * 15 * 60_000,
+  now: base + 8 * 60 * 60_000,
 });
 assert.notEqual(negativeCounterfactual.action, "CLOSE");
 assert.notEqual(negativeCounterfactual.reason, "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE");
@@ -122,22 +122,22 @@ assert.notEqual(negativeCounterfactual.reason, "NEGATIVE_COUNTERFACTUAL_FAILED_T
 // A trend winner is not closed on a short sequence, but a sustained reversal can
 // still close it after the longer structural evidence threshold is reached.
 const makeDecline = count => Array.from({ length: count }, (_, i) => ({
-  at: base + i * 15 * 60_000,
+  at: base + i * 60 * 60_000,
   price: 110 - i,
 }));
 const shortDecline = context.evaluate({
   side: "LONG", entryPrice: 90, currentPrice: 100, stopPrice: 70,
-  trailProfile: "STRUCTURE", sampleLimit: 96, sampleIntervalMs: 15 * 60_000,
+  trailProfile: "STRUCTURE", sampleLimit: 168, sampleIntervalMs: 60 * 60_000,
   state: { history: makeDecline(10), highWaterPrice: 110 },
-  now: base + 10 * 15 * 60_000,
+  now: base + 10 * 60 * 60_000,
 });
 assert.notEqual(shortDecline.action, "CLOSE",
   "less than 12 structural samples must not trigger a discretionary profit reversal");
 const confirmedDecline = context.evaluate({
   side: "LONG", entryPrice: 90, currentPrice: 98, stopPrice: 70,
-  trailProfile: "STRUCTURE", sampleLimit: 96, sampleIntervalMs: 15 * 60_000,
+  trailProfile: "STRUCTURE", sampleLimit: 168, sampleIntervalMs: 60 * 60_000,
   state: { history: makeDecline(12), highWaterPrice: 110 },
-  now: base + 12 * 15 * 60_000,
+  now: base + 12 * 60 * 60_000,
 });
 assert.equal(confirmedDecline.action, "CLOSE");
 assert.equal(confirmedDecline.reason, "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT");
