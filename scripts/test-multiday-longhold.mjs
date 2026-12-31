@@ -44,6 +44,8 @@ assert.ok(worker.includes("!structureProfile && history.length >= 8"),
   "short-horizon counterfactual cuts must not close structural trend positions");
 assert.ok(worker.includes("recent.length >= (structureProfile ? 12 : 6)"),
   "structural winners need a longer deterioration sequence before discretionary close");
+assert.ok(worker.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(96, Number(sampleLimit) || 24)) : 8;"),
+  "structural trend analysis must use the complete configured sample history");
 
 // Exercise the inlined production evaluator independently of the whole Worker.
 const helperStart = worker.indexOf("function resolveTrendPositionSampling2(");
@@ -88,6 +90,20 @@ for (let i = 1; i < resampledTimes.length; i++) {
   assert.ok(resampledTimes[i] - resampledTimes[i - 1] >= 15 * 60_000,
     "legacy fast samples must not leak into the long-hold review window");
 }
+
+// A full-day Multiday trend calculation must use all 96 quarter-hour samples.
+const fullDayHistory = Array.from({ length: 96 }, (_, i) => ({
+  at: base + i * 15 * 60_000,
+  price: 100 + i * 0.10,
+}));
+const fullDay = context.evaluate({
+  side: "LONG", entryPrice: 100, currentPrice: 109.6, stopPrice: 90,
+  trailProfile: "STRUCTURE", sampleLimit: 96, sampleIntervalMs: 15 * 60_000,
+  state: { history: fullDayHistory, highWaterPrice: 109.5 },
+  now: base + 96 * 15 * 60_000,
+});
+assert.ok(Number(fullDay.trendPct) > 7,
+  "Multiday trend metrics should cover the full 24-hour sample window, not only the last six hours");
 
 // A negative 8-sample wiggle is not enough to close a Multiday thesis.
 const negativeHistory = Array.from({ length: 8 }, (_, i) => ({
