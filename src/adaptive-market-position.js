@@ -6,12 +6,25 @@ export function resolveAdaptivePositionProfile({ strategy, strategyName, strateg
     .map((value) => String(value || "").toUpperCase()).join(" ");
   const modeIdentity = [mode, timeframe]
     .map((value) => String(value || "").toUpperCase()).join(" ");
-  const higherTimeframe = /1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|SWING|POSITIONAL|STRUCTURE/.test(strategyIdentity);
+  const higherTimeframe = /MULTIDAY_TREND_FOLLOWING|1H_TREND\\+5M_PULLBACK\\+RECLAIM|1H|60M|HOURLY|MULTI_MARKET_LEVEL_SWEEP_RECLAIM|SWING|POSITIONAL|STRUCTURE/.test(strategyIdentity);
   if (higherTimeframe) return "STRUCTURE";
   const shortTerm = /1M|ONE_MINUTE|5M|FIVE_MINUTE|MOMENTUM|PULLBACK|RECLAIM|BREAKOUT|LIMIT_REACH|CORE_PULLBACK_SCALP|RANGE_SCALP|TREND_PULLBACK_ENTRY/.test(strategyIdentity + " " + modeIdentity);
   if (shortTerm) return "DEFAULT";
   if (/TREND_HOLD|SWING|POSITIONAL|STRUCTURE/.test(modeIdentity)) return "STRUCTURE";
   return "DEFAULT";
+}
+
+/** Strategy-aware sampling for the two enabled long-hold strategies. */
+export function resolveAdaptivePositionSampling({ strategy, profile } = {}) {
+  const key = String(strategy || "").toUpperCase();
+  if (String(profile || "").toUpperCase() !== "STRUCTURE") return null;
+  if (key === "MULTIDAY_TREND_FOLLOWING") {
+    return { sampleLimit: 96, sampleIntervalMs: 15 * 60_000 };
+  }
+  if (key === "1H_TREND+5M_PULLBACK+RECLAIM") {
+    return { sampleLimit: 72, sampleIntervalMs: 5 * 60_000 };
+  }
+  return { sampleLimit: 24, sampleIntervalMs: 180_000 };
 }
 
 /** Shared, deterministic market-aware position manager. Prices are decimal units. */
@@ -31,14 +44,24 @@ export function evaluateAdaptiveMarketPosition({
   if (emergencyStop > 0 && (direction === 1 ? price <= emergencyStop : price >= emergencyStop)) {
     return { action: "CLOSE", reason: "HARD_STOP_TRIGGERED", reverseConfirmed: false, state };
   }
-  const history = Array.isArray(state.history)
+  let history = Array.isArray(state.history)
     ? state.history.filter((x) => Number(x?.at) > 0 && finitePositive(x?.price)).slice(-Math.max(8, sampleLimit))
     : [];
+  // Discard the old fast-cadence density before evaluating a long-hold thesis.
+  if (trendProfile && sampleIntervalMs >= 5 * 60_000 && history.length > 1) {
+    const spaced = [];
+    for (const sample of history) {
+      if (!spaced.length || Number(sample.at) - Number(spaced[spaced.length - 1].at) >= sampleIntervalMs) {
+        spaced.push(sample);
+      }
+    }
+    history = spaced.slice(-Math.max(8, sampleLimit));
+  }
   const last = history[history.length - 1];
   if (!last || Number(now) - Number(last.at) >= sampleIntervalMs) history.push({ at: Number(now), price });
   if (history.length > sampleLimit) history.splice(0, history.length - sampleLimit);
   const values = history.map((x) => Number(x.price));
-  const recent = values.slice(-8);
+  const recent = values.slice(-(trendProfile ? 24 : 8));
   const highWaterPrice = Math.max(Number(state.highWaterPrice) || price, price);
   const lowWaterPrice = Math.min(Number(state.lowWaterPrice) > 0 ? Number(state.lowWaterPrice) : price, price);
   const nextState = {
@@ -106,23 +129,32 @@ export function evaluateAdaptiveMarketPosition({
   const profitArmPct = targetDistancePct > 0
     ? Math.max(targetDistancePct * 0.45, atrProxyPct * 3.5, 0.20)
     : Math.max(0.30, atrProxyPct * 4.0);
-  const profitReversal = netProfitableNow && history.length >= 10 && peakFavourablePct >= profitArmPct &&
-    givebackPct >= Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5) &&
+  const profitReversal = netProfitableNow && history.length >= (trendProfile ? 12 : 10) && peakFavourablePct >= profitArmPct &&
+    givebackPct >= (trendProfile
+      ? Math.max(0.30, peakFavourablePct * 0.40, atrProxyPct * 3.0)
+      : Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5)) &&
     adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    closeScore >= 4 && adverseStreak >= 3;
+    closeScore >= 4 && adverseStreak >= (trendProfile ? 4 : 3);
   if (profitReversal) {
-    const reverseConfirmed = adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && history.length >= 12 && adverseStreak >= 4;
+    const reverseConfirmed = adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+      history.length >= (trendProfile ? 16 : 12) && adverseStreak >= (trendProfile ? 6 : 4);
     return { action: "CLOSE", reason: "ADAPTIVE_PROFIT_REVERSAL", reverseConfirmed, ...nextState.metrics, state: nextState };
   }
-  const lossCut = stopDistancePct > 0 && history.length >= 12 && closeScore >= 4 &&
-    adverseMovePct >= Math.max(stopDistancePct * 0.65, atrProxyPct * 4.0, 0.25) &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 4;
+  const lossCut = stopDistancePct > 0 && history.length >= (trendProfile ? 16 : 12) && closeScore >= 4 &&
+    adverseMovePct >= (trendProfile
+      ? Math.max(stopDistancePct * 0.85, atrProxyPct * 5.0, 0.65)
+      : Math.max(stopDistancePct * 0.65, atrProxyPct * 4.0, 0.25)) &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+    adverseStreak >= (trendProfile ? 6 : 4);
   if (lossCut) {
-    const reverseConfirmed = priceAgainstMean && structureAgainst && history.length >= 14 && adverseStreak >= 5;
+    const reverseConfirmed = priceAgainstMean && structureAgainst &&
+      history.length >= (trendProfile ? 20 : 14) && adverseStreak >= (trendProfile ? 8 : 5);
     return { action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed, ...nextState.metrics, stopDistancePct, state: nextState };
   }
 
-  if (targetHit) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
+  if (targetHit && (!trendProfile || !trendStillHealthy)) {
+    return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
+  }
 
   // Give healthy trends more room; tighten only after measurable deterioration.
   // This is a protective stop adjustment, not a forced time-based exit.
