@@ -34,8 +34,10 @@ assert.ok(worker.includes("PAPER_PORTFOLIO_STOP_RISK_EXCEEDED"));
 assert.ok(worker.includes("paperReentryCooldown.suppress"));
 assert.ok(worker.includes("GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85"));
 assert.ok(worker.includes("const maxHoldAdverseClose = false;"));
-assert.ok(worker.includes('sampleLimit: liveTrailProfile === "LIMIT_REACH" ? 24 : liveTrailProfile === "SCALP" ? 12 : liveTrailProfile === "STRUCTURE" ? 24 : 16'));
-assert.ok(worker.includes('sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" ? 2e4 : liveTrailProfile === "SCALP" ? 3e4 : liveTrailProfile === "STRUCTURE" ? 180e3 : 45e3'));
+assert.ok(worker.includes("liveTrendSampling.sampleLimit"));
+assert.ok(worker.includes("liveTrendSampling.sampleIntervalMs"));
+assert.ok(worker.includes("sampleLimit: 96, sampleIntervalMs: 15 * 60e3"));
+assert.ok(worker.includes("sampleLimit: 72, sampleIntervalMs: 5 * 60e3"));
 
 assert.ok(advisor.includes('const monOnly = normalizedSymbol === "MON";'));
 assert.ok(advisor.includes('const reserveMon = monOnly ? 0 :'));
