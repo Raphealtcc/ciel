@@ -29240,6 +29240,8 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     const tradeId = leverUpTradeInstanceId(saved) || "unlinked:" + hash3 + ":" + String(position.timestamp || "unknown");
     const candidate = saved?.candidate || {};
     const liveTrailProfile = resolveAdaptivePositionProfile({ strategy: saved?.strategy, strategyName: saved?.strategyName, strategyId: candidate?.strategyId, strategyKey: candidate?.strategyKey, mode: candidate?.mode, timeframe: candidate?.timeframe });
+    const liveTrendSampling = resolveTrendPositionSampling2({ strategy: saved?.strategy || saved?.strategyName || candidate?.strategy, profile: liveTrailProfile })
+      || (liveTrailProfile === "STRUCTURE" ? { sampleLimit: 24, sampleIntervalMs: 180e3 } : { sampleLimit: 16, sampleIntervalMs: 45e3 });
     const isLimitReachStrategy = String(saved?.strategy || saved?.strategyName || candidate?.strategy || "").toUpperCase().includes("LIMIT_REACH");
     const partials = [];
     const completed = Array.isArray(saved?.completedPartialLevels) ? saved.completedPartialLevels : [];
@@ -29310,8 +29312,8 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
         currentPriceRaw: latestPrice,
         state: adaptiveState || {},
         now,
-        sampleLimit: liveTrailProfile === "LIMIT_REACH" ? 24 : liveTrailProfile === "SCALP" ? 12 : liveTrailProfile === "STRUCTURE" ? 24 : 16,
-        sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" ? 2e4 : liveTrailProfile === "SCALP" ? 3e4 : liveTrailProfile === "STRUCTURE" ? 180e3 : 45e3,
+        sampleLimit: liveTrailProfile === "LIMIT_REACH" ? 24 : liveTrailProfile === "SCALP" ? 12 : liveTrendSampling.sampleLimit,
+        sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" ? 2e4 : liveTrailProfile === "SCALP" ? 3e4 : liveTrendSampling.sampleIntervalMs,
         liquidityImbalance: liveTrailProfile === "LIMIT_REACH" ? false : liquidityImbalance,
         trailProfile: liveTrailProfile,
         targetPrice: liveTargetPrice
@@ -31747,12 +31749,21 @@ function resolveAdaptivePositionProfile2({ strategy, strategyName, strategyId, s
   if (/5M_TREND\+1M_PULLBACK\+RECLAIM|CORE_PULLBACK_SCALP/.test(identity)) return "SCALP";
   if (/LIMIT_REACH/.test(strategyIdentity)) return "LIMIT_REACH";
   if (/MULTI_MARKET_LEVEL_SWEEP_RECLAIM|LEVEL_REVERSAL/.test(identity)) return "REVERSAL";
-  if (/1H|60M|HOURLY|SWING|POSITIONAL|STRUCTURE|TREND_HOLD|MULTI_TIMEFRAME_MOMENTUM_CONTINUATION|RANGE_EXPANSION_CONTINUATION|5M_TREND_MOMENTUM_BREAKOUT|5M_STRUCTURE/.test(identity)) return "STRUCTURE";
+  if (/MULTIDAY_TREND_FOLLOWING|1H_TREND\\+5M_PULLBACK\\+RECLAIM|1H|60M|HOURLY|SWING|POSITIONAL|STRUCTURE|TREND_HOLD|MULTI_TIMEFRAME_MOMENTUM_CONTINUATION|RANGE_EXPANSION_CONTINUATION|5M_TREND_MOMENTUM_BREAKOUT|5M_STRUCTURE/.test(identity)) return "STRUCTURE";
   if (/1M|ONE_MINUTE|5M|FIVE_MINUTE|MOMENTUM|PULLBACK|RECLAIM|BREAKOUT|TREND_PULLBACK_ENTRY|RANGE_SCALP/.test(identity)) return "DEFAULT";
   return "DEFAULT";
 }
 __name(resolveAdaptivePositionProfile2, "resolveAdaptivePositionProfile2");
 __name2(resolveAdaptivePositionProfile2, "resolveAdaptivePositionProfile");
+function resolveTrendPositionSampling2({ strategy, profile } = {}) {
+  const key = String(strategy || "").toUpperCase();
+  if (String(profile || "").toUpperCase() !== "STRUCTURE") return null;
+  if (key === "MULTIDAY_TREND_FOLLOWING") return { sampleLimit: 96, sampleIntervalMs: 15 * 60e3 };
+  if (key === "1H_TREND+5M_PULLBACK+RECLAIM") return { sampleLimit: 72, sampleIntervalMs: 5 * 60e3 };
+  return { sampleLimit: 24, sampleIntervalMs: 180e3 };
+}
+__name(resolveTrendPositionSampling2, "resolveTrendPositionSampling2");
+__name2(resolveTrendPositionSampling2, "resolveTrendPositionSampling2");
 function evaluateAdaptiveMarketPosition2({
   side, entryPrice, currentPrice, stopPrice = 0, targetPrice = 0, state = {},
   now = Date.now(), liquidityImbalance = false, sampleIntervalMs = 45e3,
@@ -31791,9 +31802,20 @@ function evaluateAdaptiveMarketPosition2({
     return { action: "CLOSE", reason: "HARD_STOP_TRIGGERED", reverseConfirmed: false, state };
   }
   // Profit-trail breaches are evaluated after directional metrics for every profile.
-  const history = Array.isArray(state.history)
+  let history = Array.isArray(state.history)
     ? state.history.filter((x) => Number(x?.at) > 0 && adaptiveMarketFinitePositive(x?.price)).slice(-Math.max(8, sampleLimit))
     : [];
+  // Re-space the pre-existing fast samples before using them for multi-hour or
+  // multi-day thesis decisions. Hard stops above remain immediate.
+  if (structureProfile && sampleIntervalMs >= 5 * 60e3 && history.length > 1) {
+    const spaced = [];
+    for (const sample of history) {
+      if (!spaced.length || Number(sample.at) - Number(spaced[spaced.length - 1].at) >= sampleIntervalMs) {
+        spaced.push(sample);
+      }
+    }
+    history = spaced.slice(-Math.max(8, sampleLimit));
+  }
   const last = history[history.length - 1];
   if (!last || Number(now) - Number(last.at) >= sampleIntervalMs) history.push({ at: Number(now), price });
   if (history.length > sampleLimit) history.splice(0, history.length - sampleLimit);
@@ -31873,10 +31895,13 @@ function evaluateAdaptiveMarketPosition2({
     : signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
   // Winners are treated separately: protect the original stop, but require persistent
   // deterioration across multiple samples before surrendering an open profit.
-  const profitGivebackThreshold = Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
-  const profitDeclineConfirmed = currentNetProfitPct > 0 && recent.length >= 6 &&
-    closeScore >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    adverseStreak >= 3 && givebackPct >= profitGivebackThreshold;
+  const profitGivebackThreshold = structureProfile
+    ? Math.max(0.20, atrProxyPct * 3, peakFavourablePct * 0.35)
+    : Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
+  const profitDeclineConfirmed = currentNetProfitPct > 0 &&
+    recent.length >= (structureProfile ? 12 : 6) &&
+    closeScore >= (structureProfile ? 4 : 3) && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+    adverseStreak >= (structureProfile ? 4 : 3) && givebackPct >= profitGivebackThreshold;
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
   if (profitDeclineConfirmed) {
@@ -31895,7 +31920,7 @@ function evaluateAdaptiveMarketPosition2({
   // Negative-PnL-only counterfactual: replay deterministic paths from recent
   // observed returns and compare holding for three more samples with closing now.
   // This branch is unreachable while the position has positive net PnL.
-  if (currentNetProfitPct <= 0 && history.length >= 8 && stopDistancePct > 0) {
+  if (currentNetProfitPct <= 0 && !structureProfile && history.length >= 8 && stopDistancePct > 0) {
     const observedReturns = [];
     const scenarioValues = values.slice(-8);
     for (let i = 1; i < scenarioValues.length; i++) {
@@ -32120,6 +32145,7 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
       strategy: trade.strategy, strategyName: trade.strategyName, strategyId: trade.strategyId,
       strategyKey: trade.strategyKey, mode: trade.mode, timeframe: trade.timeframe
     });
+    const trendSampling = resolveTrendPositionSampling2({ strategy: trade.strategy || trade.strategyName, profile });
     const book = books?.[trade.symbol];
     const freshBook = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 18e4);
     const bid = freshBook ? Number(book.bid_size) || 0 : 0;
@@ -32130,8 +32156,8 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
       targetPrice: Number(trade.targetPrice) || 0, trailProfile: profile,
       state: trade.marketManagerState || {}, now,
       liquidityImbalance: profile === "LIMIT_REACH" ? false : imbalance,
-      sampleLimit: profile === "LIMIT_REACH" ? 24 : profile === "SCALP" ? 12 : profile === "STRUCTURE" ? 24 : 16,
-      sampleIntervalMs: profile === "LIMIT_REACH" ? 2e4 : profile === "SCALP" ? 3e4 : profile === "STRUCTURE" ? 180e3 : 45e3
+      sampleLimit: profile === "LIMIT_REACH" ? 24 : profile === "SCALP" ? 12 : profile === "STRUCTURE" ? trendSampling.sampleLimit : 16,
+      sampleIntervalMs: profile === "LIMIT_REACH" ? 2e4 : profile === "SCALP" ? 3e4 : profile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3
     });
     const broadBias = evaluateBroadMarketPositionBias({
       side, symbol: trade.symbol, entryPrice: entry, currentPrice: current, adaptive,
@@ -32240,6 +32266,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       const stopLocksProfit = initialStop > 0 && (dir === 1 ? stop > entry && stop > initialStop : stop < entry && stop < initialStop);
       const trailingStopHit = stopHit && !initialStopHit && stopLocksProfit;
       const managementProfile = resolveAdaptivePositionProfile2({ strategy: t.strategy, strategyName: t.strategyName, strategyId: t.strategyId, strategyKey: t.strategyKey, mode: t.mode, timeframe: t.timeframe });
+      const trendSampling = resolveTrendPositionSampling2({ strategy: t.strategy || t.strategyName, profile: managementProfile });
       const sharedRange = await getSharedRangeContext(env, t.symbol, now, current);
       const rangeConflict = sharedRangeConflict(sharedRange, t.side, current, 0.35);
       const rangeExit = managementProfile !== "STRUCTURE" && !initialStopHit && !trailingStopHit && rangeConflict && move <= -0.05;
@@ -32265,8 +32292,8 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           state: t.marketManagerState || {},
           now,
           liquidityImbalance: managementProfile === "LIMIT_REACH" ? false : imbalance,
-          sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? 24 : 16,
-          sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? 180e3 : 45e3
+          sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? trendSampling.sampleLimit : 16,
+          sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3
         });
         const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now });
         if (broadBias?.action === "CLOSE") decision = { ...decision, action: "CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
