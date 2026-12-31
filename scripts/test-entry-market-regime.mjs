@@ -92,8 +92,10 @@ assert.equal(aiReverseWithEvidence.reverseSide, "LONG");
 const liveManagerSource = extractFunction("runLeverUpPositionManager");
 const paperManagerSource = extractFunction("managePaperTrades");
 const sharedLiveExitSource = extractFunction("evaluateAdaptiveLeverUpExit");
-assert.ok(liveManagerSource.includes('liveTrailProfile === "STRUCTURE" ? 24 : 16'));
-assert.ok(liveManagerSource.includes('liveTrailProfile === "STRUCTURE" ? 180e3 : 45e3'));
+assert.ok(liveManagerSource.includes("liveTrendSampling.sampleLimit"));
+assert.ok(liveManagerSource.includes("liveTrendSampling.sampleIntervalMs"));
+assert.ok(paperManagerSource.includes("trendSampling.sampleLimit"));
+assert.ok(paperManagerSource.includes("trendSampling.sampleIntervalMs"));
 assert.ok(liveManagerSource.includes("aiCloseEligible"));
 assert.ok(liveManagerSource.includes("GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85"));
 assert.ok(liveManagerSource.includes("const maxHoldAdverseClose = false"),
