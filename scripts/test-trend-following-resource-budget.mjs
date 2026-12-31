@@ -36,12 +36,12 @@ assert.equal(longPivot, 98.5, "long invalidation must use the lower of hourly an
 assert.equal(shortPivot, 101.5, "short invalidation must use the higher of hourly and 5m swing highs");
 
 // Structural positions use strategy-aware multi-hour and multi-day sample horizons.
-assert.ok(source.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(96, Number(sampleLimit) || 24)) : 8;"));
+assert.ok(source.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(168, Number(sampleLimit) || 24)) : 8;"));
 assert.ok(source.includes("const recent = values.slice(-trendWindowSize);"));
 assert.ok(source.includes('managementProfile === "STRUCTURE" ? trendSampling.sampleLimit : 16'));
 assert.ok(source.includes('managementProfile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3'));
 assert.ok(source.includes('profile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3'));
-assert.ok(source.includes("sampleLimit: 96, sampleIntervalMs: 15 * 60e3"));
+assert.ok(source.includes("sampleLimit: 168, sampleIntervalMs: 60 * 60e3"));
 assert.ok(source.includes("sampleLimit: 72, sampleIntervalMs: 5 * 60e3"));
 assert.ok(source.includes("recent.length >= (structureProfile ? 12 : 6)"));
 
