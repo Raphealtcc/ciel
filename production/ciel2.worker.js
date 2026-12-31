@@ -31758,7 +31758,7 @@ __name2(resolveAdaptivePositionProfile2, "resolveAdaptivePositionProfile");
 function resolveTrendPositionSampling2({ strategy, profile } = {}) {
   const key = String(strategy || "").toUpperCase();
   if (String(profile || "").toUpperCase() !== "STRUCTURE") return null;
-  if (key === "MULTIDAY_TREND_FOLLOWING") return { sampleLimit: 96, sampleIntervalMs: 15 * 60e3 };
+  if (key === "MULTIDAY_TREND_FOLLOWING") return { sampleLimit: 168, sampleIntervalMs: 60 * 60e3 };
   if (key === "1H_TREND+5M_PULLBACK+RECLAIM") return { sampleLimit: 72, sampleIntervalMs: 5 * 60e3 };
   return { sampleLimit: 24, sampleIntervalMs: 180e3 };
 }
