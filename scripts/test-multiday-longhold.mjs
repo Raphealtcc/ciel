@@ -23,7 +23,7 @@ assert.equal(resolveAdaptivePositionProfile({ strategy: "MULTIDAY_TREND_FOLLOWIN
 assert.equal(resolveAdaptivePositionProfile({ strategy: "1H_TREND+5M_PULLBACK+RECLAIM" }), "STRUCTURE");
 assert.deepEqual(
   resolveAdaptivePositionSampling({ strategy: "MULTIDAY_TREND_FOLLOWING", profile: "STRUCTURE" }),
-  { sampleLimit: 96, sampleIntervalMs: 15 * 60_000 },
+  { sampleLimit: 168, sampleIntervalMs: 60 * 60_000 },
 );
 assert.deepEqual(
   resolveAdaptivePositionSampling({ strategy: "1H_TREND+5M_PULLBACK+RECLAIM", profile: "STRUCTURE" }),
@@ -67,7 +67,7 @@ vm.runInContext(
 );
 assert.deepEqual(
   JSON.parse(JSON.stringify(context.resolveSampling({ strategy: "MULTIDAY_TREND_FOLLOWING", profile: "STRUCTURE" }))),
-  { sampleLimit: 96, sampleIntervalMs: 900_000 },
+  { sampleLimit: 168, sampleIntervalMs: 3_600_000 },
 );
 assert.deepEqual(
   JSON.parse(JSON.stringify(context.resolveSampling({ strategy: "1H_TREND+5M_PULLBACK+RECLAIM", profile: "STRUCTURE" }))),
@@ -76,34 +76,34 @@ assert.deepEqual(
 
 // Existing fast-cadence history is thinned before structural decisions are made.
 const base = 1_800_000_000_000;
-const fastHistory = Array.from({ length: 30 }, (_, i) => ({
+const fastHistory = Array.from({ length: 1000 }, (_, i) => ({
   at: base + i * 60_000,
-  price: 100 + i * 0.01,
+  price: 100 + i * 0.001,
 }));
 const resampled = context.evaluate({
-  side: "LONG", entryPrice: 100, currentPrice: 100.31, stopPrice: 90,
-  trailProfile: "STRUCTURE", sampleLimit: 96, sampleIntervalMs: 15 * 60_000,
-  state: { history: fastHistory }, now: base + 31 * 60_000,
+  side: "LONG", entryPrice: 100, currentPrice: 101, stopPrice: 90,
+  trailProfile: "STRUCTURE", sampleLimit: 168, sampleIntervalMs: 60 * 60_000,
+  state: { history: fastHistory }, now: base + 1001 * 60_000,
 });
 const resampledTimes = resampled.state.history.map(row => row.at);
 for (let i = 1; i < resampledTimes.length; i++) {
-  assert.ok(resampledTimes[i] - resampledTimes[i - 1] >= 15 * 60_000,
-    "legacy fast samples must not leak into the long-hold review window");
+  assert.ok(resampledTimes[i] - resampledTimes[i - 1] >= 60 * 60_000,
+    "legacy fast samples must not leak into the seven-day Multiday review window");
 }
 
-// A full-day Multiday trend calculation must use all 96 quarter-hour samples.
-const fullDayHistory = Array.from({ length: 96 }, (_, i) => ({
-  at: base + i * 15 * 60_000,
+// A full-week Multiday trend calculation must use all 168 hourly samples.
+const fullWeekHistory = Array.from({ length: 168 }, (_, i) => ({
+  at: base + i * 60 * 60_000,
   price: 100 + i * 0.10,
 }));
-const fullDay = context.evaluate({
-  side: "LONG", entryPrice: 100, currentPrice: 109.6, stopPrice: 90,
-  trailProfile: "STRUCTURE", sampleLimit: 96, sampleIntervalMs: 15 * 60_000,
-  state: { history: fullDayHistory, highWaterPrice: 109.5 },
-  now: base + 96 * 15 * 60_000,
+const fullWeek = context.evaluate({
+  side: "LONG", entryPrice: 100, currentPrice: 116.8, stopPrice: 90,
+  trailProfile: "STRUCTURE", sampleLimit: 168, sampleIntervalMs: 60 * 60_000,
+  state: { history: fullWeekHistory, highWaterPrice: 116.7 },
+  now: base + 168 * 60 * 60_000,
 });
-assert.ok(Number(fullDay.trendPct) > 7,
-  "Multiday trend metrics should cover the full 24-hour sample window, not only the last six hours");
+assert.ok(Number(fullWeek.trendPct) > 15,
+  "Multiday trend metrics should cover the full seven-day sample window");
 
 // A negative 8-sample wiggle is not enough to close a Multiday thesis.
 const negativeHistory = Array.from({ length: 8 }, (_, i) => ({
