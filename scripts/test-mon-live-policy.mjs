@@ -19,7 +19,11 @@ assert.ok(oneClick.includes('return normalized === "MON" ? 25 : 50'));
 assert.ok(worker.includes("USDC_PAPER_STARTING_BALANCE = 20"));
 assert.ok(worker.includes("USDC_PAPER_COLLATERAL = 5"));
 assert.ok(worker.includes("USDC_PAPER_LEVERAGE = 20"));
-assert.ok(worker.includes('const sizingLeverage = String(candidate.symbol).toUpperCase() === "MON" ? 25 : 50;'));
+assert.ok(worker.includes('const sizingLeverage = liveMode ? (String(candidate.symbol).toUpperCase() === "MON" ? 25 : PAPER_LEVERAGE) : Math.min(MON_PAPER_LEVERAGE, sizingMaxLeverage);'));
+assert.ok(worker.includes('const livePlanLeverage = String(candidate.symbol).toUpperCase() === "MON" ? 25 : 50;'),
+  "LeverUp live/dry-run sizing keeps the prior 25x MON and 50x other-market policy");
+assert.ok(worker.includes("MON_PAPER_STARTING_BALANCE_MON = 400"));
+assert.ok(worker.includes("MON_PAPER_MARGIN_PER_TRADE_MON = 100"));
 assert.ok(worker.includes('const monLiveMarginCeilingUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));'));
 assert.ok(worker.includes('const monTradeCeilingUsd = candidateSymbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;'));
 assert.ok(worker.includes("MON_LIVE_MARGIN_EXCEEDS_0_90_USD_CEILING"));
