@@ -7,7 +7,7 @@ import {
 } from "./leverup-1ct.js";
 import { ensureLeverUpTokenAllowance } from "./leverup-approval.js";
 import { evaluateAdaptiveLeverUpExit } from "./leverup-adaptive-exits.js";
-import { resolveAdaptivePositionProfile } from "./adaptive-market-position.js";
+import { resolveAdaptivePositionProfile, resolveAdaptivePositionSampling } from "./adaptive-market-position.js";
 import { evaluateHardStopReversal } from "./adaptive-hard-stop-reversal.js";
 import { CIEL_POSITION_REVERSAL_QUEUE_KEY, normalizePositionReversalQueue, reconcilePositionReversalQueue, shouldQueueLiveReversalWatch } from "./position-reversal-queue.js";
 import { getGeminiApiKeys, reviewLeverUpPositionWithAI } from "./leverup-position-ai.js";
@@ -1411,6 +1411,12 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
     // its original entry metadata is missing. Fixed on-chain SL/TP remain authoritative.
     const candidate = saved?.candidate || {};
     const liveTrailProfile = resolveAdaptivePositionProfile({strategy:saved?.strategy,strategyName:saved?.strategyName,strategyId:candidate?.strategyId,strategyKey:candidate?.strategyKey,mode:candidate?.mode,timeframe:candidate?.timeframe});
+    const liveSampling = resolveAdaptivePositionSampling({
+      strategy: saved?.strategy || saved?.strategyName || candidate?.strategy,
+      profile: liveTrailProfile,
+    }) || (liveTrailProfile === "STRUCTURE"
+      ? { sampleLimit: 24, sampleIntervalMs: 180_000 }
+      : { sampleLimit: 16, sampleIntervalMs: 45_000 });
     const partials = []; // TP values are suggestions, not automatic partial-close instructions.
     const completed = Array.isArray(saved?.completedPartialLevels) ? saved.completedPartialLevels : [];
     const adaptiveKey = "ciel:leverup:adaptive-exit:v3:" + tradeId;
@@ -1468,13 +1474,15 @@ export async function runLeverUpPositionManager({ env, db, now = Date.now(), dep
       const liquidityImbalance = bidSize > 0 && askSize > 0 &&
         (position.isLong ? bidSize / askSize < 0.35 : askSize / bidSize < 0.35);
       adaptive = evaluateAdaptiveLeverUpExit({ position, currentPriceRaw: latestPrice, state: adaptiveState || {}, now,
-        sampleLimit: 16, sampleIntervalMs: 45_000, liquidityImbalance,
+        sampleLimit: liveSampling.sampleLimit, sampleIntervalMs: liveSampling.sampleIntervalMs, liquidityImbalance,
         trailProfile: liveTrailProfile, targetPrice: liveTargetPrice });
       if (adaptive?.state && env?.CIEL_STATE?.put) {
         await env.CIEL_STATE.put(adaptiveKey, JSON.stringify(adaptive.state), { expirationTtl: 7 * 24 * 3600 }).catch(() => void 0);
       }
     }
-    const maxHoldAdverseClose = fixedAction.maxHoldReached === true &&
+    // A holding-window expiry is a review checkpoint for structural trends, not
+    // permission to liquidate solely because the position is still underwater.
+    const maxHoldAdverseClose = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true &&
       Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.favourablePct ?? 0) < 0;
     const minimumHoldActive = BigInt(position.earliestCloseTime || 0) > BigInt(Math.floor(now / 1000));
     // Reconcile exact entry SL/TP against the values stored on the live position.

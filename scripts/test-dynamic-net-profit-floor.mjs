@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 const source = await readFile("production/ciel2.worker.js", "utf8");
+const helperStart = source.indexOf("function evaluatePositivePositionHandler2(");
 const start = source.indexOf("function evaluateAdaptiveMarketPosition2(");
 const end = source.indexOf("__name(evaluateAdaptiveMarketPosition2", start);
-assert.ok(start >= 0 && end > start);
-const context = vm.createContext({ adaptiveMarketFinitePositive: v => Number.isFinite(Number(v)) && Number(v) > 0 });
-vm.runInContext(source.slice(start, end) + "\nglobalThis.evaluate = evaluateAdaptiveMarketPosition2;", context);
+assert.ok(helperStart >= 0 && start > helperStart && end > start);
+const context = vm.createContext({
+  adaptiveMarketFinitePositive: v => Number.isFinite(Number(v)) && Number(v) > 0,
+  __name: fn => fn,
+  __name2: fn => fn,
+});
+vm.runInContext(source.slice(helperStart, end) + "\nglobalThis.evaluate = evaluateAdaptiveMarketPosition2;", context);
 const state = {dynamicNetProfitProtectionArmed:true,dynamicNetProfitPeakPct:0.25251185941206067,dynamicNetProfitFloorPct:0.0757535578236182,dynamicNetProfitStopPrice:0.02778823654403679,peakFavourablePct:0.3125,highWaterPrice:0.027826,lowWaterPrice:0.02773904375};
 const args = {side:"SHORT",entryPrice:0.027826,stopPrice:0.027890826,trailingStopBreached:true,state,trailProfile:"STRUCTURE",now:1_800_000_000_000};
 const negative = context.evaluate({...args,currentPrice:0.027815});

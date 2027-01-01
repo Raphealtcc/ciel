@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const source=await readFile("production/ciel2.worker.js","utf8");
-assert.ok(source.includes('reason: "EXPANDED_10_SHADOW_ONLY"'));
+assert.ok(source.includes('reason: "NO_QUALIFIED_LONG_TERM_CANDIDATE"'),
+  "the advisor now waits for a qualified Multiday or 1h+5m setup instead of falling back to short-term strategies");
 assert.ok(!source.includes("candidates.push(monLimitReach)"));
 assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];'),
   "primary strategy rotation contains only Multiday and 1H+5m while Limit Reach is suspended");
@@ -64,6 +65,11 @@ const hourlyStale = researchGate({
   chartEvidence: { volumeRatio: 1.8 }
 }, { orderFlow: { ...freshAgainstFlow, status: "STALE" } });
 assert.ok(hourlyStale.vetoes.includes("HOURLY_TREND_ORDER_FLOW_STALE"));
+const multidayStale = researchGate({
+  strategy: "MULTIDAY_TREND_FOLLOWING", side: "SHORT"
+}, { premiumBps: 0, spreadBps: 0.5, orderFlow: { ...missingFlow, status: "STALE" } });
+assert.ok(multidayStale.vetoes.includes("MULTIDAY_TREND_ORDER_FLOW_STALE"),
+  "a Multiday setup must not pass with explicitly stale order-flow evidence");
 const hourlyLowVolume = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.1 }
@@ -112,11 +118,15 @@ const wideSpreadHourly = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.5 }
 }, { spreadBps: 1.0, orderFlow: cleanFlow });
-assert.ok(wideSpreadHourly.vetoes.includes("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS"));
+assert.ok(wideSpreadHourly.vetoes.includes("CORE_TREND_SPREAD_ABOVE_075_BPS"));
+const wideSpreadMultiday = researchGate({
+  strategy: "MULTIDAY_TREND_FOLLOWING", side: "SHORT"
+}, { spreadBps: 1.0, premiumBps: 0, orderFlow: cleanFlow });
+assert.ok(wideSpreadMultiday.vetoes.includes("CORE_TREND_SPREAD_ABOVE_075_BPS"));
 const wideSpreadRange = researchGate({
   strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG"
 }, { spreadBps: 0.8, orderFlow: cleanFlow });
-assert.ok(wideSpreadRange.vetoes.includes("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS"));
+assert.ok(wideSpreadRange.vetoes.includes("CORE_TREND_SPREAD_ABOVE_075_BPS"));
 const tightSpreadRange = researchGate({
   strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG"
 }, { spreadBps: 0.7, orderFlow: missingFlow });

@@ -23,7 +23,7 @@ export function evaluateAdaptiveLeverUpExit({ position, currentPriceRaw, state =
     trailProfile,
     state, now, sampleIntervalMs,
     liquidityImbalance: liquidityImbalance === true,
-    sampleLimit: Math.max(8, Math.min(24, Number(sampleLimit) || 24)),
+    sampleLimit: Math.max(8, Math.min(168, Number(sampleLimit) || 24)),
   });
   const nextState = {
     ...(result.state || state),
