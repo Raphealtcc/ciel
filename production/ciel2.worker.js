@@ -36553,8 +36553,6 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
         const confluenceAdjustment = confluencePct === null ? 0 : Math.max(-0.02, Math.min(0.02, (confluencePct / 100 - 0.5) * 0.04));
         const pattern = matchHistoricalDailyCandlePatterns(dailyCandleRows, now, side);
         const patternAdjustment = pattern?.available === true ? Number(pattern.scoreAdjustment) || 0 : 0;
-        const priorScore = Number(symbolCandidate.adaptiveScore ?? symbolCandidate.confidence ?? 0);
-        symbolCandidate.adaptiveScore = Number((priorScore + confluenceAdjustment + patternAdjustment).toFixed(6));
         symbolCandidate.multiHourTrend = multiHourTrendContext;
         symbolCandidate.multiHourConfluence = {
           alignedFrames, directionalFrames: usableFrames.length,
@@ -36562,6 +36560,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
           qualityAdjustment: Number(confluenceAdjustment.toFixed(4))
         };
         symbolCandidate.dailyPatternRecognition = pattern;
+        symbolCandidate.patternRecognitionAdjustment = Number(patternAdjustment.toFixed(4));
         if (!symbolCandidate.chartEvidence || typeof symbolCandidate.chartEvidence !== "object") symbolCandidate.chartEvidence = {};
         symbolCandidate.chartEvidence.multiHourTrend = multiHourTrendContext;
         symbolCandidate.chartEvidence.multiHourConfluence = symbolCandidate.multiHourConfluence;
@@ -36752,7 +36751,18 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
       candidate.directionalEvidenceAdjustment = candidateDirectionalEvidenceAdjustment(candidate, selectionMarket, selectionForecast);
       candidate.marketRegimePriority = candidateMarketRegimePriority(candidate, selectionMarket.marketBreadth, selectionMarket.marketBreadth.multiTimeframeComparison, now);
-      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0) + Number(candidate.marketRegimePriority || 0);
+      const multiHourQualityAdjustment = Number(candidate.multiHourConfluence?.qualityAdjustment) || 0;
+      const historicalPatternAdjustment = candidate.dailyPatternRecognition?.available === true
+        ? Number(candidate.dailyPatternRecognition.scoreAdjustment) || 0 : 0;
+      candidate.adaptiveScore = Number((
+        Number(candidate.confidence) * candidate.adaptiveMultiplier +
+        candidate.strategyPriority + feeEdgePriority +
+        Number(candidate.directionalEvidenceAdjustment.adjustment || 0) +
+        Number(candidate.marketRegimePriority || 0) +
+        multiHourQualityAdjustment + historicalPatternAdjustment
+      ).toFixed(6));
+      candidate.patternRecognitionAdjustment = Number(historicalPatternAdjustment.toFixed(4));
+      candidate.multiHourQualityAdjustment = Number(multiHourQualityAdjustment.toFixed(4));
     }
     const preferredExpansion = eligibleGroup.find((candidate) => String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION" && expansionEntryEligibleSymbols.has(symbol) && confirmedExpansionBySymbol.get(symbol)?.side === candidate.side);
     // A confirmed expansion remains a small tie-break preference, not an
@@ -36878,7 +36888,15 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const netRewardPct = targetPct - 0.06, netRiskPct = stopPct + 0.06;
       candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
       const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
-      candidate.adaptiveScore = Number(candidate.confidence) + candidate.strategyPriority + feeEdgePriority;
+      const multiHourQualityAdjustment = Number(candidate.multiHourConfluence?.qualityAdjustment) || 0;
+      const historicalPatternAdjustment = candidate.dailyPatternRecognition?.available === true
+        ? Number(candidate.dailyPatternRecognition.scoreAdjustment) || 0 : 0;
+      candidate.adaptiveScore = Number((
+        Number(candidate.confidence) + candidate.strategyPriority + feeEdgePriority +
+        multiHourQualityAdjustment + historicalPatternAdjustment
+      ).toFixed(6));
+      candidate.patternRecognitionAdjustment = Number(historicalPatternAdjustment.toFixed(4));
+      candidate.multiHourQualityAdjustment = Number(multiHourQualityAdjustment.toFixed(4));
     }
   }
   if (paperStorage) {
