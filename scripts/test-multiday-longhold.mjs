@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import {
   evaluateAdaptiveMarketPosition,
+  evaluatePositivePositionHandler,
+  evaluateNegativePositionHandler,
   resolveAdaptivePositionProfile,
   resolveAdaptivePositionSampling,
 } from "../src/adaptive-market-position.js";
@@ -40,10 +42,20 @@ assert.ok(worker.includes("trendSampling.sampleLimit"));
 assert.ok(worker.includes("trendSampling.sampleIntervalMs"));
 assert.ok(worker.includes("liveTrendSampling.sampleLimit"));
 assert.ok(worker.includes("liveTrendSampling.sampleIntervalMs"));
-assert.ok(worker.includes("!structureProfile && history.length >= 8"),
-  "short-horizon counterfactual cuts must not close structural trend positions");
-assert.ok(worker.includes("recent.length >= (structureProfile ? 12 : 6)"),
-  "structural winners need a longer deterioration sequence before discretionary close");
+assert.ok(worker.includes("function evaluatePositivePositionHandler2("));
+assert.ok(worker.includes("function evaluateNegativePositionHandler2("));
+assert.ok(worker.includes("minimumHistory = multiDay ? 48 : 36"),
+  "structural negative exits require a full multi-hour evidence window");
+assert.ok(worker.includes("minimumStreak = multiDay ? 8 : 12"),
+  "structural negative exits require sustained adverse movement, not a short price wiggle");
+assert.ok(worker.includes('const prioritySymbolOrder = ["ETH", "BTC", "SOL", "MON"];'));
+assert.ok(worker.includes("function rankTradeCandidatesByQuality("));
+assert.ok(!worker.includes("analyzeTrendPullbackEntry(sym, candles.one, candles.five"),
+  "the short-term 1m/5m pullback strategy must not run in the actionable scanner");
+assert.ok(!worker.includes("analyzeMarketBreadthImpulse(sym, candles?.one"),
+  "the short-term market-breadth impulse strategy must not run in the actionable scanner");
+assert.ok(!worker.includes("analyzeLimitReach(sym, monHistory"),
+  "Limit Reach must be inactive rather than merely filtered after generating a candidate");
 assert.ok(worker.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(168, Number(sampleLimit) || 24)) : 8;"),
   "structural trend analysis must use the complete configured sample history");
 
@@ -57,14 +69,27 @@ assert.ok(evaluatorStart >= 0 && evaluatorEnd > evaluatorStart);
 const context = vm.createContext({
   adaptiveMarketFinitePositive: value => Number.isFinite(Number(value)) && Number(value) > 0,
   adaptiveMarketClamp: (value, min, max) => Math.max(min, Math.min(max, value)),
+  __name: fn => fn,
+  __name2: fn => fn,
 });
 vm.runInContext(
-  worker.slice(helperStart, helperEnd) + "\n" +
-  worker.slice(evaluatorStart, evaluatorEnd) +
+  worker.slice(helperStart, evaluatorEnd) +
   "\nglobalThis.resolveSampling = resolveTrendPositionSampling2;" +
   "\nglobalThis.evaluate = evaluateAdaptiveMarketPosition2;",
   context,
 );
+const rankStart = worker.indexOf("function rankTradeCandidatesByQuality(");
+const rankEnd = worker.indexOf("\n__name(rankTradeCandidatesByQuality", rankStart);
+assert.ok(rankStart >= 0 && rankEnd > rankStart);
+vm.runInContext(worker.slice(rankStart, rankEnd) +
+  "\nglobalThis.rankCandidates = rankTradeCandidatesByQuality;", context);
+const ranked = context.rankCandidates([
+  { symbol: "BTC", strategy: "1H_TREND+5M_PULLBACK+RECLAIM", adaptiveScore: 0.90 },
+  { symbol: "ETH", strategy: "1H_TREND+5M_PULLBACK+RECLAIM", adaptiveScore: 0.90 },
+  { symbol: "DOGE", strategy: "MULTIDAY_TREND_FOLLOWING", adaptiveScore: 0.95 },
+], ["ETH", "BTC", "SOL", "MON"]);
+assert.deepEqual(ranked.map(row => row.symbol), ["DOGE", "ETH", "BTC"],
+  "quality score outranks symbol preference; ETH wins equal-score ties over BTC");
 assert.deepEqual(
   JSON.parse(JSON.stringify(context.resolveSampling({ strategy: "MULTIDAY_TREND_FOLLOWING", profile: "STRUCTURE" }))),
   { sampleLimit: 168, sampleIntervalMs: 3_600_000 },
@@ -123,7 +148,7 @@ assert.notEqual(negativeCounterfactual.reason, "NEGATIVE_COUNTERFACTUAL_FAILED_T
 // still close it after the longer structural evidence threshold is reached.
 const makeDecline = count => Array.from({ length: count }, (_, i) => ({
   at: base + i * 60 * 60_000,
-  price: 110 - i,
+  price: 110 - i * 0.25,
 }));
 const shortDecline = context.evaluate({
   side: "LONG", entryPrice: 90, currentPrice: 100, stopPrice: 70,
@@ -136,11 +161,31 @@ assert.notEqual(shortDecline.action, "CLOSE",
 const confirmedDecline = context.evaluate({
   side: "LONG", entryPrice: 90, currentPrice: 98, stopPrice: 70,
   trailProfile: "STRUCTURE", sampleLimit: 168, sampleIntervalMs: 60 * 60_000,
-  state: { history: makeDecline(12), highWaterPrice: 110 },
-  now: base + 12 * 60 * 60_000,
+  state: { history: makeDecline(48), highWaterPrice: 110 },
+  now: base + 48 * 60 * 60_000,
 });
 assert.equal(confirmedDecline.action, "CLOSE");
 assert.equal(confirmedDecline.reason, "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT");
+
+const structuralLossHistory = Array.from({ length: 48 }, (_, i) => ({
+  at: base + i * 60 * 60_000,
+  price: 100 - i * 0.28,
+}));
+const briefNegativeThesis = evaluateNegativePositionHandler({
+  currentNetProfitPct: -8, trendProfile: true, sampleIntervalMs: 60 * 60_000,
+  historyLength: 47, stopDistancePct: 15, atrProxyPct: 0.28, adverseMovePct: 13.5,
+  closeScore: 4, adverseTrend: true, adverseMomentum: true, priceAgainstMean: true,
+  structureAgainst: true, adverseStreak: 12,
+});
+assert.equal(briefNegativeThesis, null,
+  "a negative position must not be closed before the multi-day handler has its full evidence window");
+const invalidatedNegativeThesis = evaluateNegativePositionHandler({
+  currentNetProfitPct: -13.5, trendProfile: true, sampleIntervalMs: 60 * 60_000,
+  historyLength: 48, stopDistancePct: 15, atrProxyPct: 0.28, adverseMovePct: 13.5,
+  closeScore: 4, adverseTrend: true, adverseMomentum: true, priceAgainstMean: true,
+  structureAgainst: true, adverseStreak: 12,
+});
+assert.equal(invalidatedNegativeThesis.reason, "STRUCTURAL_THESIS_INVALIDATED");
 
 // Emergency hard stops remain absolute and immediate, including on Multiday trades.
 const hardStop = context.evaluate({
