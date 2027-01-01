@@ -37196,7 +37196,10 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
         scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason });
       }
       if (!paperTradingEnabled) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRIES_DISABLED" });
-      const paperLine = !paperTradingEnabled ? "\n\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + "RESEARCH DIRECTION" + " · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperResult.trade.marginUSDC + " USDC · " + Number(paperResult.availableBalanceUSDC).toFixed(2) + " USDC free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
+      const paperCurrencyLabel = liveMode ? "USDC" : "MON";
+      const paperMarginLabel = liveMode ? Number(paperResult?.trade?.marginMon ?? USDC_PAPER_COLLATERAL) : Number(paperResult?.trade?.marginMon ?? MON_PAPER_MARGIN_PER_TRADE_MON);
+      const paperAvailableLabel = Number(paperResult?.availableBalanceMon ?? (liveMode ? candidateUsdcCash : candidatePaperCash));
+      const paperLine = !paperTradingEnabled ? "\\n\\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + "RESEARCH DIRECTION" + " · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperMarginLabel.toFixed(2) + " " + paperCurrencyLabel + " margin · " + paperAvailableLabel.toFixed(2) + " " + paperCurrencyLabel + " free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
       if (candidate.reversalRequestId && paperResult?.opened && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source !== "LIVE") await updateCielPositionReversalQueue(env, candidate.reversalRequestId, { status: "COMPLETED", paperOpenedAt: now, paperSignalId: id }, now);
       const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);
       await notify(env, compactCielSetupMessage(position, candidate, reviewed, monUsdPrice2, forecast, leverUpPlan) + paperLine + "\n\n" + leverUpLine, [
@@ -38451,25 +38454,24 @@ var HyperliquidFeed = class {
     if (path === "/paper/reset" && request.method === "POST") {
       try {
         let result;
+        const legacyUsdc = new URL(request.url).searchParams.get("currency")?.toUpperCase() === "USDC";
+        const accountKey = legacyUsdc ? USDC_PAPER_ACCOUNT_KEY : MON_PAPER_ACCOUNT_KEY;
+        const currency = legacyUsdc ? "USDC" : "MON";
+        const startingBalance = legacyUsdc ? USDC_PAPER_STARTING_BALANCE : MON_PAPER_STARTING_BALANCE_MON;
+        const monUsdAtReset = legacyUsdc ? 1 : Number(this.latest.MON) || 0;
         await this.state.storage.transaction(async () => {
-          const previous = await this.state.storage.get(USDC_PAPER_ACCOUNT_KEY);
+          const previous = await this.state.storage.get(accountKey);
           const previousTrades = Array.isArray(previous?.trades) ? previous.trades : [];
           const closedTrades = previousTrades.filter((trade) => trade?.status === "CLOSED");
           const openTrades = previousTrades.filter((trade) => trade?.status === "OPEN");
           const now = Date.now();
           const resetClosedTrades = openTrades.map((trade) => ({
-            ...trade,
-            status: "CLOSED",
-            exitPrice: Number(trade.entryPrice) || null,
-            exitMonUsd: 1,
-            closedAtMs: now,
-            closeReason: "ACCOUNT_RESET",
-            resetClosed: true,
-            grossPnlMon: 0,
-            grossPnlUsd: 0,
-            returnOnMarginPct: 0
+            ...trade, status: "CLOSED", exitPrice: Number(trade.entryPrice) || null,
+            exitMonUsd: monUsdAtReset || Number(trade.entryMonUsd) || 0,
+            closedAtMs: now, closeReason: "ACCOUNT_RESET", resetClosed: true,
+            grossPnlMon: 0, grossPnlUsd: 0, feeMon: 0, feeUsd: 0, netPnlMon: 0, netPnlUsd: 0, returnOnMarginPct: 0
           }));
-          const state = freshUsdcPaperState(now);
+          const state = legacyUsdc ? freshUsdcPaperState(now) : freshMonPaperState(now);
           state.trades = [...resetClosedTrades, ...closedTrades].slice(0, 1e3);
           state.closedCount = 0;
           state.wins = 0;
@@ -38477,8 +38479,10 @@ var HyperliquidFeed = class {
           state.breakeven = 0;
           state.resetAtMs = now;
           state.resetReason = "User-requested paper account restart";
-          await this.state.storage.put(USDC_PAPER_ACCOUNT_KEY, state);
-          result = { ok: true, currency: "USDC", startingBalanceUSDC: 20, availableBalanceUSDC: 20, startingBalanceMon: 20, availableBalanceMon: 20, openPositionsClosed: openTrades.length, historicalClosedTradesPreserved: closedTrades.length, resetClosedTradesRecorded: resetClosedTrades.length, realizedPnlUSDC: 0, realizedPnlMon: 0 };
+          await this.state.storage.put(accountKey, state);
+          result = legacyUsdc
+            ? { ok: true, currency, startingBalanceUSDC: startingBalance, availableBalanceUSDC: startingBalance, openPositionsClosed: openTrades.length, historicalClosedTradesPreserved: closedTrades.length, resetClosedTradesRecorded: resetClosedTrades.length, realizedPnlUSDC: 0 }
+            : { ok: true, currency, startingBalanceMon: startingBalance, availableBalanceMon: startingBalance, marginPerTradeMon: MON_PAPER_MARGIN_PER_TRADE_MON, openPositionsClosed: openTrades.length, historicalClosedTradesPreserved: closedTrades.length, resetClosedTradesRecorded: resetClosedTrades.length, realizedPnlMon: 0 };
         });
         return json(result);
       } catch (error) {
