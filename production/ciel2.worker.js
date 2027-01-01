@@ -31445,6 +31445,21 @@ async function ensureMonPaperState(storage, now = Date.now()) {
 __name(ensureMonPaperState, "ensureMonPaperState");
 __name2(ensureMonPaperState, "ensureMonPaperState");
 
+function monPaperLeverageForRisk(symbol, stopPct, startingBalanceMon, openRiskMon = 0) {
+  const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[String(symbol || "").toUpperCase()]);
+  const starting = Number(startingBalanceMon);
+  const stop = Number(stopPct);
+  if (!(marketMaxLeverage >= 1 && starting > 0 && stop > 0)) return 0;
+  const tradeBudget = starting * paperTradeRiskLimitPct("MULTIDAY_TREND_FOLLOWING") / 100;
+  const remainingPortfolio = Math.max(0, starting * 0.20 - Math.max(0, Number(openRiskMon) || 0));
+  const allowedRisk = Math.min(tradeBudget, remainingPortfolio);
+  const riskPerLeverage = MON_PAPER_MARGIN_PER_TRADE_MON * stop / 100;
+  if (!(riskPerLeverage > 0 && allowedRisk > 0)) return 0;
+  return Math.max(0, Math.min(MON_PAPER_LEVERAGE, marketMaxLeverage, Math.floor(allowedRisk / riskPerLeverage)));
+}
+__name(monPaperLeverageForRisk, "monPaperLeverageForRisk");
+__name2(monPaperLeverageForRisk, "monPaperLeverageForRisk");
+
 async function openMonPaperTrade(storage, params = {}) {
   if (!storage?.get || !storage?.put || !storage?.transaction) return { opened: false, reason: "MON_PAPER_STORAGE_UNAVAILABLE" };
   const symbol = String(params.symbol || "").trim().toUpperCase();
@@ -31464,8 +31479,7 @@ async function openMonPaperTrade(storage, params = {}) {
   const monUsd = Number(params.monUsdPrice);
   if (!(monUsd > 0 && Number.isFinite(monUsd))) return { opened: false, reason: "MON_USD_PRICE_UNAVAILABLE" };
   const maxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]);
-  const leverage = Math.min(MON_PAPER_LEVERAGE, maxLeverage);
-  if (!(Number.isFinite(leverage) && leverage >= 1)) return { opened: false, reason: "MON_PAPER_MARKET_LEVERAGE_UNAVAILABLE" };
+  if (!(Number.isFinite(maxLeverage) && maxLeverage >= 1)) return { opened: false, reason: "MON_PAPER_MARKET_LEVERAGE_UNAVAILABLE" };
   const margin = MON_PAPER_MARGIN_PER_TRADE_MON;
   const stopPct = Number(params.stopPct);
   const riskPct = paperDirectionalStopRiskPct({ side, entryPrice: entry, stopPrice: stop, stopPct });
@@ -31496,6 +31510,13 @@ async function openMonPaperTrade(storage, params = {}) {
     const tradeBudget = starting * paperTradeRiskLimitPct(strategy) / 100;
     const portfolioBudget = starting * 0.20;
     const remainingPortfolio = Math.max(0, portfolioBudget - openRisk);
+    const allowedRisk = Math.min(tradeBudget, remainingPortfolio);
+    const leverage = monPaperLeverageForRisk(symbol, riskPct, starting, openRisk);
+    if (!(leverage >= 1)) {
+      result = { opened: false, reason: "MON_PAPER_RISK_BUDGET_CANNOT_SUPPORT_MINIMUM_LEVERAGE", marginMon: margin, tradeRiskBudgetMon: tradeBudget, remainingPortfolioRiskMon: remainingPortfolio };
+      return;
+    }
+    const proposedRisk = margin * leverage * riskPct / 100;
     if (proposedRisk > tradeBudget + 1e-9) {
       result = { opened: false, reason: "MON_PAPER_TRADE_STOP_RISK_EXCEEDED", proposedStopRiskMon: proposedRisk, tradeRiskBudgetMon: tradeBudget, leverage };
       return;
