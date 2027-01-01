@@ -50,6 +50,16 @@ assert.ok(source.includes("minimumHistory = structureProfile ? (multiDay ? 48 : 
 assert.ok(source.includes("minimumStreak = structureProfile ? (multiDay ? 8 : 12) : 3"));
 assert.ok(source.includes('const prioritySymbolOrder = ["ETH", "BTC", "SOL", "MON"];'));
 assert.ok(source.includes("rankTradeCandidatesByQuality"));
+assert.ok(source.includes("MON_PAPER_STARTING_BALANCE_MON = 400"));
+assert.ok(source.includes("MON_PAPER_MARGIN_PER_TRADE_MON = 100"));
+assert.ok(source.includes('const requiredPaperMargin = liveMode'));
+assert.ok(source.includes("function buildMultiHourTrendContext("));
+assert.ok(source.includes("function matchHistoricalDailyCandlePatterns("));
+assert.ok(source.includes("minSeparationDays: 14"));
+assert.ok(source.includes("noLookahead: true"));
+assert.ok(source.includes("1D","2D","3D","4D","5D","6D","1W"));
+assert.ok(source.includes("symbolCandidate.multiHourTrend = multiHourTrendContext"));
+assert.ok(source.includes("symbolCandidate.dailyPatternRecognition = pattern"));
 assert.ok(!source.includes("analyzeTrendPullbackEntry(sym, candles.one, candles.five"),
   "short-term pullback analyzer must not run in the actionable scan");
 assert.ok(!source.includes("analyzeMarketBreadthImpulse(sym, candles?.one"),
