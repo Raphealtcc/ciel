@@ -30530,6 +30530,10 @@ var LEVERUP_MARKET_MAX_LEVERAGE = Object.freeze({
   XMR: 25
 });
 var PAPER_ACCOUNT_KEY = "ciel:paper:account:v1";
+var MON_PAPER_ACCOUNT_KEY = "ciel:paper:account:mon:v1";
+var MON_PAPER_STARTING_BALANCE_MON = 400;
+var MON_PAPER_MARGIN_PER_TRADE_MON = 100;
+var MON_PAPER_LEVERAGE = 50;
 var USDC_PAPER_ACCOUNT_KEY = "ciel:paper:account:usdc:v1";
 var PAPER_STARTING_BALANCE_MON = 100;
 var PAPER_LEVERAGE = 50;
@@ -31400,6 +31404,135 @@ __name(freshPaperState, "freshPaperState");
 function freshUsdcPaperState(now = Date.now()) { return { version: 1, currency: "USDC", startingBalanceMon: USDC_PAPER_STARTING_BALANCE, availableBalanceMon: USDC_PAPER_STARTING_BALANCE, realizedPnlMon: 0, realizedPnlUsd: 0, wins: 0, losses: 0, breakeven: 0, closedCount: 0, trades: [], createdAtMs: now, updatedAtMs: now }; }
 __name(freshUsdcPaperState, "freshUsdcPaperState");
 __name2(freshPaperState, "freshPaperState");
+
+function freshMonPaperState(now = Date.now()) {
+  return {
+    version: 1, currency: "MON",
+    startingBalanceMon: MON_PAPER_STARTING_BALANCE_MON,
+    availableBalanceMon: MON_PAPER_STARTING_BALANCE_MON,
+    realizedPnlMon: 0, realizedPnlUsd: 0,
+    wins: 0, losses: 0, breakeven: 0, closedCount: 0,
+    trades: [], createdAtMs: now, updatedAtMs: now
+  };
+}
+__name(freshMonPaperState, "freshMonPaperState");
+__name2(freshMonPaperState, "freshMonPaperState");
+
+async function ensureMonPaperState(storage, now = Date.now()) {
+  if (!storage?.get || !storage?.put) throw new Error("MON paper storage unavailable");
+  let state = await storage.get(MON_PAPER_ACCOUNT_KEY);
+  if (!state || typeof state !== "object") {
+    state = freshMonPaperState(now);
+    await storage.put(MON_PAPER_ACCOUNT_KEY, state);
+    return state;
+  }
+  if (!Array.isArray(state.trades)) state.trades = [];
+  const previousStarting = Math.max(0, Number(state.startingBalanceMon) || 0);
+  if (previousStarting < MON_PAPER_STARTING_BALANCE_MON) {
+    const topUp = MON_PAPER_STARTING_BALANCE_MON - previousStarting;
+    state.startingBalanceMon = MON_PAPER_STARTING_BALANCE_MON;
+    state.availableBalanceMon = Math.max(0, Number(state.availableBalanceMon ?? previousStarting) + topUp);
+    state.currency = "MON";
+    state.updatedAtMs = now;
+    await storage.put(MON_PAPER_ACCOUNT_KEY, state);
+  } else if (state.currency !== "MON") {
+    state.currency = "MON";
+    state.updatedAtMs = now;
+    await storage.put(MON_PAPER_ACCOUNT_KEY, state);
+  }
+  return state;
+}
+__name(ensureMonPaperState, "ensureMonPaperState");
+__name2(ensureMonPaperState, "ensureMonPaperState");
+
+async function openMonPaperTrade(storage, params = {}) {
+  if (!storage?.get || !storage?.put || !storage?.transaction) return { opened: false, reason: "MON_PAPER_STORAGE_UNAVAILABLE" };
+  const symbol = String(params.symbol || "").trim().toUpperCase();
+  if (!["BTC","ETH","SOL","BNB","HYPE","XRP","ONDO","KPEPE","TRX","AAVE","ADA","DOGE","LINK","PUMP","SEI","SUI","UNI","VIRTUAL","MON"].includes(symbol)) {
+    return { opened: false, reason: "MON_PAPER_UNSUPPORTED_SYMBOL" };
+  }
+  const strategy = String(params.strategy || "").toUpperCase();
+  if (strategy.includes("LIMIT_REACH")) return { opened: false, reason: "LIMIT_REACH_SUSPENDED_BY_USER" };
+  const side = String(params.side || "").trim().toUpperCase();
+  const entry = Number(params.entryPrice), stop = Number(params.stopPrice), target = Number(params.targetPrice);
+  if (!["LONG","SHORT"].includes(side)) return { opened: false, reason: "INVALID_TRADE_SIDE" };
+  if (!(entry > 0 && stop > 0 && target > 0) ||
+      side === "LONG" && !(stop < entry && target > entry) ||
+      side === "SHORT" && !(stop > entry && target < entry)) {
+    return { opened: false, reason: "DIRECTION_LEVEL_MISMATCH" };
+  }
+  const monUsd = Number(params.monUsdPrice);
+  if (!(monUsd > 0 && Number.isFinite(monUsd))) return { opened: false, reason: "MON_USD_PRICE_UNAVAILABLE" };
+  const maxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]);
+  const leverage = Math.min(MON_PAPER_LEVERAGE, maxLeverage);
+  if (!(Number.isFinite(leverage) && leverage >= 1)) return { opened: false, reason: "MON_PAPER_MARKET_LEVERAGE_UNAVAILABLE" };
+  const margin = MON_PAPER_MARGIN_PER_TRADE_MON;
+  const stopPct = Number(params.stopPct);
+  const riskPct = paperDirectionalStopRiskPct({ side, entryPrice: entry, stopPrice: stop, stopPct });
+  if (!(Number.isFinite(stopPct) && stopPct > 0 && stopPct < 100 && riskPct !== null)) {
+    return { opened: false, reason: "MON_PAPER_STOP_INVALID" };
+  }
+  const now = Number(params.now) || Date.now();
+  let result = null;
+  await storage.transaction(async () => {
+    const state = await ensureMonPaperState(storage, now);
+    if (state.trades.some(t => t.signalId === params.signalId)) {
+      result = { opened: false, duplicate: true, reason: "MON_PAPER_DUPLICATE_SIGNAL", availableBalanceMon: Number(state.availableBalanceMon) || 0 };
+      return;
+    }
+    if (state.trades.some(t => t.status === "OPEN" && String(t.symbol || "").toUpperCase() === symbol)) {
+      result = { opened: false, reason: "MON_PAPER_POSITION_ALREADY_OPEN", availableBalanceMon: Number(state.availableBalanceMon) || 0 };
+      return;
+    }
+    const available = Number(state.availableBalanceMon) || 0;
+    if (available + 1e-9 < margin) {
+      result = { opened: false, reason: "MON_PAPER_INSUFFICIENT_FREE_COLLATERAL", requiredMarginMon: margin, availableBalanceMon: available };
+      return;
+    }
+    const starting = Number(state.startingBalanceMon) || MON_PAPER_STARTING_BALANCE_MON;
+    const openRisk = state.trades.filter(t => t.status === "OPEN")
+      .reduce((sum,t) => sum + paperDirectionalStopRiskMon(t, starting), 0);
+    const proposedRisk = margin * leverage * riskPct / 100;
+    const tradeBudget = starting * paperTradeRiskLimitPct(strategy) / 100;
+    const portfolioBudget = starting * 0.20;
+    const remainingPortfolio = Math.max(0, portfolioBudget - openRisk);
+    if (proposedRisk > tradeBudget + 1e-9) {
+      result = { opened: false, reason: "MON_PAPER_TRADE_STOP_RISK_EXCEEDED", proposedStopRiskMon: proposedRisk, tradeRiskBudgetMon: tradeBudget, leverage };
+      return;
+    }
+    if (proposedRisk > remainingPortfolio + 1e-9) {
+      result = { opened: false, reason: "MON_PAPER_PORTFOLIO_STOP_RISK_EXCEEDED", proposedStopRiskMon: proposedRisk, remainingPortfolioRiskMon: remainingPortfolio, leverage };
+      return;
+    }
+    const isLimitReach = false;
+    const trade = {
+      signalId: String(params.signalId || crypto.randomUUID()),
+      symbol, side, currency: "MON", marginMon: margin, leverage,
+      entryPrice: entry, entryMonUsd: monUsd,
+      stopPrice: stop, targetPrice: target,
+      stopPct, stopRiskPct: riskPct, targetPct: Number(params.targetPct),
+      confidence: Number(params.confidence) || null,
+      strategy: String(params.strategy || ""), mode: params.mode || "TREND_HOLD",
+      regime: String(params.regime || ""), learningSnapshot: params.learningSnapshot || null,
+      positionManagerProfile: resolveAdaptivePositionProfile2({ strategy: params.strategy, mode: params.mode, timeframe: params.timeframe }),
+      initialStopPrice: stop, initialTargetPrice: target,
+      initialStopPct: stopPct, initialTargetPct: Number(params.targetPct) || null,
+      initialHoldMinutes: Number(params.holdMinutes) || 240,
+      openedAtMs: now, expiresAtMs: now + Number(params.holdMinutes || 240) * 6e4,
+      status: "OPEN"
+    };
+    state.availableBalanceMon = available - margin;
+    state.trades.unshift(trade);
+    state.trades = state.trades.slice(0, 1000);
+    state.updatedAtMs = now;
+    await storage.put(MON_PAPER_ACCOUNT_KEY, state);
+    result = { opened: true, currency: "MON", trade, availableBalanceMon: state.availableBalanceMon };
+  });
+  return result;
+}
+__name(openMonPaperTrade, "openMonPaperTrade");
+__name2(openMonPaperTrade, "openMonPaperTrade");
+
 function paperCollateralUsdForLeverage(leverage) {
   if (Number(leverage) === 25) return 0.86;
   if (Number(leverage) === 50) return 0.43;
