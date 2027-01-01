@@ -167,10 +167,19 @@ const confirmedDecline = context.evaluate({
 assert.equal(confirmedDecline.action, "CLOSE");
 assert.equal(confirmedDecline.reason, "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT");
 
-const structuralLossHistory = Array.from({ length: 48 }, (_, i) => ({
-  at: base + i * 60 * 60_000,
-  price: 100 - i * 0.28,
-}));
+const positiveStructuralExit = evaluatePositivePositionHandler({
+  netProfitableNow: true, trendProfile: true, sampleIntervalMs: 60 * 60_000,
+  historyLength: 48, peakFavourablePct: 5, profitArmPct: 1, givebackPct: 3,
+  atrProxyPct: 0.1, closeScore: 4, adverseTrend: true, adverseMomentum: true,
+  priceAgainstMean: true, structureAgainst: true, adverseStreak: 8,
+});
+assert.equal(positiveStructuralExit.reason, "STRUCTURAL_PROFIT_REVERSAL_CONFIRMED");
+assert.equal(evaluatePositivePositionHandler({
+  netProfitableNow: true, trendProfile: true, sampleIntervalMs: 60 * 60_000,
+  historyLength: 47, peakFavourablePct: 5, profitArmPct: 1, givebackPct: 3,
+  atrProxyPct: 0.1, closeScore: 4, adverseTrend: true, adverseMomentum: true,
+  priceAgainstMean: true, structureAgainst: true, adverseStreak: 8,
+}), null, "positive manager waits for a complete multi-day evidence window");
 const briefNegativeThesis = evaluateNegativePositionHandler({
   currentNetProfitPct: -8, trendProfile: true, sampleIntervalMs: 60 * 60_000,
   historyLength: 47, stopDistancePct: 15, atrProxyPct: 0.28, adverseMovePct: 13.5,
