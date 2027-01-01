@@ -50,6 +50,9 @@ assert.ok(coordinator.includes('liveTrailProfile !== "STRUCTURE" && fixedAction.
   "live structural expiry is a review checkpoint, not an automatic close");
 assert.ok(worker.includes("function evaluatePositivePositionHandler2("));
 assert.ok(worker.includes("function evaluateNegativePositionHandler2("));
+assert.ok(worker.includes("MULTIDAY_DAILY_STRUCTURAL_PIVOT_UNAVAILABLE"));
+assert.ok(worker.includes('stopSource:"DAILY_SWING_PLUS_1H_AND_5M_PIVOT"'));
+assert.ok(worker.includes("MULTIDAY_TREND_ORDER_FLOW_STALE"));
 assert.ok(worker.includes("minimumHistory = multiDay ? 48 : 36"),
   "structural negative exits require a full multi-hour evidence window");
 assert.ok(worker.includes("minimumStreak = multiDay ? 8 : 12"),
