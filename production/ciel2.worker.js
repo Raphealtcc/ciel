@@ -37407,9 +37407,9 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const livePlanChosenMargin = livePlanLimits.feasible
       ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, livePlanLimits)
       : null;
-    const monLiveMarginCeilingUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
+    const monLiveMarginCeilingForLivePlanUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
     const livePlanMargin = String(candidate.symbol).toUpperCase() === "MON" && Number.isFinite(livePlanChosenMargin) && monUsdPrice2 > 0
-      ? Math.min(livePlanChosenMargin, Math.floor((monLiveMarginCeilingUsd / monUsdPrice2) * 1e8) / 1e8)
+      ? Math.min(livePlanChosenMargin, Math.floor((monLiveMarginCeilingForLivePlanUsd / monUsdPrice2) * 1e8) / 1e8)
       : livePlanChosenMargin;
     const livePlanPaperSizing = { ...livePlanLimits,
       feasible: Boolean(livePlanLimits.feasible && Number.isFinite(livePlanMargin) && sharedPaperRisk.feasible),
