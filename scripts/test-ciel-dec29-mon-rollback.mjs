@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const source = await readFile("production/ciel2.worker.js", "utf8");
+const wrangler = await readFile("wrangler.jsonc", "utf8");
 assert.ok(source.includes("function analyzeMultiDayTrendPullback("));
 assert.ok(source.includes("function analyzeHourlyTrendPullback("));
 const hourlyStart = source.indexOf("function analyzeHourlyTrendPullback(");
@@ -17,6 +18,9 @@ assert.ok(source.includes("function analyzeLimitReach("));
 assert.ok(!source.includes('const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);'));
 assert.ok(source.includes("MON_PAPER_STARTING_BALANCE_MON = 400"));
 assert.ok(source.includes("MON_PAPER_MARGIN_PER_TRADE_MON = 100"));
+assert.ok(source.includes("MON: 25"), "MON keeps its 25x market cap");
+assert.ok(wrangler.includes('"LEVERUP_MON_MAX_TRADE_MARGIN_USD": "0.90"'),
+  "the existing MON live-only margin ceiling remains configured");
 assert.ok(source.includes('"VIRTUAL", "MON"]);'));
 assert.ok(source.includes("await openMonPaperTrade(paperStorage"));
 assert.ok(source.includes("marketBreadthContext, MON_PAPER_ACCOUNT_KEY"));
