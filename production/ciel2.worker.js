@@ -38454,7 +38454,10 @@ var HyperliquidFeed = class {
     }
     if (path === "/paper/history") {
       try {
-        const summary = await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, true);
+        const legacyUsdc = new URL(request.url).searchParams.get("currency")?.toUpperCase() === "USDC";
+        const summary = legacyUsdc
+          ? await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, true, USDC_PAPER_ACCOUNT_KEY, "USDC")
+          : await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, true, MON_PAPER_ACCOUNT_KEY, "MON");
         return json({ ok: true, ...summary });
       } catch (error) {
         const detail = String(error).slice(0, 500);
@@ -38464,7 +38467,10 @@ var HyperliquidFeed = class {
     }
     if (path === "/paper/profits") {
       try {
-        const summary = await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt);
+        const legacyUsdc = new URL(request.url).searchParams.get("currency")?.toUpperCase() === "USDC";
+        const summary = legacyUsdc
+          ? await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, false, USDC_PAPER_ACCOUNT_KEY, "USDC")
+          : await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, false, MON_PAPER_ACCOUNT_KEY, "MON");
         return json({ ok: true, ...summary });
       } catch (error) {
         const detail = String(error).slice(0, 500);
@@ -38552,8 +38558,11 @@ var HyperliquidFeed = class {
         this.lastAdvisorPositionReadAt = now;
       }
       if (this.hasAdvisorPositionRows) delay = Math.min(delay, 60e3);
-      const paperState = await this.state.storage.get(USDC_PAPER_ACCOUNT_KEY);
-      if ((paperState?.trades || []).some((trade) => trade.status === "OPEN")) delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS);
+      const [legacyPaperState, monPaperState] = await Promise.all([
+        this.state.storage.get(USDC_PAPER_ACCOUNT_KEY),
+        this.state.storage.get(MON_PAPER_ACCOUNT_KEY)
+      ]);
+      if ([...(legacyPaperState?.trades || []), ...(monPaperState?.trades || [])].some((trade) => trade.status === "OPEN")) delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS);
       const reconnectRemainingMs = Number(this.nextReconnectAt || 0) - Date.now();
       if (reconnectRemainingMs > 0 && delay > POSITION_CHECK_INTERVAL_MS) delay = Math.min(delay, reconnectRemainingMs);
     } catch (error) {
@@ -38702,7 +38711,8 @@ var HyperliquidFeed = class {
       }
     }
     try {
-      await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext);
+      await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext, USDC_PAPER_ACCOUNT_KEY);
+      await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext, MON_PAPER_ACCOUNT_KEY);
     } catch (error) {
       console.error("Ciel paper-trade check failed: " + String(error).slice(0, 350));
     }
