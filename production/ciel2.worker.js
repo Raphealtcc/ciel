@@ -37395,7 +37395,31 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon,
       proposedStopRiskMon: Number.isFinite(selectedLeverUpMargin) ? selectedLeverUpMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null,
       sharedPaperRisk };
-    const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });
+    // Keep the LeverUp dry-run/live sizing policy independent of the larger MON paper allocation.
+    const livePlanLeverage = String(candidate.symbol).toUpperCase() === "MON" ? 25 : 50;
+    const livePlanMinimumMargin = minimumMarginForMarketLeverage(livePlanLeverage, monUsdPrice2);
+    const livePlanStartingBalance = Number(paperState?.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);
+    const livePlanAvailableBalance = Number(paperState?.availableBalanceMon ?? livePlanStartingBalance);
+    const livePlanOpenRisk = (paperState?.trades || []).filter(trade => trade.status === "OPEN")
+      .reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, livePlanStartingBalance), 0);
+    const livePlanLimits = paperMarginLimits(livePlanMinimumMargin, livePlanAvailableBalance,
+      livePlanStartingBalance, livePlanLeverage, Number(candidate.stopPct), livePlanOpenRisk, candidate.strategy);
+    const livePlanChosenMargin = livePlanLimits.feasible
+      ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, livePlanLimits)
+      : null;
+    const monLiveMarginCeilingUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
+    const livePlanMargin = String(candidate.symbol).toUpperCase() === "MON" && Number.isFinite(livePlanChosenMargin) && monUsdPrice2 > 0
+      ? Math.min(livePlanChosenMargin, Math.floor((monLiveMarginCeilingUsd / monUsdPrice2) * 1e8) / 1e8)
+      : livePlanChosenMargin;
+    const livePlanPaperSizing = { ...livePlanLimits,
+      feasible: Boolean(livePlanLimits.feasible && Number.isFinite(livePlanMargin) && sharedPaperRisk.feasible),
+      selectedMarginMon: livePlanMargin, leverage: livePlanLeverage,
+      sameSymbolAlreadyOpen: sharedPaperRisk.sameSymbolAlreadyOpen,
+      availableBalanceMon: livePlanAvailableBalance, startingBalanceMon: livePlanStartingBalance,
+      openRiskMon: livePlanOpenRisk,
+      proposedStopRiskMon: Number.isFinite(livePlanMargin) ? livePlanMargin * livePlanLeverage * Number(candidate.stopPct) / 100 : null,
+      sharedPaperRisk };
+    const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing: livePlanPaperSizing, signalId: id, now });
     if (candidate.reversalRequestId && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source === "LIVE") {
       const sent = leverUpPlan?.coordination?.submitted === true || ["SUBMITTED", "EXECUTED", "RECONCILED", "PENDING", "UNCERTAIN"].includes(String(leverUpPlan?.coordination?.status || "").toUpperCase());
       if (sent) await updateCielPositionReversalQueue(env, candidate.reversalRequestId, { status: "ENTRY_SUBMITTED", entrySignalId: id, submittedAt: now, live: true }, now);
