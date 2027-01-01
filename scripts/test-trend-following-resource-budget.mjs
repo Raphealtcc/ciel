@@ -29,11 +29,14 @@ assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWI
 // Trend-entry confirmation and stop placement must use participation and the
 // farther structure-invalidating pivot (not the nearest short-term pivot).
 assert.ok(source.includes("bodyAtr>=0.06&&volumeRatio!==null&&volumeRatio>=0.75"), "pullback reclaims require relative volume");
-assert.ok(source.includes('const pivot=side==="LONG"?Math.min(hourlyPivot,fiveMinutePivot):Math.max(hourlyPivot,fiveMinutePivot);'), "trend stop must use the farther structural pivot");
-const longPivot = Math.min(98.5, 99.4);
-const shortPivot = Math.max(101.5, 100.6);
-assert.equal(longPivot, 98.5, "long invalidation must use the lower of hourly and 5m swing lows");
-assert.equal(shortPivot, 101.5, "short invalidation must use the higher of hourly and 5m swing highs");
+assert.ok(source.includes('const pivot=side==="LONG"?Math.min(hourlyPivot,fiveMinutePivot,dailySwingPivot):Math.max(hourlyPivot,fiveMinutePivot,dailySwingPivot);'),
+  "Multiday invalidation must include the nearest daily swing as well as hourly and 5m structure");
+assert.ok(source.includes('stopSource:"DAILY_SWING_PLUS_1H_AND_5M_PIVOT"'));
+assert.ok(source.includes("maximumStopPct=1.5"));
+const longPivot = Math.min(98.5, 99.4, 97.9);
+const shortPivot = Math.max(101.5, 100.6, 102.2);
+assert.equal(longPivot, 97.9, "long invalidation must sit below the daily/hourly/5m structural lows");
+assert.equal(shortPivot, 102.2, "short invalidation must sit above the daily/hourly/5m structural highs");
 
 // Structural positions use strategy-aware multi-hour and multi-day sample horizons.
 assert.ok(source.includes("const trendWindowSize = structureProfile ? Math.max(8, Math.min(168, Number(sampleLimit) || 24)) : 8;"));
