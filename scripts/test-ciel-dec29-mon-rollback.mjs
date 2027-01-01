@@ -3,6 +3,16 @@ import { readFile } from "node:fs/promises";
 const source = await readFile("production/ciel2.worker.js", "utf8");
 assert.ok(source.includes("function analyzeMultiDayTrendPullback("));
 assert.ok(source.includes("function analyzeHourlyTrendPullback("));
+const hourlyStart = source.indexOf("function analyzeHourlyTrendPullback(");
+const hourlyEnd = source.indexOf("__name(analyzeHourlyTrendPullback", hourlyStart);
+const multiStart = source.indexOf("function analyzeMultiDayTrendPullback(");
+const multiEnd = source.indexOf("__name(analyzeMultiDayTrendPullback", multiStart);
+assert.ok(hourlyStart >= 0 && hourlyEnd > hourlyStart);
+assert.ok(multiStart >= 0 && multiEnd > multiStart);
+assert.ok(source.slice(hourlyStart, hourlyEnd).includes("if (!entryLocation.allowed)"),
+  "restore the rollback-era hourly range-location veto");
+assert.ok(source.slice(multiStart, multiEnd).includes("if (!entryLocation.allowed)"),
+  "restore the rollback-era Multiday range-location veto");
 assert.ok(source.includes("function analyzeLimitReach("));
 assert.ok(!source.includes('const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);'));
 assert.ok(source.includes("MON_PAPER_STARTING_BALANCE_MON = 400"));
