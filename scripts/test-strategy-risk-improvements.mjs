@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const source=await readFile("production/ciel2.worker.js","utf8");
-assert.ok(source.includes('reason: "EXPANDED_10_SHADOW_ONLY"'));
+assert.ok(source.includes('reason: "NO_QUALIFIED_LONG_TERM_CANDIDATE"'),
+  "the advisor now waits for a qualified Multiday or 1h+5m setup instead of falling back to short-term strategies");
 assert.ok(!source.includes("candidates.push(monLimitReach)"));
 assert.ok(source.includes('const primaryStrategyOrder = ["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"];'),
   "primary strategy rotation contains only Multiday and 1H+5m while Limit Reach is suspended");
