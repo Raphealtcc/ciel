@@ -43,7 +43,14 @@ assert.ok(source.includes('managementProfile === "STRUCTURE" ? trendSampling.sam
 assert.ok(source.includes('profile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3'));
 assert.ok(source.includes("sampleLimit: 168, sampleIntervalMs: 60 * 60e3"));
 assert.ok(source.includes("sampleLimit: 72, sampleIntervalMs: 5 * 60e3"));
-assert.ok(source.includes("recent.length >= (structureProfile ? 12 : 6)"));
+assert.ok(source.includes("minimumHistory = structureProfile ? (multiDay ? 48 : 36) : 10"));
+assert.ok(source.includes("minimumStreak = structureProfile ? (multiDay ? 8 : 12) : 3"));
+assert.ok(source.includes('const prioritySymbolOrder = ["ETH", "BTC", "SOL", "MON"];'));
+assert.ok(source.includes("rankTradeCandidatesByQuality"));
+assert.ok(!source.includes("analyzeTrendPullbackEntry(sym, candles.one, candles.five"),
+  "short-term pullback analyzer must not run in the actionable scan");
+assert.ok(!source.includes("analyzeMarketBreadthImpulse(sym, candles?.one"),
+  "short-term impulse analyzer must not run in the actionable scan");
 
 // AI review cannot be repeated every paper-manager wake for an unchanged loss.
 assert.ok(source.includes("now - lastAIReviewAtMs < 5 * 60e3"));
