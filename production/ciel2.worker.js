@@ -31764,6 +31764,138 @@ function resolveTrendPositionSampling2({ strategy, profile } = {}) {
 }
 __name(resolveTrendPositionSampling2, "resolveTrendPositionSampling2");
 __name2(resolveTrendPositionSampling2, "resolveTrendPositionSampling2");
+
+function evaluatePositivePositionHandler2({
+  currentNetProfitPct, structureProfile = false, sampleIntervalMs = 45e3,
+  historyLength = 0, recentLength = 0, peakFavourablePct = 0, givebackPct = 0,
+  atrProxyPct = 0, closeScore = 0, adverseTrend = false, adverseMomentum = false,
+  priceAgainstMean = false, structureAgainst = false, adverseStreak = 0,
+  metrics = {}, state = {}, profitTrailSignal = false,
+} = {}) {
+  if (!(Number(currentNetProfitPct) > 0)) return null;
+  const multiDay = structureProfile && Number(sampleIntervalMs) >= 60 * 60e3;
+  const minimumHistory = structureProfile ? (multiDay ? 48 : 36) : 10;
+  const minimumRecent = structureProfile ? minimumHistory : 6;
+  const minimumStreak = structureProfile ? (multiDay ? 8 : 12) : 3;
+  const givebackThreshold = structureProfile
+    ? Math.max(0.35, peakFavourablePct * 0.45, atrProxyPct * 3.5)
+    : Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5);
+  const profitDeclineConfirmed = historyLength >= minimumHistory &&
+    recentLength >= minimumRecent && givebackPct >= givebackThreshold &&
+    closeScore >= (structureProfile ? 4 : 3) &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+    adverseStreak >= minimumStreak;
+  if (!profitDeclineConfirmed) return { profitDeclineConfirmed: false };
+  const reverseConfirmed = historyLength >= (structureProfile ? (multiDay ? 72 : 48) : 12) &&
+    adverseStreak >= (structureProfile ? (multiDay ? 12 : 18) : 4);
+  return {
+    action: "CLOSE",
+    reason: structureProfile ? "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT" : "ADAPTIVE_PROFIT_REVERSAL",
+    reverseConfirmed,
+    profitProtectionTriggered: true,
+    ...metrics,
+    profitTrailSignal,
+    profitDeclineConfirmed: true,
+    state,
+  };
+}
+__name(evaluatePositivePositionHandler2, "evaluatePositivePositionHandler2");
+__name2(evaluatePositivePositionHandler2, "evaluatePositivePositionHandler");
+
+function evaluateNegativePositionHandler2({
+  currentNetProfitPct, structureProfile = false, limitReachProfile = false, scalpProfile = false,
+  sampleIntervalMs = 45e3, history = [], values = [], direction = 1,
+  stopDistancePct = 0, atrProxyPct = 0, adverseMovePct = 0, closeScore = 0,
+  adverseTrend = false, adverseMomentum = false, priceAgainstMean = false,
+  structureAgainst = false, adverseStreak = 0, metrics = {}, state = {},
+} = {}) {
+  if (!(Number(currentNetProfitPct) <= 0)) return null;
+  if (structureProfile) {
+    const multiDay = Number(sampleIntervalMs) >= 60 * 60e3;
+    const minimumHistory = multiDay ? 48 : 36;
+    const minimumStreak = multiDay ? 8 : 12;
+    const lossThreshold = Math.max(
+      stopDistancePct * (multiDay ? 0.85 : 0.75),
+      atrProxyPct * (multiDay ? 5.5 : 4.5),
+      multiDay ? 0.65 : 0.35,
+    );
+    const thesisInvalidated = history.length >= minimumHistory && closeScore >= 4 &&
+      adverseMovePct >= lossThreshold && adverseTrend && adverseMomentum &&
+      priceAgainstMean && structureAgainst && adverseStreak >= minimumStreak;
+    return thesisInvalidated ? {
+      action: "CLOSE", reason: "STRUCTURAL_THESIS_INVALIDATED", reverseConfirmed: false,
+      ...metrics, stopDistancePct, state,
+    } : null;
+  }
+  if (history.length >= 8 && stopDistancePct > 0) {
+    const observedReturns = [];
+    const scenarioValues = values.slice(-8);
+    for (let i = 1; i < scenarioValues.length; i++) {
+      if (scenarioValues[i - 1] > 0 && scenarioValues[i] > 0) observedReturns.push((scenarioValues[i] / scenarioValues[i - 1] - 1) * 100);
+    }
+    const horizonSamples = 3;
+    const additionalLossThresholdPct = Math.max(atrProxyPct * 1.5, stopDistancePct * 0.15, 0.08);
+    const simulatedDirectionalMoves = [];
+    if (observedReturns.length >= 6) {
+      for (let start = 0; start < observedReturns.length; start++) {
+        let simulatedPriceFactor = 1;
+        for (let step = 0; step < horizonSamples; step++) simulatedPriceFactor *= 1 + observedReturns[(start + step) % observedReturns.length] / 100;
+        simulatedDirectionalMoves.push(direction * (simulatedPriceFactor - 1) * 100);
+      }
+    }
+    const worseningScenarios = simulatedDirectionalMoves.filter((move) => move <= -additionalLossThresholdPct).length;
+    const worseningProbability = simulatedDirectionalMoves.length ? worseningScenarios / simulatedDirectionalMoves.length : 0;
+    const orderedMoves = simulatedDirectionalMoves.slice().sort((a, b) => a - b);
+    const medianSimulatedDirectionalMovePct = orderedMoves.length ? orderedMoves[Math.floor(orderedMoves.length / 2)] : 0;
+    const counterfactualCloseFavoured = simulatedDirectionalMoves.length >= 6 && worseningProbability >= 0.75 &&
+      medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct && closeScore >= 3 &&
+      adverseTrend && adverseMomentum && adverseStreak >= 2;
+    state.negativeCounterfactual = { at: Number(state.updatedAt) || 0, horizonSamples,
+      scenarios: simulatedDirectionalMoves.length, worseningProbability, additionalLossThresholdPct,
+      medianSimulatedDirectionalMovePct, closeFavoured: counterfactualCloseFavoured };
+    if (counterfactualCloseFavoured) return {
+      action: "CLOSE", reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE", reverseConfirmed: false,
+      ...metrics, worseningProbability, medianSimulatedDirectionalMovePct, additionalLossThresholdPct, state,
+    };
+  }
+  if (limitReachProfile && history.length >= 8) {
+    const adverseCutThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.5, 0.12);
+    const adverseThesisFailed = adverseMovePct >= adverseCutThreshold && closeScore >= 3 &&
+      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
+    if (adverseThesisFailed) return {
+      action: "CLOSE", reason: "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT",
+      reverseConfirmed: true, ...metrics, state,
+    };
+  }
+  if (scalpProfile && history.length >= 6) {
+    const scalpLossThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.25, 0.12);
+    const scalpContinuationFailed = adverseMovePct >= scalpLossThreshold && closeScore >= 3 &&
+      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
+    if (scalpContinuationFailed) return {
+      action: "CLOSE", reason: "SCALP_CONTINUATION_FAILED", reverseConfirmed: false, ...metrics, state,
+    };
+  }
+  const earlyLossCutThreshold = Math.max(stopDistancePct * 0.40, atrProxyPct * 2.5, 0.12);
+  const earlyLossCut = !limitReachProfile && !scalpProfile && stopDistancePct > 0 &&
+    history.length >= 8 && closeScore >= 3 && adverseMovePct >= earlyLossCutThreshold &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 3;
+  if (earlyLossCut) return {
+    action: "CLOSE", reason: "ADAPTIVE_EARLY_ADVERSE_CUT", reverseConfirmed: false,
+    ...metrics, stopDistancePct, state,
+  };
+  const lossCut = !limitReachProfile && !scalpProfile && stopDistancePct > 0 &&
+    history.length >= 12 && closeScore >= 4 &&
+    adverseMovePct >= Math.max(stopDistancePct * 0.65, atrProxyPct * 4, 0.25) &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 4;
+  if (lossCut) return {
+    action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed: false,
+    ...metrics, stopDistancePct, state,
+  };
+  return null;
+}
+__name(evaluateNegativePositionHandler2, "evaluateNegativePositionHandler2");
+__name2(evaluateNegativePositionHandler2, "evaluateNegativePositionHandler");
+
 function evaluateAdaptiveMarketPosition2({
   side, entryPrice, currentPrice, stopPrice = 0, targetPrice = 0, state = {},
   now = Date.now(), liquidityImbalance = false, sampleIntervalMs = 45e3,
@@ -31897,19 +32029,17 @@ function evaluateAdaptiveMarketPosition2({
     : signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
   // Winners are treated separately: protect the original stop, but require persistent
   // deterioration across multiple samples before surrendering an open profit.
-  const profitGivebackThreshold = structureProfile
-    ? Math.max(0.20, atrProxyPct * 3, peakFavourablePct * 0.35)
-    : Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
-  const profitDeclineConfirmed = currentNetProfitPct > 0 &&
-    recent.length >= (structureProfile ? 12 : 6) &&
-    closeScore >= (structureProfile ? 4 : 3) && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    adverseStreak >= (structureProfile ? 4 : 3) && givebackPct >= profitGivebackThreshold;
+  const positiveDecision = evaluatePositivePositionHandler2({
+    currentNetProfitPct, structureProfile, sampleIntervalMs,
+    historyLength: history.length, recentLength: recent.length,
+    peakFavourablePct, givebackPct, atrProxyPct, closeScore,
+    adverseTrend, adverseMomentum, priceAgainstMean, structureAgainst,
+    adverseStreak, metrics, state: nextState, profitTrailSignal,
+  });
+  const profitDeclineConfirmed = positiveDecision?.profitDeclineConfirmed === true;
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
-  if (profitDeclineConfirmed) {
-    return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
-      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
-  }
+  if (positiveDecision?.action === "CLOSE") return positiveDecision;
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
@@ -31919,69 +32049,13 @@ function evaluateAdaptiveMarketPosition2({
     }
   }
 
-  // Negative-PnL-only counterfactual: replay deterministic paths from recent
-  // observed returns and compare holding for three more samples with closing now.
-  // This branch is unreachable while the position has positive net PnL.
-  if (currentNetProfitPct <= 0 && !structureProfile && history.length >= 8 && stopDistancePct > 0) {
-    const observedReturns = [];
-    const scenarioValues = values.slice(-8);
-    for (let i = 1; i < scenarioValues.length; i++) {
-      if (scenarioValues[i - 1] > 0 && scenarioValues[i] > 0) observedReturns.push((scenarioValues[i] / scenarioValues[i - 1] - 1) * 100);
-    }
-    const horizonSamples = 3;
-    const additionalLossThresholdPct = Math.max(atrProxyPct * 1.5, stopDistancePct * 0.15, 0.08);
-    const simulatedDirectionalMoves = [];
-    if (observedReturns.length >= 6) {
-      for (let start = 0; start < observedReturns.length; start++) {
-        let simulatedPriceFactor = 1;
-        for (let step = 0; step < horizonSamples; step++) simulatedPriceFactor *= 1 + observedReturns[(start + step) % observedReturns.length] / 100;
-        simulatedDirectionalMoves.push(direction * (simulatedPriceFactor - 1) * 100);
-      }
-    }
-    const worseningScenarios = simulatedDirectionalMoves.filter((move) => move <= -additionalLossThresholdPct).length;
-    const worseningProbability = simulatedDirectionalMoves.length ? worseningScenarios / simulatedDirectionalMoves.length : 0;
-    const orderedMoves = simulatedDirectionalMoves.slice().sort((a, b) => a - b);
-    const medianSimulatedDirectionalMovePct = orderedMoves.length ? orderedMoves[Math.floor(orderedMoves.length / 2)] : 0;
-    const counterfactualCloseFavoured = simulatedDirectionalMoves.length >= 6 && worseningProbability >= 0.75 &&
-      medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct && closeScore >= 3 &&
-      adverseTrend && adverseMomentum && adverseStreak >= 2;
-    nextState.negativeCounterfactual = { at: Number(now), horizonSamples, scenarios: simulatedDirectionalMoves.length,
-      worseningProbability, additionalLossThresholdPct, medianSimulatedDirectionalMovePct, closeFavoured: counterfactualCloseFavoured };
-    if (counterfactualCloseFavoured) return { action: "CLOSE", reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE",
-      reverseConfirmed: false, ...metrics, worseningProbability, medianSimulatedDirectionalMovePct,
-      additionalLossThresholdPct, state: nextState };
-  }
-  if (limitReachProfile && history.length >= 8 && currentNetProfitPct <= 0) {
-    const adverseCutThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.5, 0.12);
-    const adverseThesisFailed = adverseMovePct >= adverseCutThreshold && closeScore >= 3 &&
-      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
-    if (adverseThesisFailed) {
-      return { action: "CLOSE", reason: "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT", reverseConfirmed: true, ...metrics, state: nextState };
-    }
-  }
-  if (scalpProfile && history.length >= 6 && currentNetProfitPct <= 0) {
-    const scalpLossThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.25, 0.12);
-    const scalpContinuationFailed = adverseMovePct >= scalpLossThreshold && closeScore >= 3 &&
-      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
-    if (scalpContinuationFailed) {
-      return { action: "CLOSE", reason: "SCALP_CONTINUATION_FAILED", reverseConfirmed: false, ...metrics, state: nextState };
-    }
-  }
-  const earlyLossCutThreshold = structureProfile
-    ? Math.max(stopDistancePct * 0.35, atrProxyPct * 2.5, 0.12)
-    : Math.max(stopDistancePct * 0.40, atrProxyPct * 2.5, 0.12);
-  const earlyLossCut = !structureProfile && !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
-    history.length >= 8 && closeScore >= 3 && adverseMovePct >= earlyLossCutThreshold &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 3;
-  if (earlyLossCut) return { action: "CLOSE", reason: "ADAPTIVE_EARLY_ADVERSE_CUT", reverseConfirmed: false, ...metrics, stopDistancePct, state: nextState };
-  const lossCutThreshold = structureProfile
-    ? Math.max(stopDistancePct * 0.85, atrProxyPct * 5, 0.65)
-    : Math.max(stopDistancePct * 0.65, atrProxyPct * 4, 0.25);
-  const lossCut = !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
-    history.length >= (structureProfile ? 16 : 12) &&
-    closeScore >= (structureProfile ? 5 : 4) && adverseMovePct >= lossCutThreshold && adverseTrend && adverseMomentum &&
-    priceAgainstMean && structureAgainst && adverseStreak >= (structureProfile ? 6 : 4);
-  if (lossCut) return { action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed: false, ...metrics, stopDistancePct, state: nextState };
+  const negativeDecision = evaluateNegativePositionHandler2({
+    currentNetProfitPct, structureProfile, limitReachProfile, scalpProfile, sampleIntervalMs,
+    history, values, direction, stopDistancePct, atrProxyPct, adverseMovePct,
+    closeScore, adverseTrend, adverseMomentum, priceAgainstMean, structureAgainst,
+    adverseStreak, metrics, state: nextState,
+  });
+  if (negativeDecision) return negativeDecision;
 
   let proposedStop = savedDynamicStop;
   if (profitProtectionArmed) {
