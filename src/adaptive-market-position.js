@@ -27,6 +27,85 @@ export function resolveAdaptivePositionSampling({ strategy, profile } = {}) {
   return { sampleLimit: 24, sampleIntervalMs: 180_000 };
 }
 
+
+/** Profitable positions have their own exit policy; they never use the losing-trade cut. */
+export function evaluatePositivePositionHandler({
+  netProfitableNow, trendProfile = false, sampleIntervalMs = 45_000,
+  historyLength = 0, peakFavourablePct = 0, profitArmPct = 0,
+  givebackPct = 0, atrProxyPct = 0, closeScore = 0,
+  adverseTrend = false, adverseMomentum = false, priceAgainstMean = false,
+  structureAgainst = false, adverseStreak = 0, metrics = {}, state = {},
+} = {}) {
+  if (netProfitableNow !== true) return null;
+  const multiDay = trendProfile && Number(sampleIntervalMs) >= 60 * 60_000;
+  const minimumHistory = trendProfile ? (multiDay ? 48 : 36) : 10;
+  const minimumStreak = trendProfile ? (multiDay ? 8 : 12) : 3;
+  const givebackThreshold = trendProfile
+    ? Math.max(0.35, peakFavourablePct * 0.45, atrProxyPct * 3.5)
+    : Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5);
+  const confirmed = historyLength >= minimumHistory &&
+    peakFavourablePct >= profitArmPct &&
+    givebackPct >= givebackThreshold &&
+    closeScore >= (trendProfile ? 4 : 3) &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+    adverseStreak >= minimumStreak;
+  if (!confirmed) return null;
+  const reverseConfirmed = historyLength >= (trendProfile ? (multiDay ? 72 : 48) : 12) &&
+    adverseStreak >= (trendProfile ? (multiDay ? 12 : 18) : 4);
+  return {
+    action: "CLOSE",
+    reason: trendProfile ? "STRUCTURAL_PROFIT_REVERSAL_CONFIRMED" : "ADAPTIVE_PROFIT_REVERSAL",
+    reverseConfirmed,
+    ...metrics,
+    state,
+  };
+}
+
+/** Losing positions have a separate thesis-failure policy; hard stops are checked first. */
+export function evaluateNegativePositionHandler({
+  currentNetProfitPct, trendProfile = false, sampleIntervalMs = 45_000,
+  historyLength = 0, stopDistancePct = 0, atrProxyPct = 0, adverseMovePct = 0,
+  closeScore = 0, adverseTrend = false, adverseMomentum = false,
+  priceAgainstMean = false, structureAgainst = false, adverseStreak = 0,
+  metrics = {}, state = {},
+} = {}) {
+  if (!(Number(currentNetProfitPct) <= 0)) return null;
+  if (trendProfile) {
+    const multiDay = Number(sampleIntervalMs) >= 60 * 60_000;
+    const minimumHistory = multiDay ? 48 : 36;
+    const minimumStreak = multiDay ? 8 : 12;
+    const lossThreshold = Math.max(
+      stopDistancePct * (multiDay ? 0.85 : 0.75),
+      atrProxyPct * (multiDay ? 5.5 : 4.5),
+      multiDay ? 0.65 : 0.35,
+    );
+    const thesisInvalidated = historyLength >= minimumHistory &&
+      closeScore >= 4 && adverseMovePct >= lossThreshold &&
+      adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+      adverseStreak >= minimumStreak;
+    return thesisInvalidated ? {
+      action: "CLOSE",
+      reason: "STRUCTURAL_THESIS_INVALIDATED",
+      reverseConfirmed: false,
+      ...metrics,
+      stopDistancePct,
+      state,
+    } : null;
+  }
+  const lossCut = stopDistancePct > 0 && historyLength >= 12 && closeScore >= 4 &&
+    adverseMovePct >= Math.max(stopDistancePct * 0.65, atrProxyPct * 4.0, 0.25) &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+    adverseStreak >= 4;
+  return lossCut ? {
+    action: "CLOSE",
+    reason: "ADAPTIVE_ADVERSE_CUT",
+    reverseConfirmed: false,
+    ...metrics,
+    stopDistancePct,
+    state,
+  } : null;
+}
+
 /** Shared, deterministic market-aware position manager. Prices are decimal units. */
 export function evaluateAdaptiveMarketPosition({
   side, entryPrice, currentPrice, stopPrice = 0, targetPrice = 0,
@@ -130,28 +209,43 @@ export function evaluateAdaptiveMarketPosition({
   const profitArmPct = targetDistancePct > 0
     ? Math.max(targetDistancePct * 0.45, atrProxyPct * 3.5, 0.20)
     : Math.max(0.30, atrProxyPct * 4.0);
-  const profitReversal = netProfitableNow && history.length >= (trendProfile ? 12 : 10) && peakFavourablePct >= profitArmPct &&
-    givebackPct >= (trendProfile
-      ? Math.max(0.30, peakFavourablePct * 0.40, atrProxyPct * 3.0)
-      : Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5)) &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    closeScore >= 4 && adverseStreak >= (trendProfile ? 4 : 3);
-  if (profitReversal) {
-    const reverseConfirmed = adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-      history.length >= (trendProfile ? 16 : 12) && adverseStreak >= (trendProfile ? 6 : 4);
-    return { action: "CLOSE", reason: "ADAPTIVE_PROFIT_REVERSAL", reverseConfirmed, ...nextState.metrics, state: nextState };
-  }
-  const lossCut = stopDistancePct > 0 && history.length >= (trendProfile ? 16 : 12) && closeScore >= 4 &&
-    adverseMovePct >= (trendProfile
-      ? Math.max(stopDistancePct * 0.85, atrProxyPct * 5.0, 0.65)
-      : Math.max(stopDistancePct * 0.65, atrProxyPct * 4.0, 0.25)) &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    adverseStreak >= (trendProfile ? 6 : 4);
-  if (lossCut) {
-    const reverseConfirmed = priceAgainstMean && structureAgainst &&
-      history.length >= (trendProfile ? 20 : 14) && adverseStreak >= (trendProfile ? 8 : 5);
-    return { action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed, ...nextState.metrics, stopDistancePct, state: nextState };
-  }
+  const positiveDecision = evaluatePositivePositionHandler({
+    netProfitableNow,
+    trendProfile,
+    sampleIntervalMs,
+    historyLength: history.length,
+    peakFavourablePct,
+    profitArmPct,
+    givebackPct,
+    atrProxyPct,
+    closeScore,
+    adverseTrend,
+    adverseMomentum,
+    priceAgainstMean,
+    structureAgainst,
+    adverseStreak,
+    metrics: nextState.metrics,
+    state: nextState,
+  });
+  if (positiveDecision) return positiveDecision;
+  const negativeDecision = evaluateNegativePositionHandler({
+    currentNetProfitPct: favourablePct - 0.06,
+    trendProfile,
+    sampleIntervalMs,
+    historyLength: history.length,
+    stopDistancePct,
+    atrProxyPct,
+    adverseMovePct,
+    closeScore,
+    adverseTrend,
+    adverseMomentum,
+    priceAgainstMean,
+    structureAgainst,
+    adverseStreak,
+    metrics: nextState.metrics,
+    state: nextState,
+  });
+  if (negativeDecision) return negativeDecision;
 
   if (targetHit && (!trendProfile || !trendStillHealthy)) {
     return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...nextState.metrics, state: nextState };
