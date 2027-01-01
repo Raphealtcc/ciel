@@ -32334,10 +32334,10 @@ async function enqueueCielPositionReversal(env, r, now = Date.now(), notify2 = t
 }
 __name(enqueueCielPositionReversal, "enqueueCielPositionReversal");
 __name2(enqueueCielPositionReversal, "enqueueCielPositionReversal");
-async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now(), books = {}, marketBreadthContext = null }) {
+async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now(), books = {}, marketBreadthContext = null, accountKey = USDC_PAPER_ACCOUNT_KEY }) {
   const reviews = new Map();
   if (!storage?.get || !env?.CIEL_STATE) return reviews;
-  const paperState = await storage.get(USDC_PAPER_ACCOUNT_KEY).catch(() => null);
+  const paperState = await storage.get(accountKey).catch(() => null);
   if (!paperState || !Array.isArray(paperState.trades)) return reviews;
   for (const trade of paperState.trades) {
     if (trade?.status !== "OPEN") continue;
@@ -32448,17 +32448,19 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
   return reviews;
 }
 __name(reviewPaperPositionsWithAI, "reviewPaperPositionsWithAI");
-async function managePaperTrades(storage, prices, now, lastTickAt, env, books = {}, marketBreadthContext = null) {
+async function managePaperTrades(storage, prices, now, lastTickAt, env, books = {}, marketBreadthContext = null, accountKey = USDC_PAPER_ACCOUNT_KEY) {
   if (!storage || !lastTickAt || now - lastTickAt > MAX_AGE) return;
   const closed = [], extended = [];
-  const paperAiReviews = await reviewPaperPositionsWithAI({ storage, env, prices, now, books, marketBreadthContext }).catch(() => new Map());
+  const paperAiReviews = await reviewPaperPositionsWithAI({ storage, env, prices, now, books, marketBreadthContext, accountKey }).catch(() => new Map());
   await storage.transaction(async () => {
-    let state = await storage.get(USDC_PAPER_ACCOUNT_KEY);
+    let state = await storage.get(accountKey);
     if (!state || !Array.isArray(state.trades)) return;
     let changed = false;
     for (const t of state.trades) {
       if (t.status !== "OPEN") continue;
       const current = Number(prices[t.symbol]), entry = Number(t.entryPrice);
+      if (!t.currency) t.currency = accountKey === MON_PAPER_ACCOUNT_KEY ? "MON" : "USDC";
+      const currentMonUsd = t.currency === "USDC" ? 1 : Number(prices.MON);
       if (!(current > 0 && entry > 0)) continue;
       const storedSide = String(t.side || "").trim().toUpperCase();
       if (storedSide !== "LONG" && storedSide !== "SHORT") {
@@ -32582,9 +32584,10 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       }
       if (decision?.state) changed = true;
       if (!reason) continue;
-      const pnl = paperTradePnl(t, exit, 1);
+      const exitMonUsd = t.currency === "USDC" ? 1 : currentMonUsd;
+      const pnl = paperTradePnl(t, exit, exitMonUsd);
       if (!pnl) continue;
-      const pnlMon = Math.max(-Number(t.marginMon), pnl.mon), pnlUsd = pnlMon;
+      const pnlMon = Math.max(-Number(t.marginMon), pnl.mon), pnlUsd = Number(pnl.usd) || pnlMon * exitMonUsd;
       if (reason === "PROFIT_LOCKED_TRAILING_STOP" && pnlMon <= 0 && !initialStopHit) {
         const reviewAt = Number(t.lastManagementReviewAtMs) || 0;
         if (!reviewAt || now - reviewAt >= 60e3) {
@@ -32609,7 +32612,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       else state.breakeven = Number(state.breakeven || 0) + 1;
       t.status = "CLOSED";
       t.exitPrice = exit;
-      t.exitMonUsd = 1;
+      t.exitMonUsd = exitMonUsd;
       t.closedAtMs = now;
       t.closeReason = reason;
       if (String(t.strategy || "").toUpperCase().includes("LIMIT_REACH")) {
@@ -32676,7 +32679,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
     if (changed) {
       state.trades = state.trades.slice(0, 1e3);
       state.updatedAtMs = now;
-      await storage.put(USDC_PAPER_ACCOUNT_KEY, state);
+      await storage.put(accountKey, state);
     }
   });
   for (const t of closed.filter((x) => x.reverseWatch)) await enqueueCielPositionReversal(env, {
@@ -32696,7 +32699,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
     for (const t of closed) {
       lines.push(
         t.side + " " + t.symbol + " | " + t.reason,
-        "Simulated exit $" + fmt(t.exitPrice) + " | NET P&L " + sign2(t.pnlMon) + " USDC net",
+        "Simulated exit $" + fmt(t.exitPrice) + " | NET P&L " + sign2(t.pnlMon) + " " + (t.currency || (accountKey === MON_PAPER_ACCOUNT_KEY ? "MON" : "USDC")) + " net",
         "Estimated entry+exit fees deducted; return on margin: " + sign2(t.roiPct) + "%"
       );
       lines.push("Entry $" + fmt(t.entryPrice) + " | protective stop $" + (t.exitDiagnostics.stopPriceAtClose == null ? "n/a" : fmt(t.exitDiagnostics.stopPriceAtClose)) + " | peak favourable " + sign2(t.exitDiagnostics.peakFavourablePct) + "%");
@@ -32710,17 +32713,18 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
 }
 __name(managePaperTrades, "managePaperTrades");
 __name2(managePaperTrades, "managePaperTrades");
-async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory = false) {
-  let state = storage ? await storage.get(USDC_PAPER_ACCOUNT_KEY) : null;
-  if (!state || typeof state !== "object") state = freshUsdcPaperState(now);
+async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory = false, accountKey = MON_PAPER_ACCOUNT_KEY, currency = "MON") {
+  let state = storage ? accountKey === MON_PAPER_ACCOUNT_KEY ? await ensureMonPaperState(storage, now) : await storage.get(accountKey) : null;
+  if (!state || typeof state !== "object") state = currency === "MON" ? freshMonPaperState(now) : freshUsdcPaperState(now);
   const fresh = Number(lastTickAt) > 0 && now - Number(lastTickAt) <= MAX_AGE;
-  const monUsd = fresh ? 1 : 0;
+  const monUsd = fresh ? (currency === "USDC" ? 1 : Number(prices.MON)) : 0;
   let openMarginMon = 0, unrealizedPnlMon = 0, unrealizedPnlUsd = 0;
   const openTrades = [];
   for (const trade of state.trades || []) {
     if (trade.status !== "OPEN") continue;
     const current = fresh ? Number(prices[trade.symbol]) : 0;
-    const pnl = current > 0 && monUsd > 0 ? paperTradePnl(trade, current, monUsd) : null;
+    const tradeMonUsd = trade.currency === "USDC" ? 1 : monUsd;
+    const pnl = current > 0 && tradeMonUsd > 0 ? paperTradePnl(trade, current, tradeMonUsd) : null;
     openMarginMon += Number(trade.marginMon) || 0;
     if (pnl) {
       unrealizedPnlMon += pnl.mon;
@@ -32728,9 +32732,11 @@ async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory 
     }
     openTrades.push({
       signalId: trade.signalId,
-      currency: "USDC",
-      marginUSDC: Number(trade.marginMon) || 0,
-      pnlUSDC: pnl ? pnl.mon : null,
+      currency: trade.currency || currency,
+      marginUSDC: currency === "USDC" ? Number(trade.marginMon) || 0 : undefined,
+      marginMON: currency === "MON" ? Number(trade.marginMon) || 0 : undefined,
+      pnlUSDC: currency === "USDC" && pnl ? pnl.mon : undefined,
+      pnlMON: currency === "MON" && pnl ? pnl.mon : undefined,
       symbol: trade.symbol,
       side: trade.side,
       mode: trade.mode || "LEGACY",
@@ -32750,8 +32756,8 @@ async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory 
       expiresAtMs: trade.expiresAtMs
     });
   }
-  let availableBalanceMon = Number(state.availableBalanceMon ?? state.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);
-  const startingBalanceMon = Number(state.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);
+  let availableBalanceMon = Number(state.availableBalanceMon ?? state.startingBalanceMon ?? (currency === "MON" ? MON_PAPER_STARTING_BALANCE_MON : USDC_PAPER_STARTING_BALANCE));
+  const startingBalanceMon = Number(state.startingBalanceMon ?? (currency === "MON" ? MON_PAPER_STARTING_BALANCE_MON : USDC_PAPER_STARTING_BALANCE));
   const allMarksAvailable = openTrades.length === 0 || fresh && openTrades.every((trade) => trade.pnlMon !== null);
   let totalPnlMon = allMarksAvailable ? Number(state.realizedPnlMon || 0) + unrealizedPnlMon : null;
   let equityMon = totalPnlMon === null ? null : startingBalanceMon + totalPnlMon;
@@ -32771,7 +32777,7 @@ async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory 
       feeMigrationChanged = true;
       continue;
     }
-    const historical = paperTradePnl(trade, Number(trade.exitPrice), Number(trade.exitMonUsd) || monUsd);
+    const historical = paperTradePnl(trade, Number(trade.exitPrice), Number(trade.exitMonUsd) || (trade.currency === "USDC" ? 1 : monUsd));
     if (historical) {
       trade.grossPnlMon = Number.isFinite(Number(trade.grossPnlMon)) ? Number(trade.grossPnlMon) : historical.grossMon;
       trade.grossPnlUsd = Number.isFinite(Number(trade.grossPnlUsd)) ? Number(trade.grossPnlUsd) : historical.grossUsd;
@@ -32808,7 +32814,7 @@ async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory 
     state.feeDataUnavailableCount = feeDataUnavailableCount;
     state.feeAdjustedClosedCount = feeAdjustedClosedTrades.length;
     state.updatedAtMs = now;
-    await storage.put(USDC_PAPER_ACCOUNT_KEY, state);
+    await storage.put(accountKey, state);
     availableBalanceMon = Number(state.availableBalanceMon);
     totalPnlMon = allMarksAvailable && feeDataUnavailableCount === 0 ? Number(state.realizedPnlMon || 0) + unrealizedPnlMon : null;
     equityMon = totalPnlMon === null ? null : startingBalanceMon + totalPnlMon;
@@ -32826,9 +32832,11 @@ async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory 
   const historyTrades = closedTrades.slice().sort((a, b) => Number(b.closedAtMs) - Number(a.closedAtMs)).slice(0, includeHistory ? 250 : 5);
   const recentClosed = historyTrades.map((trade) => ({
     signalId: trade.signalId,
-    currency: "USDC",
-    marginUSDC: Number(trade.marginMon) || 0,
-    pnlUSDC: trade.feeModelVersion === "LEGACY_FEE_DATA_UNAVAILABLE" ? null : trade.netPnlMon ?? trade.grossPnlMon,
+    currency: trade.currency || currency,
+    marginUSDC: currency === "USDC" ? Number(trade.marginMon) || 0 : undefined,
+    marginMON: currency === "MON" ? Number(trade.marginMon) || 0 : undefined,
+    pnlUSDC: currency === "USDC" ? (trade.feeModelVersion === "LEGACY_FEE_DATA_UNAVAILABLE" ? null : trade.netPnlMon ?? trade.grossPnlMon) : undefined,
+    pnlMON: currency === "MON" ? (trade.feeModelVersion === "LEGACY_FEE_DATA_UNAVAILABLE" ? null : trade.netPnlMon ?? trade.grossPnlMon) : undefined,
     symbol: trade.symbol,
     side: trade.side,
     mode: trade.mode || "LEGACY",
@@ -32952,15 +32960,17 @@ async function getPaperSummary(storage, prices, now, lastTickAt, includeHistory 
     };
   })() : null;
   return {
-    currency: "USDC",
-    starterBalanceUSDC: startingBalanceMon,
-    availableBalanceUSDC: availableBalanceMon,
-    openMarginUSDC: openMarginMon,
-    openStopRiskUSDC: (state.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, startingBalanceMon), 0),
-    realizedPnlUSDC: Number(state.realizedPnlMon || 0),
-    unrealizedPnlUSDC: allMarksAvailable ? unrealizedPnlUsd : null,
-    totalPnlUSDC: totalPnlMon,
-    equityUSDC: equityMon,
+    currency,
+    ...(currency === "USDC" ? {
+      starterBalanceUSDC: startingBalanceMon,
+      availableBalanceUSDC: availableBalanceMon,
+      openMarginUSDC: openMarginMon,
+      openStopRiskUSDC: (state.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, startingBalanceMon), 0),
+      realizedPnlUSDC: Number(state.realizedPnlMon || 0),
+      unrealizedPnlUSDC: allMarksAvailable ? unrealizedPnlUsd : null,
+      totalPnlUSDC: totalPnlMon,
+      equityUSDC: equityMon
+    } : {}),
     starterBalanceMon: startingBalanceMon,
     availableBalanceMon,
     openMarginMon,
