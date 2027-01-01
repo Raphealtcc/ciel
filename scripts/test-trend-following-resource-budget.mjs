@@ -55,6 +55,12 @@ assert.ok(source.includes("MON_PAPER_MARGIN_PER_TRADE_MON = 100"));
 assert.ok(source.includes('const requiredPaperMargin = liveMode'));
 assert.ok(source.includes("function buildMultiHourTrendContext("));
 assert.ok(source.includes("function matchHistoricalDailyCandlePatterns("));
+assert.ok(source.includes("const multiHourSourceRows = limitReachHistoricalCandles.get(sym) || candles?.five || []"),
+  "multi-hour analysis must use the retained seven-day 5m archive instead of only the short live scan window");
+assert.ok(source.includes("historicalPatternAdjustment"));
+assert.ok(source.includes("multiHourQualityAdjustment"));
+assert.ok(source.includes("const roiPcts=sample.map(t=>"),
+  "combined MON/USDC learner expectancy must use per-trade percentage returns, not add different currencies together");
 assert.ok(source.includes("minSeparationDays: 14"));
 assert.ok(source.includes("noLookahead: true"));
 for (const horizon of ['key:"1D"', 'key:"2D"', 'key:"3D"', 'key:"4D"', 'key:"5D"', 'key:"6D"', 'key:"1W"']) {
