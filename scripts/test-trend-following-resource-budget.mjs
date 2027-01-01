@@ -57,7 +57,9 @@ assert.ok(source.includes("function buildMultiHourTrendContext("));
 assert.ok(source.includes("function matchHistoricalDailyCandlePatterns("));
 assert.ok(source.includes("minSeparationDays: 14"));
 assert.ok(source.includes("noLookahead: true"));
-assert.ok(source.includes("1D","2D","3D","4D","5D","6D","1W"));
+for (const horizon of ['key:"1D"', 'key:"2D"', 'key:"3D"', 'key:"4D"', 'key:"5D"', 'key:"6D"', 'key:"1W"']) {
+  assert.ok(source.includes(horizon), "missing daily/multi-day horizon " + horizon);
+}
 assert.ok(source.includes("symbolCandidate.multiHourTrend = multiHourTrendContext"));
 assert.ok(source.includes("symbolCandidate.dailyPatternRecognition = pattern"));
 assert.ok(!source.includes("analyzeTrendPullbackEntry(sym, candles.one, candles.five"),
