@@ -37688,6 +37688,65 @@ async function handleAdvisorCallback(env, data, prices, lastTickAt, now = Date.n
 __name(handleAdvisorCallback, "handleAdvisorCallback");
 __name2(handleAdvisorCallback, "handleAdvisorCallback");
 __name22(handleAdvisorCallback, "handleAdvisorCallback");
+function formatMonPaperTelegramReport(data) {
+  const signed = (value) => {
+    if (value === null || value === void 0 || !Number.isFinite(Number(value))) return "unavailable";
+    const amount = Number(value);
+    return (amount > 0 ? "+" : "") + amount.toFixed(3) + " MON";
+  };
+  const amount = (value) => Number.isFinite(Number(value)) ? Number(value).toFixed(3) + " MON" : "unavailable";
+  const pct = (value) => value === null || value === void 0 || !Number.isFinite(Number(value)) ? "n/a" : Number(value).toFixed(2) + "%";
+  const price = (value) => Number(value) > 0 ? "$" + fmt(Number(value)) : "n/a";
+  const open = Array.isArray(data.openTrades) ? data.openTrades : [];
+  const closed = Array.isArray(data.recentClosed) ? data.recentClosed : [];
+  const feeDataUnavailable = Number(data.feeDataUnavailableCount || 0);
+  const lines = [
+    "🧪 CIEL MON PAPER TRADER",
+    "Starting balance: " + amount(data.starterBalanceMon),
+    "Available balance: " + amount(data.availableBalanceMon),
+    "Reserved margin: " + amount(data.openMarginMon),
+    "Open stop risk: " + amount(data.openStopRiskMon),
+    "Per-position margin: 100 MON; leverage adjusts to structural stop risk and market cap.",
+    "Realized NET P&L: " + (feeDataUnavailable > 0 ? "partial (fee basis unavailable for " + feeDataUnavailable + " trades); " : "") + signed(data.realizedPnlMon),
+    "Unrealized NET P&L: " + signed(data.unrealizedPnlMon),
+    "Total NET P&L: " + signed(data.totalPnlMon) + (data.returnPct == null ? "" : " (" + pct(data.returnPct) + ")"),
+    "Paper equity: " + amount(data.equityMon),
+    "Trades: " + Number(data.openCount || 0) + " open | " + Number(data.closedCount || 0) + " closed | " + Number(data.wins || 0) + " wins | " + Number(data.losses || 0) + " losses | " + Number(data.breakeven || 0) + " breakeven"
+  ];
+  const trend = data.strategyStats?.trendHold;
+  if (trend && Number(trend.closed || 0) > 0) {
+    lines.push("", "TREND-HOLD PERFORMANCE",
+      Number(trend.closed || 0) + " closed | " + Number(trend.wins || 0) + "W/" + Number(trend.losses || 0) + "L | win rate " + pct(trend.winRatePct) + " | realized " + signed(trend.realizedPnlMon));
+  }
+  if (open.length) {
+    lines.push("", "OPEN MON PAPER POSITIONS");
+    for (const trade of open.slice(0, 5)) {
+      const margin = trade.marginMON ?? trade.marginMon;
+      const pnl = trade.pnlMON ?? trade.pnlMon;
+      const mode = String(trade.mode || "TREND_HOLD").replaceAll("_", " ");
+      lines.push(
+        String(trade.side || "UNKNOWN") + " " + String(trade.symbol || "UNKNOWN") + " | " + mode + " | " + Number(trade.leverage || 0) + "x | margin " + amount(margin),
+        "Entry " + price(trade.entryPrice) + " | mark " + price(trade.currentPrice) + " | net " + signed(pnl) + " | ROI " + pct(trade.roiPct),
+        "Stop " + price(trade.stopPrice) + " | target " + price(trade.targetPrice) + " | signal " + String(trade.signalId || "n/a")
+      );
+    }
+    if (open.length > 5) lines.push("Plus " + (open.length - 5) + " more open positions.");
+  } else lines.push("", "No open MON paper positions.");
+  if (closed.length) {
+    lines.push("", "RECENT CLOSED MON TRADES");
+    for (const trade of closed.slice(0, 3)) {
+      const pnl = trade.netPnlMon ?? trade.pnlMON ?? trade.pnlMon;
+      lines.push(String(trade.side || "UNKNOWN") + " " + String(trade.symbol || "UNKNOWN") + " | " +
+        String(trade.mode || "TREND_HOLD").replaceAll("_", " ") + " | " + String(trade.closeReason || "closed"),
+        signed(pnl) + " | ROI " + pct(trade.returnOnMarginPct));
+    }
+  }
+  if (data.fresh === false && open.length) lines.push("", "⚠️ Market data is stale. Open-position P&L is not being guessed.");
+  lines.push("", "Fee model: estimated 3 bps per side deducted. Funding, holding fees, oracle costs, slippage and liquidation are not simulated.");
+  return lines.join("\n").slice(0, 3900);
+}
+__name(formatMonPaperTelegramReport, "formatMonPaperTelegramReport");
+__name2(formatMonPaperTelegramReport, "formatMonPaperTelegramReport");
 async function handleAdvisorCommand(env, text) {
   const a = text.trim().split(/\s+/), cmd = (a[0] || "").split("@")[0].toLowerCase();
   if (!["/signals", "/positions", "/entered", "/cancel", "/profits", "/purge", "/limitreachfailures"].includes(cmd)) return false;
@@ -37713,71 +37772,18 @@ async function handleAdvisorCommand(env, text) {
     const liveOverride = await readTradingControl(env, "ciel:control:live-enabled", null).catch(() => null);
     const liveMode = String(liveOverride ?? env?.LEVERUP_LIVE_TRADING).toLowerCase() === "true" && String(env?.LEVERUP_KILL_SWITCH).toLowerCase() === "false";
     if (liveMode) {
-      try {
-        await notify(env, await buildLeverUpProfitReport({ env }));
-      } catch (error) {
-        await notify(env, "\xF0\x9F\x94\xB4 LIVE PROFITS UNAVAILABLE \xE2\x80\x94 no paper figures were substituted. " + String(error?.message || error).slice(0, 240));
-      }
+      try { await notify(env, await buildLeverUpProfitReport({ env })); }
+      catch (error) { await notify(env, "🔴 LIVE PROFITS UNAVAILABLE — no paper figures were substituted. " + String(error?.message || error).slice(0, 240)); }
       return true;
     }
-    let response, data = null, bodyText = "";
     try {
-      response = await feedStub(env).fetch("https://feed/paper/profits");
-      bodyText = await response.text();
-      try {
-        data = bodyText ? JSON.parse(bodyText) : null;
-      } catch {
-        data = null;
-      }
+      const response = await feedStub(env).fetch("https://feed/paper/profits?currency=MON");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok !== true || data.currency !== "MON") throw new Error(data.detail || data.error || "MON paper ledger did not return a valid MON summary");
+      await notify(env, formatMonPaperTelegramReport(data));
     } catch (error) {
-      const detail = String(error).slice(0, 260);
-      await notify(env, "Paper profits could not reach the feed Durable Object. Error: " + detail);
-      return true;
+      await notify(env, "MON paper profits unavailable: " + String(error?.message || error).slice(0, 260) + ". No USDC figures were substituted.");
     }
-    if (!response.ok || !data || data.ok === false) {
-      const detail = String(data?.detail || data?.error || bodyText || "Empty response").slice(0, 350);
-      await notify(env, "Paper profits request failed. HTTP " + response.status + ". " + detail + ". The ledger was not reset.");
-      return true;
-    }
-    const signedUSDC = /* @__PURE__ */ __name2((value) => (Number(value) >= 0 ? "+" : "") + Number(value).toFixed(3) + " USDC", "signedUSDC");
-    const lines2 = [
-      "\u{1F9EA} CIEL PAPER TRADING \u2014 FIXED 5 USDC COLLATERAL / 20X",
-      "Starter balance: " + Number(data.starterBalanceUSDC).toFixed(2) + " USDC",
-      "Available balance: " + Number(data.availableBalanceUSDC).toFixed(3) + " USDC",
-      "Margin reserved in open trades: " + Number(data.openMarginUSDC).toFixed(3) + " USDC",
-      "Realised P&L: " + signedUSDC(data.realizedPnlUSDC),
-      "Unrealised P&L: " + (data.unrealizedPnlUSDC === null ? "unavailable \u2014 waiting for a fresh mark on every open trade" : signedUSDC(data.unrealizedPnlUSDC)),
-      "Total P&L: " + (data.totalPnlUSDC === null ? "unavailable \u2014 waiting for fresh market data" : signedUSDC(data.totalPnlUSDC) + " (" + Number(data.returnPct).toFixed(2) + "%)"),
-      "Paper equity: " + (data.equityUSDC === null ? "unavailable" : Number(data.equityUSDC).toFixed(3) + " USDC"),
-      "Trades: " + data.openCount + " open | " + data.closedCount + " closed | " + data.wins + " wins | " + data.losses + " losses | " + data.breakeven + " breakeven"
-    ];
-    if (data.strategyStats) {
-      const describeMode = /* @__PURE__ */ __name2((stats) => {
-        const pnl = signedUSDC(stats.realizedPnlUSDC || 0);
-        const winRate = stats.winRatePct === null ? "n/a" : Number(stats.winRatePct).toFixed(1) + "%";
-        return Number(stats.closed || 0) + " closed | " + Number(stats.wins || 0) + "W/" + Number(stats.losses || 0) + "L | win rate " + winRate + " | realised " + pnl;
-      }, "describeMode");
-      lines2.push("", "STRATEGY PERFORMANCE (CLOSED PAPER TRADES)", "Trend holds: " + describeMode(data.strategyStats.trendHold));
-      if (Number(data.strategyStats.legacy?.closed || 0) > 0) lines2.push("Legacy / unclassified: " + describeMode(data.strategyStats.legacy));
-    }
-    if (!data.fresh) lines2.push("\u26A0\uFE0F Market price feed is stale. Open-trade P&L is not being guessed.");
-    if (data.openTrades.length) {
-      lines2.push("", "OPEN PAPER TRADES");
-      for (const trade of data.openTrades) {
-        const pnl = (trade.pnlUSDC ?? trade.pnlMon) === null ? "P&L unavailable" : signedUSDC((trade.pnlUSDC ?? trade.pnlMon)) + " (" + Number(trade.roiPct).toFixed(2) + "% on margin)";
-        lines2.push(trade.side + " " + trade.symbol + " | " + (trade.mode === "TREND_PULLBACK_ENTRY" ? "CORE PULLBACK SCALP" : trade.mode === "RANGE_SCALP" ? "RANGE SCALP" : trade.mode === "TREND_HOLD" ? "TREND HOLD" : "LEGACY") + " | " + trade.leverage + "x | margin " + Number((trade.marginUSDC ?? trade.marginMon)).toFixed(2) + " USDC");
-        lines2.push("Entry $" + fmt(trade.entryPrice) + " | mark " + (trade.currentPrice ? "$" + fmt(trade.currentPrice) : "n/a") + " | " + pnl);
-        lines2.push("Stop $" + fmt(trade.stopPrice) + " | target $" + fmt(trade.targetPrice) + " | signal " + trade.signalId);
-      }
-    } else lines2.push("", "No open paper trades.");
-    if (data.recentClosed.length) {
-      lines2.push("", "RECENT CLOSED TRADES");
-      for (const trade of data.recentClosed) {
-        lines2.push(trade.side + " " + trade.symbol + " | " + (trade.mode === "TREND_PULLBACK_ENTRY" ? "CORE PULLBACK SCALP" : trade.mode === "RANGE_SCALP" ? "RANGE SCALP" : trade.mode === "TREND_HOLD" ? "TREND HOLD" : "LEGACY") + " | " + trade.closeReason + " | " + signedUSDC((trade.pnlUSDC ?? trade.pnlMon)) + " | " + Number(trade.returnOnMarginPct).toFixed(2) + "%");
-      }
-    }
-    lines2.push("", "Paper results use Hyperliquid mids, not LeverUp Pyth/pool fills. Estimated 3 bps-per-side trading fees are deducted; funding/holding fees, oracle costs, slippage, collateral CR, minimum-hold restrictions and liquidation are not simulated.");
-    await notify(env, lines2.join("\n"));
     return true;
   }
   if (cmd === "/purge") {
@@ -38102,33 +38108,12 @@ __name22(handleGeminiStatusCommand, "handleGeminiStatusCommand");
 async function handlePaperBalanceCommand(env, command) {
   if (command !== "/paperbalance") return false;
   try {
-    const response = await feedStub2(env).fetch("https://feed/paper/profits");
+    const response = await feedStub2(env).fetch("https://feed/paper/profits?currency=MON");
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok !== true) throw new Error(data.detail || data.error || "Paper ledger returned HTTP " + response.status);
-    const signed = /* @__PURE__ */ __name2((value) => (Number(value) > 0 ? "+" : "") + Number(value).toFixed(3), "signed");
-    const open = Array.isArray(data.openTrades) ? data.openTrades : [];
-    const available = data.availableBalanceUSDC == null ? null : Number(data.availableBalanceUSDC);
-    const equity = data.equityUSDC == null ? null : Number(data.equityUSDC);
-    const feeDataUnavailable = Number(data.feeDataUnavailableCount || 0);
-    const fundingCapacity = equity === null || available === null ? "UNAVAILABLE \u2014 fee basis or mark data is incomplete" : equity <= 0 ? "INSUFFICIENT \u2014 no positive paper equity" : "Fixed paper sizing: 5 USDC collateral × 20x = 100 USDC notional per position; the existing paper stop-risk checks still apply.";
-    const lines = [
-      "CIEL PAPER BALANCE",
-      "Starting balance: " + Number(data.starterBalanceUSDC || 0).toFixed(3) + " USDC",
-      "Available: " + (available === null ? "unavailable" : available.toFixed(3) + " USDC"),
-      "Reserved margin: " + Number(data.openMarginUSDC || 0).toFixed(3) + " USDC",
-      "Realized NET P&L: " + (feeDataUnavailable > 0 ? "partial (fee basis missing for " + feeDataUnavailable + " trades); " : "") + signed(data.realizedPnlUSDC || 0) + " USDC",
-      "Unrealized NET P&L: " + (data.unrealizedPnlUSDC == null ? "unavailable (stale/missing mark)" : signed(data.unrealizedPnlUSDC) + " USDC"),
-      "Total NET P&L: " + (data.totalPnlUSDC == null ? "unavailable" : signed(data.totalPnlUSDC) + " USDC"),
-      "Equity: " + (data.equityUSDC == null ? "unavailable" : Number(data.equityUSDC).toFixed(3) + " USDC"),
-      "Closed: " + Number(data.closedCount || 0) + " | fee-priced " + Number(data.feeAdjustedClosedCount || 0) + " | net wins " + Number(data.wins || 0) + " | net losses " + Number(data.losses || 0),
-      "Historical fee basis unavailable: " + Number(data.feeDataUnavailableCount || 0) + " trades excluded from net P&L and win/loss",
-      "Open positions: " + (open.length ? open.map((trade) => String(trade.side) + " " + String(trade.symbol) + " (" + ((trade.pnlUSDC ?? trade.pnlMon) == null ? "mark unavailable" : signed((trade.pnlUSDC ?? trade.pnlMon)) + " USDC net") + ")").join(", ") : "none"),
-      "Funding capacity: " + fundingCapacity,
-      "Fee model: estimated 3 bps per side deducted. Funding, holding fees, oracle costs and slippage are not included."
-    ];
-    await sendTelegram(env, lines.join("\n"));
+    if (!response.ok || data.ok !== true || data.currency !== "MON") throw new Error(data.detail || data.error || "MON paper ledger did not return a valid MON summary");
+    await sendTelegram(env, formatMonPaperTelegramReport(data));
   } catch (error) {
-    await sendTelegram(env, "Paper balance unavailable: " + String(error).slice(0, 220) + ". The paper ledger was not changed.");
+    await sendTelegram(env, "MON paper balance unavailable: " + String(error?.message || error).slice(0, 260) + ". No USDC figures were substituted.");
   }
   return true;
 }
@@ -38358,7 +38343,7 @@ async function handleCommand(env, text) {
       "/moves \u2014 recent price-move observations",
       "/signals \u2014 active trade recommendations",
       "/positions \u2014 manually tracked real positions",
-      "/profits \u2014 automatic leverage-tiered paper-trading balance and P&L",
+      "/profits \u2014 MON paper balance and P&L (400 MON start; 100 MON per position)",
       "/limitreachfailures [TOKEN] \u2014 Limit Reach failure history and opposite-side counterfactuals",
       "/entered ID ACTUAL_PRICE \u2014 register your LeverUp fill",
       "/cancel ID \u2014 cancel an unstarted recommendation",
@@ -38368,7 +38353,7 @@ async function handleCommand(env, text) {
       "/liveactive /livedeactivate \u2014 toggle live entries",
       "/modes \u2014 show effective trading modes",
       "/geministatus \u2014 Gemini keys, latest review and manager health",
-      "/paperbalance \u2014 show fee-adjusted paper balance and equity",
+      "/paperbalance \u2014 detailed MON paper balance, open positions and fees",
       "/test \u2014 verify Telegram delivery",
       "/purge \u2014 close all paper and live positions; /purge BTC closes BTC only",
       "/help \u2014 show these commands",
