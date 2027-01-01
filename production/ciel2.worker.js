@@ -35828,6 +35828,205 @@ function analyzeMarketBreadthImpulse(symbol, oneMinuteRows, fiveMinuteRows, now,
 }
 __name(analyzeMarketBreadthImpulse, "analyzeMarketBreadthImpulse");
 
+
+function buildMultiHourTrendContext(fiveMinuteRows, now = Date.now()) {
+  const input = (Array.isArray(fiveMinuteRows) ? fiveMinuteRows : []).map(row => ({
+    openAt: Number(row.open_ts_ms), closeAt: Number(row.close_ts_ms),
+    o: Number(row.open_price), h: Number(row.high_price), l: Number(row.low_price),
+    c: Number(row.close_price), v: Number(row.volume) || 0
+  })).filter(row => row.openAt > 0 && row.closeAt > 0 && row.closeAt <= now &&
+    [row.o,row.h,row.l,row.c].every(Number.isFinite) && row.o > 0 && row.h >= row.l && row.l > 0 && row.c > 0)
+    .sort((a,b) => a.openAt-b.openAt);
+  const horizons = [1,2,3,4,6,8,12];
+  const byHorizon = {};
+  let weighted = 0, totalWeight = 0, availableHorizons = 0, directionalHorizons = 0;
+  const ema = (values, period) => {
+    if (values.length < period) return NaN;
+    const k = 2 / (period + 1);
+    let value = values[0];
+    for (let i = 1; i < values.length; i++) value = values[i] * k + value * (1-k);
+    return value;
+  };
+  for (const hours of horizons) {
+    const intervalMs = hours * 60 * 60_000;
+    const expectedBars = hours * 12;
+    const buckets = new Map();
+    for (const row of input) {
+      const start = Math.floor(row.openAt / intervalMs) * intervalMs;
+      if (start + intervalMs > now) continue;
+      const group = buckets.get(start) || { start, end: start + intervalMs, o: row.o, h: row.h, l: row.l, c: row.c, v: 0, count: 0 };
+      group.h = Math.max(group.h, row.h);
+      group.l = Math.min(group.l, row.l);
+      group.c = row.c;
+      group.v += row.v;
+      group.count++;
+      buckets.set(start, group);
+    }
+    const bars = [...buckets.values()].filter(bar => bar.count >= Math.ceil(expectedBars * 0.75) && bar.end <= now)
+      .sort((a,b) => a.start-b.start).slice(-90);
+    if (bars.length < 4) {
+      byHorizon[hours + "h"] = { direction: "UNAVAILABLE", bars: bars.length, expectedBars, minimumBarsPerCandle: Math.ceil(expectedBars * 0.75) };
+      continue;
+    }
+    const closes = bars.map(bar => bar.c);
+    const ema3 = ema(closes.slice(-Math.min(20, closes.length)), 3);
+    const ema8 = ema(closes.slice(-Math.min(30, closes.length)), 8);
+    const priorEma3 = ema(closes.slice(-Math.min(21, closes.length - 1) - 1, -1), 3);
+    const lookback = Math.min(3, bars.length - 1);
+    const return3BarsPct = (closes.at(-1) / closes[closes.length - 1 - lookback] - 1) * 100;
+    const slopePct = Number.isFinite(priorEma3) && priorEma3 > 0 ? (ema3 / priorEma3 - 1) * 100 : 0;
+    const recent = bars.slice(-Math.min(8, bars.length));
+    const atrPct = recent.reduce((sum, bar) => sum + (bar.h - bar.l) / Math.max(bar.c, 1e-12) * 100, 0) / recent.length;
+    const threshold = Math.max(0.025, 0.04 * Math.sqrt(hours));
+    let direction = "MIXED";
+    if (ema3 > ema8 && slopePct > 0 && return3BarsPct >= threshold) direction = "LONG";
+    else if (ema3 < ema8 && slopePct < 0 && return3BarsPct <= -threshold) direction = "SHORT";
+    const weight = Math.sqrt(hours);
+    if (direction === "LONG") weighted += weight;
+    else if (direction === "SHORT") weighted -= weight;
+    if (direction === "LONG" || direction === "SHORT") directionalHorizons++;
+    totalWeight += weight;
+    availableHorizons++;
+    byHorizon[hours + "h"] = {
+      direction, bars: bars.length, return3BarsPct: Number(return3BarsPct.toFixed(4)),
+      slopePct: Number(slopePct.toFixed(4)), atrPct: Number(atrPct.toFixed(4)),
+      ema3, ema8, latestClose: closes.at(-1), latestCloseAt: bars.at(-1).end,
+      swingHigh: Math.max(...recent.map(bar => bar.h)),
+      swingLow: Math.min(...recent.map(bar => bar.l))
+    };
+  }
+  const score = totalWeight ? weighted / totalWeight : 0;
+  return {
+    asOf: now, sourceInterval: "5m", horizons: horizons.map(h => h + "h"),
+    byHorizon, availableHorizons, directionalHorizons,
+    score: Number(score.toFixed(4)),
+    direction: availableHorizons >= 3 && score >= 0.25 ? "LONG" : availableHorizons >= 3 && score <= -0.25 ? "SHORT" : "MIXED"
+  };
+}
+__name(buildMultiHourTrendContext, "buildMultiHourTrendContext");
+__name2(buildMultiHourTrendContext, "buildMultiHourTrendContext");
+
+function buildDailyCandlePatternVector(rows, endIndex) {
+  if (!Array.isArray(rows) || endIndex < 7 || endIndex >= rows.length) return null;
+  const window = rows.slice(endIndex - 7, endIndex + 1);
+  if (window.length !== 8) return null;
+  const closes = window.map(row => Number(row.c));
+  const current = window.at(-1);
+  if (!(current.c > 0)) return null;
+  const features = [];
+  for (let days = 1; days <= 7; days++) {
+    const prior = closes[closes.length - 1 - days];
+    if (!(prior > 0)) return null;
+    features.push(Math.max(-3, Math.min(3, (current.c / prior - 1) * 100 / 3)));
+  }
+  const fast = closes.slice(-3).reduce((sum, value) => sum + value, 0) / 3;
+  const slow = closes.reduce((sum, value) => sum + value, 0) / closes.length;
+  features.push(Math.max(-3, Math.min(3, (fast / slow - 1) * 100 / 1.5)));
+  const rangeHigh = Math.max(...window.map(row => Number(row.h)));
+  const rangeLow = Math.min(...window.map(row => Number(row.l)));
+  const rangeWidth = Math.max(1e-12, rangeHigh - rangeLow);
+  features.push(Math.max(-1, Math.min(1, 2 * (current.c - rangeLow) / rangeWidth - 1)));
+  const rangePct = window.reduce((sum,row) => sum + (Number(row.h)-Number(row.l))/Math.max(Number(row.c),1e-12)*100,0)/window.length;
+  features.push(Math.max(0, Math.min(3, rangePct / 2)));
+  const dayRange = Math.max(1e-12, current.h - current.l);
+  features.push(Math.max(-1, Math.min(1, (current.c-current.o)/dayRange)));
+  features.push(Math.max(0, Math.min(1, (current.h-Math.max(current.o,current.c))/dayRange)));
+  features.push(Math.max(0, Math.min(1, (Math.min(current.o,current.c)-current.l)/dayRange)));
+  const priorVolumes = rows.slice(Math.max(0,endIndex-27),endIndex-7).map(row => Number(row.v)||0).filter(value=>value>0);
+  const recentVolumes = window.map(row=>Number(row.v)||0).filter(value=>value>0);
+  const baselineVolume = priorVolumes.length ? priorVolumes.reduce((a,b)=>a+b,0)/priorVolumes.length : 0;
+  const recentVolume = recentVolumes.length ? recentVolumes.reduce((a,b)=>a+b,0)/recentVolumes.length : 0;
+  features.push(baselineVolume > 0 ? Math.max(-2,Math.min(2,Math.log(Math.max(1e-6,recentVolume/baselineVolume)))) : 0);
+  return features.every(Number.isFinite) ? features : null;
+}
+__name(buildDailyCandlePatternVector, "buildDailyCandlePatternVector");
+__name2(buildDailyCandlePatternVector, "buildDailyCandlePatternVector");
+
+function matchHistoricalDailyCandlePatterns(rawRows, now = Date.now(), side = "LONG") {
+  const direction = String(side || "").toUpperCase() === "SHORT" ? -1 : 1;
+  const rows = (Array.isArray(rawRows) ? rawRows : []).map(row => ({
+    openAt: Number(row.open_ts_ms), closeAt: Number(row.close_ts_ms),
+    o: Number(row.open_price), h: Number(row.high_price), l: Number(row.low_price),
+    c: Number(row.close_price), v: Number(row.volume) || 0
+  })).filter(row => row.openAt > 0 && row.closeAt > 0 && row.closeAt <= now &&
+    [row.o,row.h,row.l,row.c].every(Number.isFinite) && row.o > 0 && row.h >= row.l && row.l > 0 && row.c > 0)
+    .sort((a,b)=>a.openAt-b.openAt);
+  const unavailable = reason => ({ available: false, reason, side: direction > 0 ? "LONG" : "SHORT", matchedSamples: 0, scoreAdjustment: 0, noLookahead: true });
+  if (rows.length < 32) return unavailable("DAILY_PATTERN_HISTORY_INSUFFICIENT");
+  const latestIndex = rows.length - 1;
+  const currentVector = buildDailyCandlePatternVector(rows, latestIndex);
+  if (!currentVector) return unavailable("DAILY_PATTERN_CURRENT_FEATURES_UNAVAILABLE");
+  const training = [];
+  for (let i = 7; i <= rows.length - 8; i++) {
+    const vector = buildDailyCandlePatternVector(rows, i);
+    if (!vector) continue;
+    const horizons = {};
+    let valid = true;
+    for (const h of [1,2,3,5,7]) {
+      const future = rows[i+h];
+      if (!future || !(future.c > 0)) { valid = false; break; }
+      horizons[h + "d"] = (future.c / rows[i].c - 1) * 100;
+    }
+    if (!valid) continue;
+    let squared = 0;
+    for (let k = 0; k < currentVector.length; k++) squared += (currentVector[k] - vector[k]) ** 2;
+    const distance = Math.sqrt(squared / currentVector.length);
+    const similarity = 1 / (1 + distance);
+    training.push({ index: i, similarity, horizons });
+  }
+  training.sort((a,b)=>b.similarity-a.similarity);
+  const selected = [];
+  for (const sample of training) {
+    if (sample.similarity < 0.30) continue;
+    if (selected.some(prior => Math.abs(prior.index - sample.index) < 14)) continue;
+    selected.push(sample);
+    if (selected.length >= 12) break;
+  }
+  if (selected.length < 5) return {
+    ...unavailable("DAILY_PATTERN_ANALOGS_INSUFFICIENT"),
+    available: false, candidateSamples: training.length,
+    matchedSamples: selected.length,
+    averageSimilarity: selected.length ? selected.reduce((sum,x)=>sum+x.similarity,0)/selected.length : 0
+  };
+  const horizonSummary = {};
+  const horizonWeights = { "1d": 0.05, "2d": 0.10, "3d": 0.20, "5d": 0.30, "7d": 0.35 };
+  let totalEdge = 0, hitWeight = 0, totalHorizonWeight = 0;
+  for (const [key,hWeight] of Object.entries(horizonWeights)) {
+    let weightSum = 0, returnSum = 0, wins = 0;
+    for (const sample of selected) {
+      const weight = sample.similarity * sample.similarity;
+      const ret = Number(sample.horizons[key]);
+      weightSum += weight;
+      returnSum += ret * weight;
+      if (direction * ret > 0) wins += weight;
+    }
+    const meanReturnPct = weightSum ? returnSum / weightSum : 0;
+    const hitRatePct = weightSum ? wins / weightSum * 100 : 50;
+    horizonSummary[key] = { meanReturnPct: Number(meanReturnPct.toFixed(4)), directionalHitRatePct: Number(hitRatePct.toFixed(1)), samples: selected.length };
+    totalEdge += hWeight * direction * meanReturnPct;
+    hitWeight += hWeight * hitRatePct;
+    totalHorizonWeight += hWeight;
+  }
+  const averageSimilarity = selected.reduce((sum,x)=>sum+x.similarity,0)/selected.length;
+  const directionalHitRatePct = hitWeight / Math.max(1e-9,totalHorizonWeight);
+  const confidence = Math.min(1,selected.length/8) * averageSimilarity;
+  const support = 0.6 * Math.tanh(totalEdge/1.0) + 0.4 * ((directionalHitRatePct-50)/50);
+  const scoreAdjustment = Math.max(-0.045,Math.min(0.045,support * confidence * 0.045));
+  return {
+    available: true, noLookahead: true, side: direction > 0 ? "LONG" : "SHORT",
+    candidateSamples: training.length, matchedSamples: selected.length,
+    averageSimilarity: Number(averageSimilarity.toFixed(4)),
+    directionalHitRatePct: Number(directionalHitRatePct.toFixed(1)),
+    directionalEdgePct: Number(totalEdge.toFixed(4)),
+    confidence: Number(confidence.toFixed(4)),
+    scoreAdjustment: Number(scoreAdjustment.toFixed(4)),
+    minSeparationDays: 14,
+    horizons: horizonSummary
+  };
+}
+__name(matchHistoricalDailyCandlePatterns, "matchHistoricalDailyCandlePatterns");
+__name2(matchHistoricalDailyCandlePatterns, "matchHistoricalDailyCandlePatterns");
+
 function buildMultiDayTrendContext(dailyCandlesBySymbol, now) {
   const DAY=864e5, horizons=[{key:"1D",days:1,weight:1},{key:"2D",days:2,weight:1.15},{key:"3D",days:3,weight:1.3},{key:"4D",days:4,weight:1.4},{key:"5D",days:5,weight:1.5},{key:"6D",days:6,weight:1.6},{key:"1W",days:7,weight:1.9}], result=new Map();
   for(const [rawSymbol,rawRows] of Object.entries(dailyCandlesBySymbol||{})){
