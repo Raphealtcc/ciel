@@ -65,6 +65,11 @@ const hourlyStale = researchGate({
   chartEvidence: { volumeRatio: 1.8 }
 }, { orderFlow: { ...freshAgainstFlow, status: "STALE" } });
 assert.ok(hourlyStale.vetoes.includes("HOURLY_TREND_ORDER_FLOW_STALE"));
+const multidayStale = researchGate({
+  strategy: "MULTIDAY_TREND_FOLLOWING", side: "SHORT"
+}, { premiumBps: 0, spreadBps: 0.5, orderFlow: { ...missingFlow, status: "STALE" } });
+assert.ok(multidayStale.vetoes.includes("MULTIDAY_TREND_ORDER_FLOW_STALE"),
+  "a Multiday setup must not pass with explicitly stale order-flow evidence");
 const hourlyLowVolume = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.1 }
@@ -113,11 +118,15 @@ const wideSpreadHourly = researchGate({
   strategy: "1H_TREND+5M_PULLBACK+RECLAIM", side: "LONG",
   chartEvidence: { volumeRatio: 1.5 }
 }, { spreadBps: 1.0, orderFlow: cleanFlow });
-assert.ok(wideSpreadHourly.vetoes.includes("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS"));
+assert.ok(wideSpreadHourly.vetoes.includes("CORE_TREND_SPREAD_ABOVE_075_BPS"));
+const wideSpreadMultiday = researchGate({
+  strategy: "MULTIDAY_TREND_FOLLOWING", side: "SHORT"
+}, { spreadBps: 1.0, premiumBps: 0, orderFlow: cleanFlow });
+assert.ok(wideSpreadMultiday.vetoes.includes("CORE_TREND_SPREAD_ABOVE_075_BPS"));
 const wideSpreadRange = researchGate({
   strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG"
 }, { spreadBps: 0.8, orderFlow: cleanFlow });
-assert.ok(wideSpreadRange.vetoes.includes("CORE_RANGE_OR_HOURLY_SPREAD_ABOVE_075_BPS"));
+assert.ok(wideSpreadRange.vetoes.includes("CORE_TREND_SPREAD_ABOVE_075_BPS"));
 const tightSpreadRange = researchGate({
   strategy: "LIMIT_REACH_RANGE_REVERSAL", side: "LONG"
 }, { spreadBps: 0.7, orderFlow: missingFlow });
