@@ -31255,7 +31255,6 @@ async function openMonPaperTrade(storage, params = {}) {
     return { opened: false, reason: "MON_PAPER_UNSUPPORTED_SYMBOL" };
   }
   const strategy = String(params.strategy || "").toUpperCase();
-  if (strategy.includes("LIMIT_REACH")) return { opened: false, reason: "LIMIT_REACH_SUSPENDED_BY_USER" };
   const side = String(params.side || "").trim().toUpperCase();
   const entry = Number(params.entryPrice), stop = Number(params.stopPrice), target = Number(params.targetPrice);
   if (!["LONG","SHORT"].includes(side)) return { opened: false, reason: "INVALID_TRADE_SIDE" };
@@ -31311,7 +31310,6 @@ async function openMonPaperTrade(storage, params = {}) {
       result = { opened: false, reason: "MON_PAPER_PORTFOLIO_STOP_RISK_EXCEEDED", proposedStopRiskMon: proposedRisk, remainingPortfolioRiskMon: remainingPortfolio, leverage };
       return;
     }
-    const isLimitReach = false;
     const trade = {
       signalId: String(params.signalId || crypto.randomUUID()),
       symbol, side, currency: "MON", marginMon: margin, leverage,

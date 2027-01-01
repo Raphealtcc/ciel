@@ -98,9 +98,13 @@ assert.equal(duplicateSymbol.opened, false);
 assert.equal(duplicateSymbol.reason, "MON_PAPER_POSITION_ALREADY_OPEN");
 
 const limitReach = await context.openMonPaperTrade(storage, {
-  ...common, signalId: "limit-reach", symbol: "SOL", strategy: "LIMIT_REACH_RANGE_REVERSAL", stopPrice: 99.8,
+  ...common, signalId: "limit-reach", symbol: "SOL", strategy: "LIMIT_REACH_RANGE_REVERSAL",
+  stopPrice: 99.8, now: 10_002,
 });
-assert.equal(limitReach.opened, false);
-assert.equal(limitReach.reason, "LIMIT_REACH_SUSPENDED_BY_USER");
+assert.equal(limitReach.opened, true, "the rollback-era MON paper opener must not retain the later Limit Reach suspension");
+assert.equal(limitReach.trade.strategy, "LIMIT_REACH_RANGE_REVERSAL");
+assert.equal(limitReach.trade.marginMon, 100);
+assert.equal(limitReach.trade.leverage, 50);
+assert.equal(limitReach.trade.currency, "MON");
 
-console.log("PASS: MON paper starts at 400, reserves 100 per position, respects risk-based leverage and market caps, and keeps Limit Reach disabled.");
+console.log("PASS: MON paper starts at 400, reserves 100 per position, respects risk-based leverage and market caps, and supports the restored Limit Reach path.");

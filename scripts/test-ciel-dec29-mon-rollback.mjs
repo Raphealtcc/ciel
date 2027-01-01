@@ -19,6 +19,8 @@ function extractFunction(name) {
 assert.ok(source.includes("function analyzeMultiDayTrendPullback("));
 assert.ok(source.includes("function analyzeHourlyTrendPullback("));
 assert.ok(source.includes("function analyzeLimitReach("));
+assert.ok(!source.includes("LIMIT_REACH_SUSPENDED_BY_USER"),
+  "the later user suspension must not remain in the pre-4:56 rollback baseline");
 assert.ok(!source.includes('const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);'),
   "the later trend-only actionability hard filter must not be restored");
 const hourly = extractFunction("analyzeHourlyTrendPullback");
