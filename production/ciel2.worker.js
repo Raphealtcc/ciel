@@ -36129,6 +36129,10 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     const confidenceFloor = setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95);
     const isTrendEligible = trendEntryMarketSet.has(sym);
     const candles = coreScalpData.get(sym);
+    // Keep per-symbol regime classification for the long-term admission gate;
+    // this is context only and does not run the Limit Reach entry strategy.
+    let symbolLimitReachRegime = null;
+    if (candles) symbolLimitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now, scanDiagnostics);
     if (!isTrendEligible) {
       scanDiagnostics.push({ symbol: sym, reason: "LONG_TERM_STRATEGY_UNIVERSE_EXCLUDED" });
     } else if (!candles || !Array.isArray(candles.five) || candles.five.length < 240) {
@@ -36156,6 +36160,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const symbolCandidate = candidates[candidateIndex];
       const symbolComparison = multiTimeframeComparison.bySymbol?.[sym] || null;
       if (symbolComparison) symbolCandidate.multiTimeframeComparison = symbolComparison;
+      if (symbolLimitReachRegime) symbolCandidate.symbolLimitReachRegime = symbolLimitReachRegime;
       const symbolDailyTrend = multiDayTrendBySymbol.get(sym) || null;
       if (symbolDailyTrend && !symbolCandidate.multiDayTrend) symbolCandidate.multiDayTrend = symbolDailyTrend;
     }
