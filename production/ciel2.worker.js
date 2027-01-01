@@ -31506,11 +31506,9 @@ async function openMonPaperTrade(storage, params = {}) {
     const starting = Number(state.startingBalanceMon) || MON_PAPER_STARTING_BALANCE_MON;
     const openRisk = state.trades.filter(t => t.status === "OPEN")
       .reduce((sum,t) => sum + paperDirectionalStopRiskMon(t, starting), 0);
-    const proposedRisk = margin * leverage * riskPct / 100;
     const tradeBudget = starting * paperTradeRiskLimitPct(strategy) / 100;
     const portfolioBudget = starting * 0.20;
     const remainingPortfolio = Math.max(0, portfolioBudget - openRisk);
-    const allowedRisk = Math.min(tradeBudget, remainingPortfolio);
     const leverage = monPaperLeverageForRisk(symbol, riskPct, starting, openRisk);
     if (!(leverage >= 1)) {
       result = { opened: false, reason: "MON_PAPER_RISK_BUDGET_CANNOT_SUPPORT_MINIMUM_LEVERAGE", marginMon: margin, tradeRiskBudgetMon: tradeBudget, remainingPortfolioRiskMon: remainingPortfolio };
