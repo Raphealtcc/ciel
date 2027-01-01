@@ -34937,11 +34937,32 @@ function resolveLimitReachVolatilityMode(snapshot, previous, now = Date.now()) {
 }
 __name(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
 __name2(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
+
+function rankTradeCandidatesByQuality(candidates, symbolOrder = []) {
+  const symbolRank = new Map((Array.isArray(symbolOrder) ? symbolOrder : []).map((symbol, index) => [String(symbol).toUpperCase(), index]));
+  const strategyRank = new Map([
+    ["MULTIDAY_TREND_FOLLOWING", 0],
+    ["1H_TREND+5M_PULLBACK+RECLAIM", 1],
+  ]);
+  const score = (candidate) => {
+    const value = Number(candidate?.adaptiveScore ?? candidate?.confidence ?? 0);
+    return Number.isFinite(value) ? value : -Infinity;
+  };
+  return (Array.isArray(candidates) ? candidates : []).slice().sort((a, b) =>
+    score(b) - score(a) ||
+    (strategyRank.get(String(a?.strategy || "").toUpperCase()) ?? 99) -
+      (strategyRank.get(String(b?.strategy || "").toUpperCase()) ?? 99) ||
+    (symbolRank.get(String(a?.symbol || "").toUpperCase()) ?? 999) -
+      (symbolRank.get(String(b?.symbol || "").toUpperCase()) ?? 999) ||
+    Number(b?.confidence || 0) - Number(a?.confidence || 0)
+  );
+}
+__name(rankTradeCandidatesByQuality, "rankTradeCandidatesByQuality");
+__name2(rankTradeCandidatesByQuality, "rankTradeCandidatesByQuality");
 function buildStrategyReviewOrder(rotatedPrimaryStrategies, rotatedSecondaryStrategies, strategyCandidateQueues, volatile = false) {
   const volatilePrimaryOrder = [
     "MULTIDAY_TREND_FOLLOWING",
     "1H_TREND+5M_PULLBACK+RECLAIM",
-    "LIMIT_REACH_RANGE_REVERSAL"
   ];  const primaryBase = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
   const secondaryBase = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
   const sweepStrategy = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
@@ -36090,8 +36111,12 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const marketBreadthSummary = { ...marketBreadth };
   marketBreadthSummary.multiTimeframeComparison=multiTimeframeComparison.summary;
   delete marketBreadthSummary.bySymbol;
-  const symbolRotationOffset = symbols.length ? Math.floor(now / (5 * 6e4)) % symbols.length : 0;
-  const rotatedSymbols = symbols.slice(symbolRotationOffset).concat(symbols.slice(0, symbolRotationOffset));
+  const prioritySymbolOrder = ["ETH", "BTC", "SOL", "MON"];
+  const prioritySymbols = prioritySymbolOrder.filter((symbol) => symbols.includes(symbol));
+  const secondarySymbols = symbols.filter((symbol) => !prioritySymbolOrder.includes(symbol));
+  const symbolRotationOffset = secondarySymbols.length ? Math.floor(now / (5 * 6e4)) % secondarySymbols.length : 0;
+  const rotatedSecondarySymbols = secondarySymbols.slice(symbolRotationOffset).concat(secondarySymbols.slice(0, symbolRotationOffset));
+  const rotatedSymbols = prioritySymbols.concat(rotatedSecondarySymbols);
   const symbolReviewRank = new Map(rotatedSymbols.map((symbol, index2) => [symbol, index2]));
   for (const sym of rotatedSymbols) {
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]);
@@ -36100,100 +36125,41 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     else if (requiredPaperMargin === null) scanDiagnostics.push({ symbol: sym, reason: Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) > 0 && Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) < 50 ? "WATCHLIST_ONLY_MAX_" + Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) + "X_BELOW_50X_ENTRY_FLOOR" : "PAPER_MARKET_TIER_UNSUPPORTED" });
     if (paperCash + 1e-9 < requiredPaperMargin) scanDiagnostics.push({ symbol: sym, reason: "PAPER_INSUFFICIENT_FREE_MARGIN", requiredPaperMargin, availablePaperMargin: paperCash });
     if (openPaperSymbols.has(sym)) scanDiagnostics.push({ symbol: sym, reason: "PAPER_POSITION_ALREADY_OPEN" });
-    const marketRows = hist.get(sym) || [];
     const beforeCount = candidates.length;
-    let symbolLimitReachRegime = null;
-    const baseSignals = [analyse(sym, marketRows, now, scanDiagnostics)];
     const confidenceFloor = setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95);
     const isTrendEligible = trendEntryMarketSet.has(sym);
-    for (const baseSignal of baseSignals) {
-      if (baseSignal) candidates.push(baseSignal);
-    }
-    if (isTrendEligible) {
-      const candles = coreScalpData.get(sym);
-      for (const impulseSide of ["LONG", "SHORT"]) {
-        const impulse = analyzeMarketBreadthImpulse(sym, candles?.one || [], candles?.five || [], now, impulseSide, marketBreadth, scanDiagnostics);
-      if(impulseSide==="LONG"){const continuation=analyzeMultiTimeframeMomentumContinuation(sym,candles?.one||[],candles?.five||[],now,multiTimeframeComparison,scanDiagnostics);if(continuation&&continuation.confidence>=confidenceFloor)candidates.push(continuation);}
-        if (impulse && impulse.confidence >= confidenceFloor) candidates.push(impulse);
-      }
-      if (!candles || candles.one.length < 25 || candles.five.length < 40) {
-        scanDiagnostics.push({ symbol: sym, strategy: "TREND_PULLBACK_ENTRY", reason: "INSUFFICIENT_CLOSED_CANDLE_HISTORY" });
+    const candles = coreScalpData.get(sym);
+    if (!isTrendEligible) {
+      scanDiagnostics.push({ symbol: sym, reason: "LONG_TERM_STRATEGY_UNIVERSE_EXCLUDED" });
+    } else if (!candles || !Array.isArray(candles.five) || candles.five.length < 240) {
+      scanDiagnostics.push({ symbol: sym, strategy: "MULTIDAY_TREND_FOLLOWING", reason: "LONG_TERM_5M_HISTORY_INSUFFICIENT",
+        fiveMinuteBars: Array.isArray(candles?.five) ? candles.five.length : 0, minimumBars: 240 });
+    } else {
+      if (candles.five.length < 264) {
+        scanDiagnostics.push({ symbol: sym, strategy: "1H_TREND+5M_PULLBACK+RECLAIM", reason: "HOURLY_PULLBACK_INSUFFICIENT_5M_HISTORY",
+          fiveMinuteBars: candles.five.length, minimumBars: 264 });
       } else {
-        const scalpCandidateStart = candidates.length;
-        for (const side of ["LONG", "SHORT"]) {
-          const scalp = analyzeTrendPullbackEntry(sym, candles.one, candles.five, now, side, scanDiagnostics);
-          if (scalp && scalp.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) candidates.push(scalp);
-        }
-        if (candidates.length === scalpCandidateStart && !scanDiagnostics.some((item) => item.symbol === sym && item.strategy === "TREND_PULLBACK_ENTRY")) scanDiagnostics.push({ symbol: sym, strategy: "TREND_PULLBACK_ENTRY", reason: "PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE" });
-      }
-      if (!candles || candles.five.length < 40) {
-        scanDiagnostics.push({ symbol: sym, strategy: "TREND_BREAKOUT_RETEST", reason: "INSUFFICIENT_CLOSED_5M_HISTORY" });
-      } else {
-        symbolLimitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now);
-        if (limitReachHistorySymbols.includes(sym)) {
-          const limitReachRegime = symbolLimitReachRegime;
-          const limitReach = null;
-          scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "LIMIT_REACH_SUSPENDED_BY_USER", marketRegime: limitReachRegime.regime });
-          if (limitReach) {
-            limitReach.limitReachBuildId = limitReachBuildId;
-            limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_9" : "EXPANDED_10";
-            limitReach.limitReachLocalRegime = limitReachRegime;
-          }
-          if (limitReach) {
-  if (limitReachCoreSymbols.has(sym) || !liveMode) {
-    candidates.push(limitReach);
-  } else {
-    scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", side: limitReach.side, reason: "EXPANDED_10_SHADOW_ONLY" });
-  }
-}
-        } else {
-          scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "LIMIT_REACH_SYMBOL_NOT_ALLOWLISTED" });
-        }
-        const continuationDiagnosticStart = scanDiagnostics.length;
-        const continuation = analyzeCoreTrendContinuation(sym, candles.five, now, scanDiagnostics);
-        if (continuation && continuation.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) candidates.push(continuation);
-        else if (scanDiagnostics.length === continuationDiagnosticStart) scanDiagnostics.push({ symbol: sym, strategy: "TREND_BREAKOUT_RETEST", reason: "CONTINUATION_REJECTED_WITHOUT_DETAIL" });
-        const hourlyDiagnosticStart = scanDiagnostics.length;
         const hourlyPullback = analyzeHourlyTrendPullback(sym, candles.five, now, scanDiagnostics);
-        if (hourlyPullback) candidates.push(hourlyPullback);
-        else if (scanDiagnostics.length === hourlyDiagnosticStart) scanDiagnostics.push({ symbol: sym, strategy: "HOURLY_TREND_PULLBACK", reason: "HOURLY_PULLBACK_REJECTED_WITHOUT_DETAIL" });
-        const multiDayPullback = analyzeMultiDayTrendPullback(sym, candles.five, now, multiDayTrendBySymbol.get(sym), scanDiagnostics, multiTimeframeComparison.bySymbol?.[sym] || null);
-        if (multiDayPullback) candidates.push(multiDayPullback);
-        const expansion = analyzeRangeExpansionContinuation(sym, candles.five, now, scanDiagnostics);
-        if (expansion && expansion.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) {
-          confirmedExpansionBySymbol.set(sym, expansion);
-          const breakoutAtMs = Number(expansion.chartEvidence?.breakoutAtMs || 0);
-          const consumedKey = "ciel:range-expansion:last-breakout:" + sym;
-          const consumedAtMs = Number(await env.CIEL_STATE.get(consumedKey).catch(() => 0));
-          if (breakoutAtMs > 0 && consumedAtMs === breakoutAtMs) {
-            scanDiagnostics.push({ symbol: sym, strategy: expansion.strategy, side: expansion.side, reason: "EXPANSION_BREAKOUT_ALREADY_TRADED", breakoutAtMs });
-          } else {
-            expansionEntryEligibleSymbols.add(sym);
-            candidates.push(expansion);
-          }
-        }
+        if (hourlyPullback && hourlyPullback.confidence >= confidenceFloor) candidates.push(hourlyPullback);
+        else if (hourlyPullback) scanDiagnostics.push({ symbol: sym, strategy: hourlyPullback.strategy,
+          side: hourlyPullback.side, reason: "LONG_TERM_CONFIDENCE_BELOW_FLOOR", confidence: hourlyPullback.confidence, confidenceFloor });
       }
+      const multiDayPullback = analyzeMultiDayTrendPullback(
+        sym, candles.five, now, multiDayTrendBySymbol.get(sym), scanDiagnostics,
+        multiTimeframeComparison.bySymbol?.[sym] || null
+      );
+      if (multiDayPullback && multiDayPullback.confidence >= confidenceFloor) candidates.push(multiDayPullback);
+      else if (multiDayPullback) scanDiagnostics.push({ symbol: sym, strategy: multiDayPullback.strategy,
+        side: multiDayPullback.side, reason: "LONG_TERM_CONFIDENCE_BELOW_FLOOR", confidence: multiDayPullback.confidence, confidenceFloor });
     }
     for (let candidateIndex = beforeCount; candidateIndex < candidates.length; candidateIndex++) {
       const symbolCandidate = candidates[candidateIndex];
-      if (symbolLimitReachRegime) symbolCandidate.symbolLimitReachRegime = symbolLimitReachRegime;
       const symbolComparison = multiTimeframeComparison.bySymbol?.[sym] || null;
       if (symbolComparison) symbolCandidate.multiTimeframeComparison = symbolComparison;
       const symbolDailyTrend = multiDayTrendBySymbol.get(sym) || null;
       if (symbolDailyTrend && !symbolCandidate.multiDayTrend) symbolCandidate.multiDayTrend = symbolDailyTrend;
     }
-    if (sym === "MON" && limitReachHistorySymbols.includes(sym) && !limitReachVolatilityMode.active) {
-      const monData = coreScalpData.get(sym) || {};
-      const monHistory = limitReachHistoricalCandles.get(sym) || monData.five || [];
-      const monLimitReach = analyzeLimitReach(sym, monHistory, now, scanDiagnostics, monData.one || [], prices[sym], lastTickAt);
-      if (monLimitReach) {
-        monLimitReach.limitReachBuildId = limitReachBuildId;
-        monLimitReach.limitReachUniverseVariant = "EXPANDED_10";
-        scanDiagnostics.push({ symbol: "MON", strategy: "LIMIT_REACH_RANGE_REVERSAL", side: monLimitReach.side,
-          reason: "EXPANDED_10_SHADOW_ONLY", shadowOnly: true });
-      }
-    }
-    if (candidates.length === beforeCount) scanDiagnostics.push({ symbol: sym, reason: "NO_QUALIFIED_CANDIDATE" });
+    if (candidates.length === beforeCount) scanDiagnostics.push({ symbol: sym, reason: "NO_QUALIFIED_LONG_TERM_CANDIDATE" });
   }
   const reviewQueueKey = "ciel:advisor:review-queue:v1";
   const storedReviewQueue = await env.CIEL_STATE.get(reviewQueueKey, "json").catch(() => null);
@@ -36530,19 +36496,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     strategyCandidateQueues,
     limitReachVolatilityMode.active
   );
-  const strategyFairProcessingOrder = [];
-  let strategyQueuesRemain = true;
-  while (strategyQueuesRemain) {
-    strategyQueuesRemain = false;
-    for (const strategyKey of strategyReviewOrder) {
-      const queue = strategyCandidateQueues.get(strategyKey);
-      if (queue && queue.length) {
-        strategyFairProcessingOrder.push(queue.shift());
-        strategyQueuesRemain = true;
-      }
-    }
-  }
-  candidates.splice(0, candidates.length, ...strategyFairProcessingOrder);
+  const qualityRankedProcessingOrder = rankTradeCandidatesByQuality(candidates, rotatedSymbols);
+  candidates.splice(0, candidates.length, ...qualityRankedProcessingOrder);
   const candidateSymbols = new Set(candidates.map((x) => x.symbol));
   const noSetupSymbols = symbols.filter((symbol) => !candidateSymbols.has(symbol));
   const limitReachScanDiagnostics = scanDiagnostics.filter((item) => item.strategy === "LIMIT_REACH_RANGE_REVERSAL");
