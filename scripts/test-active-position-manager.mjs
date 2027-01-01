@@ -222,7 +222,7 @@ assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_PULLBACK_ENTRY",tim
 assert.equal(resolveAdaptivePositionProfile({strategy:"LIMIT_REACH_RANGE_REVERSAL"}),"DEFAULT");
 assert.equal(resolveAdaptivePositionProfile({strategy:"1H_TREND+5M_PULLBACK+RECLAIM",mode:"TREND_HOLD"}),"STRUCTURE");
 assert.equal(resolveAdaptivePositionProfile({strategy:"MULTIDAY_TREND_FOLLOWING"}),"STRUCTURE");
-assert.deepEqual(resolveAdaptivePositionSampling({strategy:"MULTIDAY_TREND_FOLLOWING",profile:"STRUCTURE"}), {sampleLimit:96,sampleIntervalMs:15*60_000});
+assert.deepEqual(resolveAdaptivePositionSampling({strategy:"MULTIDAY_TREND_FOLLOWING",profile:"STRUCTURE"}), {sampleLimit:168,sampleIntervalMs:60*60_000});
 assert.deepEqual(resolveAdaptivePositionSampling({strategy:"1H_TREND+5M_PULLBACK+RECLAIM",profile:"STRUCTURE"}), {sampleLimit:72,sampleIntervalMs:5*60_000});
 assert.equal(resolveAdaptivePositionProfile({strategy:"MULTI_MARKET_LEVEL_SWEEP_RECLAIM"}),"STRUCTURE");
 assert.equal(resolveAdaptivePositionProfile({strategy:"TREND_HOLD"}),"STRUCTURE");
