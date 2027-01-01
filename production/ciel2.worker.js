@@ -36492,10 +36492,17 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const symbolReviewRank = new Map(rotatedSymbols.map((symbol, index2) => [symbol, index2]));
   for (const sym of rotatedSymbols) {
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]);
-    const requiredPaperMargin = minimumMarginForMarketLeverage(marketMaxLeverage, monUsdPrice2);
-    if (sym === "MON") scanDiagnostics.push({ symbol: sym, reason: "WATCHLIST_ONLY_MAX_25X_BELOW_50X_ENTRY_FLOOR", limitReachScanOnly: true });
-    else if (requiredPaperMargin === null) scanDiagnostics.push({ symbol: sym, reason: Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) > 0 && Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) < 50 ? "WATCHLIST_ONLY_MAX_" + Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) + "X_BELOW_50X_ENTRY_FLOOR" : "PAPER_MARKET_TIER_UNSUPPORTED" });
-    if (paperCash + 1e-9 < requiredPaperMargin) scanDiagnostics.push({ symbol: sym, reason: "PAPER_INSUFFICIENT_FREE_MARGIN", requiredPaperMargin, availablePaperMargin: paperCash });
+    const requiredPaperMargin = liveMode
+      ? minimumMarginForMarketLeverage(marketMaxLeverage, monUsdPrice2)
+      : MON_PAPER_MARGIN_PER_TRADE_MON;
+    if (!(marketMaxLeverage >= (liveMode ? 50 : 25))) {
+      scanDiagnostics.push({ symbol: sym, reason: liveMode
+        ? "LIVE_MARKET_BELOW_50X_ENTRY_FLOOR"
+        : "PAPER_MARKET_TIER_UNSUPPORTED", marketMaxLeverage: Number.isFinite(marketMaxLeverage) ? marketMaxLeverage : null });
+    }
+    if (!(paperCash + 1e-9 >= requiredPaperMargin)) {
+      scanDiagnostics.push({ symbol: sym, reason: "PAPER_INSUFFICIENT_FREE_MARGIN", requiredPaperMargin, availablePaperMargin: paperCash });
+    }
     if (openPaperSymbols.has(sym)) scanDiagnostics.push({ symbol: sym, reason: "PAPER_POSITION_ALREADY_OPEN" });
     const beforeCount = candidates.length;
     const confidenceFloor = setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95);
@@ -36528,6 +36535,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       else if (multiDayPullback) scanDiagnostics.push({ symbol: sym, strategy: multiDayPullback.strategy,
         side: multiDayPullback.side, reason: "LONG_TERM_CONFIDENCE_BELOW_FLOOR", confidence: multiDayPullback.confidence, confidenceFloor });
     }
+    const multiHourTrendContext = candles ? buildMultiHourTrendContext(candles.five || [], now) : null;
+    const dailyCandleRows = Array.isArray(dailyTrendCandles?.[sym]) ? dailyTrendCandles[sym] : [];
     for (let candidateIndex = beforeCount; candidateIndex < candidates.length; candidateIndex++) {
       const symbolCandidate = candidates[candidateIndex];
       const symbolComparison = multiTimeframeComparison.bySymbol?.[sym] || null;
@@ -36535,6 +36544,45 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       if (symbolLimitReachRegime) symbolCandidate.symbolLimitReachRegime = symbolLimitReachRegime;
       const symbolDailyTrend = multiDayTrendBySymbol.get(sym) || null;
       if (symbolDailyTrend && !symbolCandidate.multiDayTrend) symbolCandidate.multiDayTrend = symbolDailyTrend;
+      if (multiHourTrendContext) {
+        const side = String(symbolCandidate.side || "").toUpperCase();
+        const usableFrames = Object.entries(multiHourTrendContext.byHorizon || {}).filter(([, frame]) =>
+          frame && (frame.direction === "LONG" || frame.direction === "SHORT"));
+        const alignedFrames = usableFrames.filter(([, frame]) => frame.direction === side).length;
+        const confluencePct = usableFrames.length ? alignedFrames / usableFrames.length * 100 : null;
+        const confluenceAdjustment = confluencePct === null ? 0 : Math.max(-0.02, Math.min(0.02, (confluencePct / 100 - 0.5) * 0.04));
+        const pattern = matchHistoricalDailyCandlePatterns(dailyCandleRows, now, side);
+        const patternAdjustment = pattern?.available === true ? Number(pattern.scoreAdjustment) || 0 : 0;
+        const priorScore = Number(symbolCandidate.adaptiveScore ?? symbolCandidate.confidence ?? 0);
+        symbolCandidate.adaptiveScore = Number((priorScore + confluenceAdjustment + patternAdjustment).toFixed(6));
+        symbolCandidate.multiHourTrend = multiHourTrendContext;
+        symbolCandidate.multiHourConfluence = {
+          alignedFrames, directionalFrames: usableFrames.length,
+          confluencePct: confluencePct === null ? null : Number(confluencePct.toFixed(1)),
+          qualityAdjustment: Number(confluenceAdjustment.toFixed(4))
+        };
+        symbolCandidate.dailyPatternRecognition = pattern;
+        if (!symbolCandidate.chartEvidence || typeof symbolCandidate.chartEvidence !== "object") symbolCandidate.chartEvidence = {};
+        symbolCandidate.chartEvidence.multiHourTrend = multiHourTrendContext;
+        symbolCandidate.chartEvidence.multiHourConfluence = symbolCandidate.multiHourConfluence;
+        symbolCandidate.chartEvidence.dailyPatternRecognition = pattern;
+        if (pattern?.available) {
+          scanDiagnostics.push({
+            symbol: sym, strategy: symbolCandidate.strategy, side,
+            reason: "HISTORICAL_DAILY_PATTERN_ANALOGS_MATCHED",
+            matchedSamples: pattern.matchedSamples, directionalHitRatePct: pattern.directionalHitRatePct,
+            averageSimilarity: pattern.averageSimilarity, patternScoreAdjustment: patternAdjustment,
+            horizonReturns: pattern.horizons
+          });
+        } else {
+          scanDiagnostics.push({
+            symbol: sym, strategy: symbolCandidate.strategy, side,
+            reason: pattern?.reason || "DAILY_PATTERN_ANALOGS_UNAVAILABLE",
+            matchedSamples: pattern?.matchedSamples || 0,
+            candidateSamples: pattern?.candidateSamples || 0
+          });
+        }
+      }
     }
     if (candidates.length === beforeCount) scanDiagnostics.push({ symbol: sym, reason: "NO_QUALIFIED_LONG_TERM_CANDIDATE" });
   }
@@ -37298,8 +37346,11 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     const entryPaperLimits = liveMode ? usdcPaperLimits : monPaperLimits;
     const entryPaperMargin = liveMode ? USDC_PAPER_COLLATERAL : MON_PAPER_MARGIN_PER_TRADE_MON;
     const entryPaperLeverage = liveMode ? USDC_PAPER_LEVERAGE : sizingLeverage;
+    const entryPaperStartingBalance = liveMode
+      ? candidateUsdcStartingBalance
+      : Number(latestMonPaperState?.startingBalanceMon ?? MON_PAPER_STARTING_BALANCE_MON);
     const entryPaperOpenRisk = entryPaperTrades.filter((trade) => trade.status === "OPEN")
-      .reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, Number(latestMonPaperState?.startingBalanceMon ?? MON_PAPER_STARTING_BALANCE_MON)), 0);
+      .reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, entryPaperStartingBalance), 0);
     const entryPaperOpenSymbols = new Set(entryPaperTrades.filter((trade) => trade.status === "OPEN").map((trade) => String(trade.symbol || "").toUpperCase()));
     const paperReentryCooldown = shouldSuppressRecentPaperReentry({
       trades: entryPaperTrades,
