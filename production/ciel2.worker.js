@@ -36535,7 +36535,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       else if (multiDayPullback) scanDiagnostics.push({ symbol: sym, strategy: multiDayPullback.strategy,
         side: multiDayPullback.side, reason: "LONG_TERM_CONFIDENCE_BELOW_FLOOR", confidence: multiDayPullback.confidence, confidenceFloor });
     }
-    const multiHourTrendContext = candles ? buildMultiHourTrendContext(candles.five || [], now) : null;
+    const multiHourSourceRows = limitReachHistoricalCandles.get(sym) || candles?.five || [];
+    const multiHourTrendContext = multiHourSourceRows.length ? buildMultiHourTrendContext(multiHourSourceRows, now) : null;
     const dailyCandleRows = Array.isArray(dailyTrendCandles?.[sym]) ? dailyTrendCandles[sym] : [];
     for (let candidateIndex = beforeCount; candidateIndex < candidates.length; candidateIndex++) {
       const symbolCandidate = candidates[candidateIndex];
