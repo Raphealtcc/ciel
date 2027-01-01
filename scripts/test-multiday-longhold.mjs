@@ -88,7 +88,7 @@ const ranked = context.rankCandidates([
   { symbol: "ETH", strategy: "1H_TREND+5M_PULLBACK+RECLAIM", adaptiveScore: 0.90 },
   { symbol: "DOGE", strategy: "MULTIDAY_TREND_FOLLOWING", adaptiveScore: 0.95 },
 ], ["ETH", "BTC", "SOL", "MON"]);
-assert.deepEqual(ranked.map(row => row.symbol), ["DOGE", "ETH", "BTC"],
+assert.deepEqual(JSON.parse(JSON.stringify(ranked.map(row => row.symbol))), ["DOGE", "ETH", "BTC"],
   "quality score outranks symbol preference; ETH wins equal-score ties over BTC");
 assert.deepEqual(
   JSON.parse(JSON.stringify(context.resolveSampling({ strategy: "MULTIDAY_TREND_FOLLOWING", profile: "STRUCTURE" }))),
