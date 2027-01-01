@@ -24,7 +24,9 @@ assert.equal(count("INVERSE RESEARCH TEST"), 0,
 
 const entryCall = worker.indexOf("paperResult = liveMode");
 assert.ok(entryCall > 0, "the scheduled account-aware paper-entry path must remain present");
-const entryWindow = worker.slice(entryCall, entryCall + 2400);
+const entryEnd = worker.indexOf("} else if (paperTradingEnabled)", entryCall);
+assert.ok(entryEnd > entryCall, "paper entry must retain an explicit sizing-rejection branch");
+const entryWindow = worker.slice(entryCall, entryEnd);
 assert.ok(entryWindow.includes("openPaperTrade(paperStorage"), "legacy USDC account path remains available");
 assert.ok(entryWindow.includes("openMonPaperTrade(paperStorage"), "normal paper mode uses the MON-denominated account");
 assert.ok(entryWindow.includes("side: paperSide"), "both account paths must use the selected research direction");
