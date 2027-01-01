@@ -10,6 +10,7 @@ import {
 } from "../src/adaptive-market-position.js";
 
 const worker = await readFile("production/ciel2.worker.js", "utf8");
+const coordinator = await readFile("src/leverup-coordinator.js", "utf8");
 
 // Only the intended higher-timeframe trend strategies can become actionable.
 assert.ok(worker.includes('const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);'));
@@ -42,6 +43,11 @@ assert.ok(worker.includes("trendSampling.sampleLimit"));
 assert.ok(worker.includes("trendSampling.sampleIntervalMs"));
 assert.ok(worker.includes("liveTrendSampling.sampleLimit"));
 assert.ok(worker.includes("liveTrendSampling.sampleIntervalMs"));
+assert.ok(coordinator.includes("resolveAdaptivePositionSampling"));
+assert.ok(coordinator.includes("liveSampling.sampleLimit"));
+assert.ok(coordinator.includes("liveSampling.sampleIntervalMs"));
+assert.ok(coordinator.includes('liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true'),
+  "live structural expiry is a review checkpoint, not an automatic close");
 assert.ok(worker.includes("function evaluatePositivePositionHandler2("));
 assert.ok(worker.includes("function evaluateNegativePositionHandler2("));
 assert.ok(worker.includes("minimumHistory = multiDay ? 48 : 36"),
