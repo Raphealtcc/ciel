@@ -13283,47 +13283,9 @@ function analyzeLimitReachIntradayLevels(symbol, rows, now = Date.now(), diagnos
 __name(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
 __name2(analyzeLimitReachIntradayLevels, "analyzeLimitReachIntradayLevels");
 function selectLimitReachCandidate(baseline, intraday) {
-  if (!baseline) return intraday || null;
-  if (!intraday) return baseline;
-  const hasFreshEdge = (candidate) => {
-    const validation = String(candidate?.rejectionValidationStatus || "").toUpperCase();
-    return candidate?.edgeRejectionConfirmed === true &&
-      candidate?.rangePositionEntryConfirmed === true &&
-      (!validation || validation === "CONFIRMED");
-  };
-  const baselineFresh = hasFreshEdge(baseline);
-  const intradayFresh = hasFreshEdge(intraday);
-  // A confirmed live edge rejection outranks an unconfirmed range-position
-  // candidate. The later market-regime gate requires this same evidence.
-  if (baselineFresh !== intradayFresh) return baselineFresh ? baseline : intraday;
-  const selectionScore = (candidate) => {
-    const bounded = (value, min, max) => {
-      const number = Number(value);
-      return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : 0;
-    };
-    const confidence = bounded(candidate?.confidence, 0, 1);
-    const stopPct = bounded(candidate?.stopPct, 0, 100);
-    const targetPct = bounded(candidate?.targetPct, 0, 100);
-    const netRewardRisk = stopPct > 0 && targetPct > 0
-      ? Math.max(0, targetPct - 0.06) / (stopPct + 0.06)
-      : 0;
-    const levelScore = bounded(candidate?.intradayLevelScore, 0, 100) / 100;
-    const rejectionQuality = bounded(candidate?.rejectionQualityScore, 0, 1);
-    const touches = candidate?.repeatedTouches || {};
-    const supportTouches = bounded(touches.low ?? candidate?.zones?.support?.reactions, 0, 6);
-    const resistanceTouches = bounded(touches.high ?? candidate?.zones?.resistance?.reactions, 0, 6);
-    const pairedTouchStrength = Math.min(supportTouches, resistanceTouches) / 6;
-    const localEntryEvidence = String(candidate?.entryVariant || "").toUpperCase() === "INTRADAY_REPEATED_LEVEL"
-      ? 0.0001
-      : 0;
-    return confidence + Math.min(4, netRewardRisk) * 0.015 +
-      levelScore * 0.03 + rejectionQuality * 0.02 +
-      pairedTouchStrength * 0.01 + localEntryEvidence;
-  };
-  const baselineScore = selectionScore(baseline);
-  const intradayScore = selectionScore(intraday);
-  // Exact ties favour the local repeated-level candidate, not either direction.
-  return intradayScore >= baselineScore ? intraday : baseline;
+  if (baseline && String(baseline.side || "").toUpperCase() === "LONG") return baseline;
+  if (intraday && String(intraday.side || "").toUpperCase() === "SHORT") return intraday;
+  return baseline || intraday || null;
 }
 __name(selectLimitReachCandidate, "selectLimitReachCandidate");
 __name2(selectLimitReachCandidate, "selectLimitReachCandidate");
@@ -13395,63 +13357,9 @@ function classifyLimitReachEntryRegime(oneMinuteRows, fiveMinuteRows, now = Date
   const stableRange = efficiency <= 0.48 && emaGapPct <= 0.28 &&
     Math.abs(r15) <= 1.2 && Math.abs(r60) <= 1.5 && Math.abs(r180) <= 1.5 &&
     widthPct >= 0.25 && widthPct <= 2.2 && highTouches >= 2 && lowTouches >= 2;
-
-  // A coin can remain in a broad post-impulse consolidation for 1-2 days even
-  // when the latest four-hour window has not printed two clean pivots at both
-  // edges. Confirm that state per symbol using the 24h five-minute structure,
-  // then require the latest four hours to be materially compressed and quiet.
-  const dailyBars = five.slice(-288);
-  const dailyReady = dailyBars.length >= 288 && maxGapOf(dailyBars) <= 12.5 * 6e4;
-  let dailyWidthPct = null, dailyEfficiency = null, dailyHighTouches = 0, dailyLowTouches = 0;
-  let recentCompressionRatio = null;
-  if (dailyReady) {
-    const dailyCloses = dailyBars.map((bar) => bar.c);
-    const dailyHigh = Math.max(...dailyBars.map((bar) => bar.h));
-    const dailyLow = Math.min(...dailyBars.map((bar) => bar.l));
-    const dailyWidth = dailyHigh - dailyLow;
-    const dailyMean = (dailyHigh + dailyLow) / 2;
-    dailyWidthPct = dailyMean > 0 ? dailyWidth / dailyMean * 100 : null;
-    let dailyPathPct = 0;
-    for (let i = 1; i < dailyCloses.length; i++) {
-      dailyPathPct += Math.abs((dailyCloses[i] / dailyCloses[i - 1] - 1) * 100);
-    }
-    dailyEfficiency = dailyPathPct > 0
-      ? Math.abs((dailyCloses.at(-1) / dailyCloses[0] - 1) * 100) / dailyPathPct
-      : 0;
-    let lastDailyHighIndex = -99, lastDailyLowIndex = -99;
-    for (let i = 1; i < dailyBars.length - 1; i++) {
-      const bar = dailyBars[i];
-      if (bar.h >= dailyHigh - dailyWidth * 0.22 &&
-          bar.h >= dailyBars[i - 1].h && bar.h >= dailyBars[i + 1].h &&
-          i - lastDailyHighIndex >= 2) {
-        dailyHighTouches++;
-        lastDailyHighIndex = i;
-      }
-      if (bar.l <= dailyLow + dailyWidth * 0.22 &&
-          bar.l <= dailyBars[i - 1].l && bar.l <= dailyBars[i + 1].l &&
-          i - lastDailyLowIndex >= 2) {
-        dailyLowTouches++;
-        lastDailyLowIndex = i;
-      }
-    }
-    recentCompressionRatio = dailyWidthPct > 0 ? widthPct / dailyWidthPct : null;
-  }
-  const postImpulseConsolidation = dailyReady &&
-    Number.isFinite(dailyWidthPct) && dailyWidthPct >= 0.8 && dailyWidthPct <= 12 &&
-    Number.isFinite(dailyEfficiency) && dailyEfficiency <= 0.22 &&
-    dailyHighTouches >= 3 && dailyLowTouches >= 3 &&
-    Number.isFinite(recentCompressionRatio) && recentCompressionRatio <= 0.65 &&
-    efficiency <= 0.55 && emaGapPct <= 0.35 &&
-    Math.abs(r15) <= 1.2 && Math.abs(r60) <= 1.5 && Math.abs(r180) <= 1.5;
-  const rangeConfirmed = stableRange || postImpulseConsolidation;
-  const regime = establishedUptrend ? "TREND_UP" : establishedDowntrend ? "TREND_DOWN" : rangeConfirmed ? "RANGE" : "TRANSITION";
-  const rangeReason = stableRange ? "FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED" :
-    postImpulseConsolidation ? "POST_IMPULSE_24H_CONSOLIDATION_CONFIRMED" : "FOUR_HOUR_OR_24H_RANGE_NOT_CONFIRMED";
-  return { regime, reason: regime === "RANGE" ? rangeReason : "FOUR_HOUR_OR_24H_RANGE_NOT_CONFIRMED",
-    timeframe, observationWindowMinutes: postImpulseConsolidation && !stableRange ? 1440 : 240,
-    rangeType: postImpulseConsolidation && !stableRange ? "POST_IMPULSE_CONSOLIDATION" : stableRange ? "FOUR_HOUR_RANGE" : null,
-    widthPct, efficiency, emaGapPct, r15, r60, r180, highTouches, lowTouches,
-    dailyWidthPct, dailyEfficiency, dailyHighTouches, dailyLowTouches, recentCompressionRatio, maxGapMs };
+  const regime = establishedUptrend ? "TREND_UP" : establishedDowntrend ? "TREND_DOWN" : stableRange ? "RANGE" : "TRANSITION";
+  return { regime, reason: regime === "RANGE" ? "FOUR_HOUR_TWO_SIDED_RANGE_CONFIRMED" : "FOUR_HOUR_RANGE_NOT_CONFIRMED",
+    timeframe, observationWindowMinutes: 240, widthPct, efficiency, emaGapPct, r15, r60, r180, highTouches, lowTouches, maxGapMs };
 }
 function analyzeLimitReach(symbol, rows, now = Date.now(), diagnostics = null, entryRows = null, livePrice = null, livePriceAt = null) {
   const baselineDiagnostics = [], intradayDiagnostics = [];
@@ -13952,16 +13860,13 @@ function limitReachEmpiricalGate(candidate, breadth) { /* CIEL_LIMIT_REACH_EMPIR
     Number.isFinite(n15) && n15 >= 4 && Number.isFinite(up5) && Number.isFinite(up15);
   const broadUp = breadthReady && up5 >= 65 && up15 >= 65;
   const broadDown = breadthReady && up5 <= 35 && up15 <= 35;
-  const localRange = candidate?.symbolLimitReachRegime || candidate?.limitReachLocalRegime || {};
-  const perSymbolRangeConfirmed = String(localRange.regime || "").toUpperCase() === "RANGE" &&
-    Number(localRange.observationWindowMinutes) >= 240;
   let reason = null;
 
-  // A confirmed local range is a symbol-level regime. Do not veto its edge
-  // solely because broad peer breadth is trending in the opposite direction.
-  if (!perSymbolRangeConfirmed && side === "LONG" && broadDown) {
+  // Do not hard-code paper expectancy by side/variant. Block only entries
+  // that oppose a confirmed extreme broad-market direction.
+  if (side === "LONG" && broadDown) {
     reason = "LIMIT_REACH_LONG_OPPOSES_BROAD_DOWN_BREADTH";
-  } else if (!perSymbolRangeConfirmed && side === "SHORT" && broadUp) {
+  } else if (side === "SHORT" && broadUp) {
     reason = "LIMIT_REACH_SHORT_OPPOSES_BROAD_UP_BREADTH";
   }
   return {
@@ -13978,67 +13883,6 @@ function limitReachEmpiricalGate(candidate, breadth) { /* CIEL_LIMIT_REACH_EMPIR
 }
 __name(limitReachEmpiricalGate, "limitReachEmpiricalGate");
 
-function strategyResearchEntryGate(candidate = {}, market = {}) {
-  const strategy = String(candidate?.strategy || "").toUpperCase();
-  const side = String(candidate?.side || "").toUpperCase();
-  const flow = market?.orderFlow || candidate?.orderFlow || {};
-  const liquidity = flow?.liquidityMap || {};
-  const flowStatus = String(flow.status || "").toUpperCase();
-  const liquidityStatus = String(liquidity.status || "").toUpperCase();
-  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
-  const tradeCount = finite(flow.tradeCount), tradeImbalance = finite(flow.tradeImbalance);
-  const bookEvents = finite(flow.bookEvents), activeBuckets = finite(flow.active10sBuckets), bookImbalance = finite(flow.bookImbalance);
-  const signedTrade = tradeImbalance === null ? null : tradeImbalance * (side === "LONG" ? 1 : -1);
-  const signedBook = bookImbalance === null ? null : bookImbalance * (side === "LONG" ? 1 : -1);
-  const freshTradePressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
-    tradeCount !== null && tradeCount >= 5 && signedTrade !== null;
-  const freshBookPressure = !["STALE", "UNAVAILABLE"].includes(flowStatus) &&
-    bookEvents !== null && bookEvents >= 2 && activeBuckets !== null && activeBuckets >= 2 &&
-    liquidityStatus === "READY" && signedBook !== null;
-  const volumeRatio = finite(candidate?.chartEvidence?.volumeRatio ?? candidate?.volumeRatio);
-  const spreadBps = finite(market?.spreadBps ?? candidate?.chartEvidence?.spreadBps);
-  const premiumBps = finite(market?.premiumBps ?? candidate?.premiumBps ?? candidate?.chartEvidence?.premiumBps);
-  const vetoes = [];
-  if (["LIMIT_REACH_RANGE_REVERSAL", "1H_TREND+5M_PULLBACK+RECLAIM", "MULTIDAY_TREND_FOLLOWING"].includes(strategy) &&
-      spreadBps !== null && spreadBps > 0.75) {
-    vetoes.push("CORE_TREND_SPREAD_ABOVE_075_BPS");
-  }
-  if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
-    if (flowStatus === "STALE") vetoes.push("HOURLY_TREND_ORDER_FLOW_STALE");
-    // analyzeHourlyTrendPullback already enforces an adaptive baseline/touch-volume reclaim gate; avoid a second, conflicting 1.2x-average veto.
-  }
-  if (strategy === "MULTIDAY_TREND_FOLLOWING" && flowStatus === "STALE") {
-    vetoes.push("MULTIDAY_TREND_ORDER_FLOW_STALE");
-  }
-  if (strategy === "MULTIDAY_TREND_FOLLOWING" && premiumBps !== null && Math.abs(premiumBps) >= 8) {
-    vetoes.push("MULTIDAY_EXTREME_MARK_PREMIUM");
-  }
-  if (strategy === "LIMIT_REACH_RANGE_REVERSAL" && freshTradePressure && freshBookPressure &&
-      signedTrade <= -0.20 && signedBook <= -0.10) {
-    vetoes.push("LIMIT_REACH_TRADE_AND_BOOK_FLOW_OPPOSE_EDGE");
-  } else if (freshTradePressure && signedTrade <= -0.25 &&
-      ["LIMIT_REACH_RANGE_REVERSAL", "1H_TREND+5M_PULLBACK+RECLAIM", "MULTIDAY_TREND_FOLLOWING"].includes(strategy)) {
-    vetoes.push(strategy === "LIMIT_REACH_RANGE_REVERSAL"
-      ? "LIMIT_REACH_FRESH_TRADE_FLOW_OPPOSES_ENTRY"
-      : "TREND_ENTRY_FRESH_TRADE_FLOW_OPPOSES_ENTRY");
-  }
-  return {
-    allowed: vetoes.length === 0,
-    vetoes,
-    evidence: {
-      flowStatus,
-      tradeCount,
-      signedTradeImbalance: signedTrade,
-      freshTradePressure,
-      liquidityStatus,
-      signedBookImbalance: signedBook,
-      freshBookPressure,
-      volumeRatio,
-      spreadBps,
-      premiumBps
-    }
-  };
-}
 function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null, strategyStats = {} }) {
   const vetoes = [];
   const components = [];
@@ -14056,8 +13900,6 @@ function evaluateSignalQuality({ candidate, forecast, market, eventIntel = null,
   const flowStatus = String(orderFlow.status || "").toUpperCase();
   const tradeCount = finite3(orderFlow.tradeCount);
   const tradeImbalance = finite3(orderFlow.tradeImbalance);
-  const researchGate = strategyResearchEntryGate(candidate, market);
-  vetoes.push(...researchGate.vetoes);
   const counter = isCounterTrend(candidate);
   const forecastParts = forecast?.components || {};
   const trendHorizonReturnPct = candidate?.mode === "TREND_HOLD" && !counter ? finite3(forecastParts.return60mPct) : null;
@@ -26249,10 +26091,8 @@ function assertLiveExecutionAllowed({
   if (agentAuthorization[requiredPermission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true) throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
-    const preflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
-    const requiredLeverage = minimumExecutionLeverageForSymbol(preflightSymbol);
-    if (Number(preflight.requestedLeverage) < requiredLeverage || Number(preflight.marketMaxLeverage) < requiredLeverage || Number(preflight.maxLeverageForNotional) < requiredLeverage) {
-      throw new Error("LEVERUP_MARKET_MINIMUM_" + requiredLeverage + "X_NOT_MET");
+    if (Number(preflight.requestedLeverage) < 50 || Number(preflight.marketMaxLeverage) < 50 || Number(preflight.maxLeverageForNotional) < 50) {
+      throw new Error("LEVERUP_MINIMUM_50X_NOT_MET");
     }
     if (!preflight.pairBase || preflight.status !== "AVAILABLE") throw new Error("LEVERUP_PREFLIGHT_MARKET_INVALID");
     const checkedAt = Number(preflight.checkedAt);
@@ -26287,9 +26127,7 @@ async function signIntentDryRun({
   if (!permission || agentAuthorization[permission] !== true) throw new Error("LEVERUP_AGENT_ACTION_PERMISSION_MISSING");
   if (Number(action) === 0) {
     if (!preflight || preflight.preflightPassed !== true || preflight.status !== "AVAILABLE") throw new Error("LEVERUP_PREFLIGHT_NOT_PASSED");
-    const preflightSymbol = String(preflight.pair || preflight.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
-    const requiredLeverage = minimumExecutionLeverageForSymbol(preflightSymbol);
-    if (Number(preflight.requestedLeverage) < requiredLeverage || Number(preflight.marketMaxLeverage) < requiredLeverage || Number(preflight.maxLeverageForNotional) < requiredLeverage) throw new Error("LEVERUP_MARKET_MINIMUM_" + requiredLeverage + "X_NOT_MET");
+    if (Number(preflight.requestedLeverage) < 50 || Number(preflight.marketMaxLeverage) < 50 || Number(preflight.maxLeverageForNotional) < 50) throw new Error("LEVERUP_MINIMUM_50X_NOT_MET");
     const checkedAt = Number(preflight.checkedAt);
     if (!Number.isFinite(checkedAt) || checkedAt > now + 5e3 || now - checkedAt > maxPreflightAgeMs) throw new Error("LEVERUP_PREFLIGHT_STALE");
   }
@@ -26378,10 +26216,6 @@ var ERC20_READ_ABI = [
 ];
 var LEVERUP_API = "https://service.leverup.xyz";
 var MIN_EXECUTION_LEVERAGE = 50;
-function minimumExecutionLeverageForSymbol(symbol) {
-  const normalized = String(symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
-  return normalized === "MON" ? 25 : MIN_EXECUTION_LEVERAGE;
-}
 var LEVERUP_TOKENS = Object.freeze({
   WMON: "0x3bd359C1119dA7Da1D913D1C4D2B7c461115433A",
   LVMON: "0x91b81bfbe3A747230F0529Aa28d8b2Bc898E6D56",
@@ -26886,25 +26720,44 @@ function selectLeverageTier(leverageMargins, notionalUsd) {
 }
 __name(selectLeverageTier, "selectLeverageTier");
 __name2(selectLeverageTier, "selectLeverageTier");
-function selectInferredLeverage(inferredLeverage, tierMaxLeverage, marketMaxLeverage, symbol = "") {
-  const inferred = Number(inferredLeverage), tierMax = Number(tierMaxLeverage), marketMax = Number(marketMaxLeverage);
-  const minimum = minimumExecutionLeverageForSymbol(symbol);
-  const maximum = minimum === 25 ? 25 : 50;
-  if (!Number.isFinite(inferred) || inferred < minimum) throw new Error("INFERENCE_BELOW_MARKET_EXECUTION_FLOOR_" + minimum + "X");
-  if (!Number.isFinite(tierMax) || tierMax < minimum || !Number.isFinite(marketMax) || marketMax < minimum) throw new Error("MARKET_MAX_LEVERAGE_BELOW_EXECUTION_FLOOR_" + minimum + "X");
-  return Math.min(inferred, tierMax, marketMax, maximum);
+function selectInferredLeverage(inferredLeverage, tierMaxLeverage, marketMaxLeverage) {
+  const inferred = Number(inferredLeverage);
+  const tierMax = Number(tierMaxLeverage);
+  const marketMax = Number(marketMaxLeverage);
+  if (!Number.isFinite(inferred) || inferred < MIN_EXECUTION_LEVERAGE) {
+    throw new Error("INFERENCE_BELOW_50X: skip the trade instead of forcing leverage upward");
+  }
+  if (!Number.isFinite(tierMax) || tierMax < MIN_EXECUTION_LEVERAGE || !Number.isFinite(marketMax) || marketMax < MIN_EXECUTION_LEVERAGE) {
+    throw new Error("MARKET_MAX_LEVERAGE_BELOW_50X");
+  }
+  return Math.min(inferred, tierMax, marketMax, 50);
 }
 __name(selectInferredLeverage, "selectInferredLeverage");
 __name2(selectInferredLeverage, "selectInferredLeverage");
-function assertMinimumLeverage({ requestedLeverage, marketMaxLeverage, leverageMargins, notionalUsd, symbol = "" }) {
-  const requested = Number(requestedLeverage), minimum = minimumExecutionLeverageForSymbol(symbol);
-  if (!Number.isFinite(requested) || requested < minimum) throw new Error("LEVERAGE_BELOW_MARKET_EXECUTION_FLOOR_" + minimum + "X");
-  if (!Number.isFinite(Number(marketMaxLeverage)) || Number(marketMaxLeverage) < minimum) throw new Error("MARKET_MAX_LEVERAGE_BELOW_EXECUTION_FLOOR_" + minimum + "X: market is not eligible");
+function assertMinimumLeverage({
+  requestedLeverage,
+  marketMaxLeverage,
+  leverageMargins,
+  notionalUsd
+}) {
+  const requested = Number(requestedLeverage);
+  if (!Number.isFinite(requested) || requested < MIN_EXECUTION_LEVERAGE) {
+    throw new Error("LEVERAGE_BELOW_50X: CIEL may not open below 50x");
+  }
+  if (!Number.isFinite(Number(marketMaxLeverage)) || Number(marketMaxLeverage) < MIN_EXECUTION_LEVERAGE) {
+    throw new Error("MARKET_MAX_LEVERAGE_BELOW_50X: market is not eligible");
+  }
   const tier = selectLeverageTier(leverageMargins, notionalUsd);
   if (!tier) throw new Error("NO_LEVERAGE_TIER_FOR_NOTIONAL");
-  if (Number(tier.maxLeverage) < minimum) throw new Error("NOTIONAL_TIER_MAX_BELOW_EXECUTION_FLOOR_" + minimum + "X");
-  if (requested > Number(tier.maxLeverage)) throw new Error("REQUESTED_LEVERAGE_EXCEEDS_NOTIONAL_TIER_MAX");
-  if (requested > Number(marketMaxLeverage)) throw new Error("REQUESTED_LEVERAGE_EXCEEDS_MARKET_MAX");
+  if (Number(tier.maxLeverage) < MIN_EXECUTION_LEVERAGE) {
+    throw new Error("NOTIONAL_TIER_MAX_BELOW_50X");
+  }
+  if (requested > Number(tier.maxLeverage)) {
+    throw new Error("REQUESTED_LEVERAGE_EXCEEDS_NOTIONAL_TIER_MAX");
+  }
+  if (requested > Number(marketMaxLeverage)) {
+    throw new Error("REQUESTED_LEVERAGE_EXCEEDS_MARKET_MAX");
+  }
   return { requestedLeverage: requested, tierMaxLeverage: Number(tier.maxLeverage), tier };
 }
 __name(assertMinimumLeverage, "assertMinimumLeverage");
@@ -26913,14 +26766,13 @@ function calculateMinimumCollateralMon({
   minimumNotionalUsd,
   leverage,
   monUsdPrice: monUsdPrice2,
-  collateralRatio,
-  symbol = ""
+  collateralRatio
 }) {
   const minNotional = Number(minimumNotionalUsd);
   const lev = Number(leverage);
   const price = Number(monUsdPrice2);
   const ratio = Number(collateralRatio);
-  if (![minNotional, lev, price, ratio].every(Number.isFinite) || minNotional <= 0 || lev < minimumExecutionLeverageForSymbol(symbol) || price <= 0 || ratio <= 0 || ratio > 1) {
+  if (![minNotional, lev, price, ratio].every(Number.isFinite) || minNotional <= 0 || lev < MIN_EXECUTION_LEVERAGE || price <= 0 || ratio <= 0 || ratio > 1) {
     throw new Error("MINIMUM_COLLATERAL_INPUTS_INVALID_OR_UNVERIFIED");
   }
   return minNotional / (lev * price * ratio);
@@ -27023,13 +26875,12 @@ function buildLeverUpPreflight({
   const marketMaxLeverage = Math.max(...pairView.leverageMargins.map((x) => Number(x.maxLeverage)));
   const tier = selectLeverageTier(pairView.leverageMargins, BigInt(Math.round(notionalUsd * 1e18)));
   if (!tier) throw new Error("NO_LEVERAGE_TIER_FOR_NOTIONAL");
-  const selectedLeverage = selectInferredLeverage(requestedLeverage, tier.maxLeverage, marketMaxLeverage, market.pairName);
+  const selectedLeverage = selectInferredLeverage(requestedLeverage, tier.maxLeverage, marketMaxLeverage);
   const leverage = assertMinimumLeverage({
     requestedLeverage: selectedLeverage,
     marketMaxLeverage,
     leverageMargins: pairView.leverageMargins,
-    notionalUsd: BigInt(Math.round(notionalUsd * 1e18)),
-    symbol: market.pairName
+    notionalUsd: BigInt(Math.round(notionalUsd * 1e18))
   });
   const estimatedCosts = estimateProtocolCosts({
     notionalUsd,
@@ -27043,8 +26894,7 @@ function buildLeverUpPreflight({
     minimumNotionalUsd: notionalUsd,
     leverage: leverage.requestedLeverage,
     monUsdPrice: Number(monUsdPriceRaw) / 1e18,
-    collateralRatio,
-    symbol: market.pairName
+    collateralRatio
   });
   const margin = assertMarginBudget({
     availableMarginMon,
@@ -27146,7 +26996,7 @@ function buildMarketOpenPlan({
   const marketMaxLeverage = Math.max(...tiers.map((x) => Number(x.maxLeverage)));
   const minTier = selectLeverageTier(tiers, minNotionalRaw);
   if (!minTier) throw new Error("NO_TIER_FOR_GLOBAL_MINIMUM_NOTIONAL");
-  const leverage = selectInferredLeverage(inferredLeverage, minTier.maxLeverage, marketMaxLeverage, snapshot.market.pairName);
+  const leverage = selectInferredLeverage(inferredLeverage, minTier.maxLeverage, marketMaxLeverage);
   const eligibleTiers = tiers.filter((tier2) => Number(tier2.maxLeverage) >= leverage);
   if (!eligibleTiers.length) throw new Error("NO_TIER_SUPPORTS_INFERRED_LEVERAGE");
   const maxNotionalRaw = eligibleTiers.reduce((max, tier2) => {
@@ -27159,7 +27009,7 @@ function buildMarketOpenPlan({
   const maxMarginForTierRaw = maxNotionalRaw * 10n ** 18n / leverageDenominator;
   const marginUsedRaw = minBigInt(marginRaw, availableRaw, maxMarginForTierRaw);
   if (marginUsedRaw < minMarginRaw) {
-    throw new Error("INSUFFICIENT_MARGIN_FOR_MARKET_TIER_MINIMUM");
+    throw new Error("INSUFFICIENT_MARGIN_FOR_50X_PLUS_TIER_MINIMUM");
   }
   let notionalRaw = marginUsedRaw * effectiveMonPriceRaw * BigInt(leverage) / 10n ** 18n;
   if (notionalRaw < minNotionalRaw || notionalRaw > maxNotionalRaw) throw new Error("FINAL_NOTIONAL_OUTSIDE_LEVERAGE_TIER");
@@ -27841,33 +27691,25 @@ async function prepareLeverUpExecution({ signal, preflight, account, portfolio, 
   const margin = Number(preflight.marginMonUsed), entryBudget = Number(preflight.entryBudgetMon ?? preflight.marginMonUsed);
   const leverage = Number(preflight.selectedLeverage || preflight.inferredLeverage);
   const proposedStopRiskMon = Number(preflight.stopRiskMon);
-  const symbol = String(preflight.pair || preflight.symbol || signal?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
-  const requiredLeverage = minimumExecutionLeverageForSymbol(symbol);
-  const sharedPaperRisk = paperSizing?.sharedPaperRisk || {};
-  const monUsdPrice = Number(preflight.monUsdPrice || sharedPaperRisk.monUsdPrice);
-  const proposedStopRiskUsd = proposedStopRiskMon * monUsdPrice;
   const reasons = [];
   if (!paperSizing || paperSizing.feasible !== true) reasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (sharedPaperRisk.feasible !== true) reasons.push("SHARED_PAPER_RISK_NOT_FEASIBLE");
-  if (sharedPaperRisk.sameSymbolAlreadyOpen === true) reasons.push("SHARED_PAPER_SYMBOL_ALREADY_OPEN");
-  if (!(margin > 0 && Number.isFinite(margin)) || Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) reasons.push("LIVE_MARGIN_DOES_NOT_MATCH_LIVE_PLAN");
-  if (!Number.isFinite(leverage) || leverage < requiredLeverage || leverage !== Number(paperSizing?.leverage)) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
+  if (!(margin > 0 && Number.isFinite(margin)) || Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) reasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
+  if (!(leverage >= 50) || leverage !== Number(paperSizing?.leverage)) reasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
   if (!(Number(account?.collateralBalanceMon) >= entryBudget)) reasons.push("INSUFFICIENT_REAL_COLLATERAL_FOR_MARGIN_AND_FEES");
-  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("LIVE_SIZING_BALANCE_DOES_NOT_COVER_MARGIN");
-  if (!(Number(sharedPaperRisk.availableBalanceUsd) >= Number(sharedPaperRisk.requiredCollateralUsd))) reasons.push("USDC_PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_COLLATERAL");
-  if (!Number.isFinite(proposedStopRiskUsd) || proposedStopRiskUsd > Number(sharedPaperRisk.tradeRiskBudgetUsd) + 1e-9 ||
-      proposedStopRiskUsd > Number(sharedPaperRisk.remainingPortfolioRiskUsd) + 1e-9) reasons.push("STOP_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
-  const aggregateLiveRiskUsd = (Number(portfolio?.aggregateStopRiskMon || 0) + proposedStopRiskMon) * monUsdPrice;
-  if (!Number.isFinite(aggregateLiveRiskUsd) || aggregateLiveRiskUsd > Number(sharedPaperRisk.portfolioRiskBudgetUsd) + 1e-9) reasons.push("AGGREGATE_LIVE_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
-  const marginCeilingUsd = symbol === "MON" ? Number(preflight.marginCeilingUsd ?? 0.90) : null;
-  if (symbol === "MON" && (!(marginCeilingUsd > 0) || margin * monUsdPrice > marginCeilingUsd + 1e-8)) reasons.push("MON_LIVE_MARGIN_EXCEEDS_0_90_USD_CEILING");
+  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) reasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
+  if (!(proposedStopRiskMon >= 0) || proposedStopRiskMon > Number(paperSizing?.riskBudgetMon) + 1e-9 || proposedStopRiskMon > Number(paperSizing?.tradeRiskBudgetMon) + 1e-9) reasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
+  if (Number(paperSizing?.openRiskMon) + proposedStopRiskMon > Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) reasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
   if (account?.staleFeed) reasons.push("MARKET_DATA_STALE");
   if (account?.executionUncertain) reasons.push("EXECUTION_STATE_UNCERTAIN");
-  const risk = { allowed: reasons.length === 0, reasons, paperSizing, sharedPaperRisk, proposedStopRiskMon,
-    proposedStopRiskUsd, aggregateLiveRiskUsd, marginCeilingUsd,
-    collateralBalanceMon: Number(account?.collateralBalanceMon), entryBudgetMon: entryBudget };
-  const record = { schemaVersion: 1, signalId: signalId2, status: risk.allowed ? "DRY_RUN_APPROVED" : "REJECTED",
-    createdAt: now, risk, paperSizing, preflight, liveSubmissionPerformed: false };
+  const risk = {
+    allowed: reasons.length === 0,
+    reasons,
+    paperSizing,
+    proposedStopRiskMon,
+    collateralBalanceMon: Number(account?.collateralBalanceMon),
+    entryBudgetMon: entryBudget
+  };
+  const record = { schemaVersion: 1, signalId: signalId2, status: risk.allowed ? "DRY_RUN_APPROVED" : "REJECTED", createdAt: now, risk, paperSizing, preflight, liveSubmissionPerformed: false };
   if (store?.put) await store.put("ciel:leverup:execution:v1:" + signalId2, JSON.stringify(record), { expirationTtl: 604800 });
   return record;
 }
@@ -28391,40 +28233,23 @@ async function executeLeverUpEntry({ env, db, candidate, signalId: signalId2, sn
     return { status: "REJECTED_RISK", submitted: false, reason: "PORTFOLIO_RISK_READ_FAILED: " + String(error?.message || error).slice(0, 160) };
   }
   const paperSizing = executionPlan.paperSizing;
-  const sharedPaperRisk = paperSizing?.sharedPaperRisk || {};
-  const candidateSymbol = String(candidate?.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
-  const monUsdPrice = Number(snapshot.monUsdPriceRaw) / 1e18;
-  const stopRiskUsd = stopRiskMon * monUsdPrice;
-  const aggregateLiveRiskMon = Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon;
-  const aggregateLiveRiskUsd = aggregateLiveRiskMon * monUsdPrice;
   const riskReasons = [];
   if (!paperSizing || paperSizing.feasible !== true) riskReasons.push("PAPER_SIZING_NOT_FEASIBLE");
-  if (sharedPaperRisk.feasible !== true) riskReasons.push("SHARED_PAPER_RISK_NOT_FEASIBLE");
-  if (sharedPaperRisk.sameSymbolAlreadyOpen === true) riskReasons.push("SHARED_PAPER_SYMBOL_ALREADY_OPEN");
-  if (Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) riskReasons.push("LIVE_MARGIN_DOES_NOT_MATCH_LIVE_PLAN");
-  if (Number(executionPlan.selectedLeverage) !== Number(paperSizing?.leverage)) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_MARKET_POLICY");
-  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_LIVE_SIZING_BALANCE");
-  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("LIVE_SIZING_BALANCE_DOES_NOT_COVER_MARGIN");
-  if (!(Number(sharedPaperRisk.availableBalanceUsd) >= Number(sharedPaperRisk.requiredCollateralUsd))) riskReasons.push("USDC_PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_COLLATERAL");
-  if (!Number.isFinite(monUsdPrice) || monUsdPrice <= 0 || !Number.isFinite(stopRiskUsd) ||
-      stopRiskUsd > Number(sharedPaperRisk.tradeRiskBudgetUsd) + 1e-9 ||
-      stopRiskUsd > Number(sharedPaperRisk.remainingPortfolioRiskUsd) + 1e-9) riskReasons.push("STOP_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
-  if (!Number.isFinite(aggregateLiveRiskUsd) || aggregateLiveRiskUsd > Number(sharedPaperRisk.portfolioRiskBudgetUsd) + 1e-9) riskReasons.push("AGGREGATE_LIVE_RISK_EXCEEDS_SHARED_PAPER_BUDGET");
-  const marginCeilingUsd = candidateSymbol === "MON" ? Number(executionPlan.marginCeilingUsd ?? 0.90) : null;
-  if (candidateSymbol === "MON" && (!(marginCeilingUsd > 0) || margin * monUsdPrice > marginCeilingUsd + 1e-8)) riskReasons.push("MON_LIVE_MARGIN_EXCEEDS_0_90_USD_CEILING");
+  if (Math.abs(margin - Number(paperSizing?.selectedMarginMon)) > 1e-7) riskReasons.push("LIVE_MARGIN_DOES_NOT_MATCH_PAPER");
+  if (Number(executionPlan.selectedLeverage) !== Number(paperSizing?.leverage)) riskReasons.push("LIVE_LEVERAGE_DOES_NOT_MATCH_PAPER");
+  if (!(Number.isFinite(margin) && margin > 0 && margin <= Number(paperSizing?.maxMarginMon) + 1e-8)) riskReasons.push("LIVE_MARGIN_OUTSIDE_PAPER_SIZE_RANGE");
+  if (!(stopRiskMon <= Number(paperSizing?.riskBudgetMon) + 1e-9 && stopRiskMon <= Number(paperSizing?.tradeRiskBudgetMon) + 1e-9)) riskReasons.push("STOP_RISK_EXCEEDS_PAPER_BUDGET");
+  if (Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon > Number(paperSizing?.portfolioRiskBudgetMon) + 1e-9) riskReasons.push("AGGREGATE_STOP_RISK_EXCEEDS_PAPER_BUDGET");
+  if (!(Number(paperSizing?.availableBalanceMon) >= margin)) riskReasons.push("PAPER_AVAILABLE_BALANCE_DOES_NOT_COVER_MARGIN");
   if (!(collateralBalanceMon + 1e-9 >= entryBudgetMon)) riskReasons.push("REAL_COLLATERAL_DOES_NOT_COVER_MARGIN_AND_FEES");
   if (now - Number(snapshot.checkedAt || 0) > 3e4) riskReasons.push("LEVERUP_ACCOUNT_SNAPSHOT_STALE");
   const risk = {
     allowed: riskReasons.length === 0,
     reasons: riskReasons,
     paperSizing,
-    sharedPaperRisk,
     proposedStopRiskMon: stopRiskMon,
-    proposedStopRiskUsd: stopRiskUsd,
-    aggregateLiveRiskMon,
-    aggregateLiveRiskUsd,
-    portfolioRiskBudgetUsd: Number(sharedPaperRisk.portfolioRiskBudgetUsd),
-    marginCeilingUsd,
+    aggregateStopRiskMon: Number(portfolioRisk.aggregateStopRiskMon || 0) + stopRiskMon,
+    portfolioRiskBudgetMon: Number(paperSizing?.portfolioRiskBudgetMon),
     collateralBalanceMon,
     entryBudgetMon
   };
@@ -28543,7 +28368,7 @@ function evaluateLeverUpPositionAction({ position, currentPriceRaw, now = Date.n
 }
 __name(evaluateLeverUpPositionAction, "evaluateLeverUpPositionAction");
 __name2(evaluateLeverUpPositionAction, "evaluateLeverUpPositionAction");
-function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptive = { action: "HOLD" }, protectionRepair = null, aiReview = null, aiCloseMinConfidence = 85, aiCloseEligible = false, positionSide = null } = {}) {
+function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptive = { action: "HOLD" }, protectionRepair = null, aiReview = null, aiCloseMinConfidence = 80, positionSide = null } = {}) {
   // Hard stops, fixed exits and emergency protection always outrank model advice.
   if (fixedAction.reason === "STOP_LOSS_TRIGGERED" || fixedAction.reason === "PROFIT_LOCKED_TRAILING_STOP" || fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE") return fixedAction;
   if (protectionRepair?.action === "MARKET_CLOSE") return protectionRepair;
@@ -28562,7 +28387,7 @@ function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptiv
     const pendingAction = String(aiReview?.action || "").toUpperCase();
     const pendingConfidence = Number(aiReview?.confidence);
     const pendingThreshold = Math.max(60, Math.min(100, Number(aiCloseMinConfidence) || 80));
-    const aiClosePending = aiCloseEligible === true && pendingStatus === "REVIEWED" && Number.isFinite(pendingConfidence) && pendingConfidence >= pendingThreshold &&
+    const aiClosePending = pendingStatus === "REVIEWED" && Number.isFinite(pendingConfidence) && pendingConfidence >= pendingThreshold &&
       (pendingAction === "CLOSE" || pendingAction === "REVERSE" && aiReview?.reversalConfirmed === true);
     return aiClosePending ? { ...fixedAction, aiClosePending: true, aiDecision: pendingAction, aiConfidence: pendingConfidence, aiCloseBlockReason: "VENUE_EARLIEST_CLOSE_TIME_NOT_REACHED" } : fixedAction;
   }
@@ -28570,7 +28395,7 @@ function selectLeverUpPositionAction({ fixedAction = { action: "HOLD" }, adaptiv
   const aiAction = String(aiReview?.action || "").toUpperCase();
   const confidence = Number(aiReview?.confidence);
   const threshold = Math.max(60, Math.min(100, Number(aiCloseMinConfidence) || 80));
-  const reviewUsable = aiCloseEligible === true && reviewStatus === "REVIEWED" && Number.isFinite(confidence) && confidence >= threshold;
+  const reviewUsable = reviewStatus === "REVIEWED" && Number.isFinite(confidence) && confidence >= threshold;
   if (!reviewUsable) return fixedAction;
 
   if (aiAction === "CLOSE") {
@@ -29243,8 +29068,6 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     const tradeId = leverUpTradeInstanceId(saved) || "unlinked:" + hash3 + ":" + String(position.timestamp || "unknown");
     const candidate = saved?.candidate || {};
     const liveTrailProfile = resolveAdaptivePositionProfile({ strategy: saved?.strategy, strategyName: saved?.strategyName, strategyId: candidate?.strategyId, strategyKey: candidate?.strategyKey, mode: candidate?.mode, timeframe: candidate?.timeframe });
-    const liveTrendSampling = resolveTrendPositionSampling2({ strategy: saved?.strategy || saved?.strategyName || candidate?.strategy, profile: liveTrailProfile })
-      || (liveTrailProfile === "STRUCTURE" ? { sampleLimit: 24, sampleIntervalMs: 180e3 } : { sampleLimit: 16, sampleIntervalMs: 45e3 });
     const isLimitReachStrategy = String(saved?.strategy || saved?.strategyName || candidate?.strategy || "").toUpperCase().includes("LIMIT_REACH");
     const partials = [];
     const completed = Array.isArray(saved?.completedPartialLevels) ? saved.completedPartialLevels : [];
@@ -29274,9 +29097,8 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     const scalpEntryPrice = Number(candidate?.entry) || 0;
     const scalpTargetPct = Number(candidate?.targetPct) || 0;
     const calculatedScalpTarget = scalpEntryPrice > 0 && scalpTargetPct > 0 ? scalpEntryPrice * (position.isLong ? 1 + scalpTargetPct / 100 : 1 - scalpTargetPct / 100) : 0;
-    const liveTargetPrice = liveTrailProfile === "SCALP" ? Number(candidate?.targetPrice) > 0 ? Number(candidate.targetPrice) : calculatedScalpTarget : isLimitReachStrategy ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : Number(candidate?.targetPrice || 0);
+    const liveTargetPrice = liveTrailProfile === "SCALP" ? Number(candidate?.targetPrice) > 0 ? Number(candidate.targetPrice) : calculatedScalpTarget : isLimitReachStrategy ? Number(candidate?.targetZonePrice || candidate?.targetPrice || 0) : 0;
     const fixedStopTriggered = fixedAction.action === "MARKET_CLOSE" && ["STOP_LOSS_TRIGGERED", "PROFIT_LOCKED_TRAILING_STOP"].includes(fixedAction.reason);
-    const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || candidate.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
     if (fixedStopTriggered) {
       const rawPrice = /* @__PURE__ */ __name2((value) => {
         try {
@@ -29303,8 +29125,8 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
       }
     }
     let adaptive = { action: "HOLD", reason: "SKIPPED_HARD_STOP_PRIORITY" };
-    let broadBias = null;
     if (fixedAction.action !== "PARTIAL_CLOSE" && !fixedStopTriggered) {
+      const positionSymbol = String(position.symbol || position.pairSymbol || position.purgeSymbol || "").toUpperCase();
       const book = marketData.orderBooks?.[positionSymbol];
       const bookFresh = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 18e4);
       const bidSize = bookFresh ? Number(book.bid_size) || 0 : 0;
@@ -29315,13 +29137,13 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
         currentPriceRaw: latestPrice,
         state: adaptiveState || {},
         now,
-        sampleLimit: liveTrailProfile === "LIMIT_REACH" ? 24 : liveTrailProfile === "SCALP" ? 12 : liveTrendSampling.sampleLimit,
-        sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" ? 2e4 : liveTrailProfile === "SCALP" ? 3e4 : liveTrendSampling.sampleIntervalMs,
+        sampleLimit: liveTrailProfile === "LIMIT_REACH" ? 24 : liveTrailProfile === "SCALP" ? 12 : 16,
+        sampleIntervalMs: liveTrailProfile === "LIMIT_REACH" ? 2e4 : liveTrailProfile === "SCALP" ? 3e4 : 45e3,
         liquidityImbalance: liveTrailProfile === "LIMIT_REACH" ? false : liquidityImbalance,
         trailProfile: liveTrailProfile,
         targetPrice: liveTargetPrice
       });
-      broadBias = fixedAction.action !== "WAIT" ? evaluateBroadMarketPositionBias({ side: position.isLong ? "LONG" : "SHORT", symbol: position.symbol || position.pairSymbol || position.purgeSymbol, entryPrice: adaptiveLeverUpRawToPrice(position.entryPriceRaw), currentPrice: adaptiveLeverUpRawToPrice(latestPrice), adaptive, context: marketBreadthContext, now }) : null;
+      const broadBias = fixedAction.action !== "WAIT" ? evaluateBroadMarketPositionBias({ side: position.isLong ? "LONG" : "SHORT", symbol: position.symbol || position.pairSymbol || position.purgeSymbol, entryPrice: adaptiveLeverUpRawToPrice(position.entryPriceRaw), currentPrice: adaptiveLeverUpRawToPrice(latestPrice), adaptive, context: marketBreadthContext, now }) : null;
       if (broadBias?.action === "CLOSE") adaptive = { ...adaptive, action: "MARKET_CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
       else if (broadBias?.action === "HOLD" && adaptive.action === "MARKET_CLOSE") adaptive = { ...adaptive, action: "HOLD", reason: broadBias.reason, broadMarketBias: broadBias };
       if (broadBias && adaptive?.state) adaptive.state = { ...adaptive.state, broadMarketBias: broadBias, broadMarketBiasAt: now };
@@ -29330,7 +29152,7 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
       }
     }
     const scalpContinuationConfirmed = false;
-    const maxHoldAdverseClose = false;
+    const maxHoldAdverseClose = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.favourablePct ?? 0) < 0;
     const scalpTimeExit = false;
     const minimumHoldActive = BigInt(position.earliestCloseTime || 0) > BigInt(Math.floor(now / 1e3));
     const actualStop = BigInt(position.stopLossRaw || 0);
@@ -29344,31 +29166,9 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
       const stopAlreadyCrossed = expectedStop > 0n && (position.isLong ? BigInt(latestPrice) <= expectedStop : BigInt(latestPrice) >= expectedStop);
       protectionRepair = stopAlreadyCrossed ? { action: "MARKET_CLOSE", reason: "EXPECTED_EMERGENCY_STOP_ALREADY_CROSSED" } : { action: "UPDATE_TP_SL", reason: actualTarget !== 0n ? "CLEAR_FIXED_TAKE_PROFIT" : "RESTORE_EMERGENCY_STOP", stopLossRaw: expectedStop.toString(), takeProfitRaw: "0" };
     }
-    const deterministicExitAlreadyTriggered = fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE" || adaptive.action === "MARKET_CLOSE" || scalpTimeExit || protectionRepair?.action === "MARKET_CLOSE";
-    const sideForReview = position.isLong ? "LONG" : "SHORT";
-    const directionForReview = position.isLong ? 1 : -1;
-    const adverseThresholdPct = Math.max(liveTrailProfile === "LIMIT_REACH" ? 0.16 : 0.12, Number(adaptive.atrProxyPct || 0) * 0.75);
-    const regimeForReview = marketBreadthContext?.regime || {};
-    const symbolReturnsForReview = marketBreadthContext?.marketBreadth?.multiTimeframeComparison?.bySymbol?.[positionSymbol]?.returns || {};
-    const peerForReview = marketBreadthContext?.marketBreadth?.bySymbol?.[positionSymbol] || null;
-    const oppositeForReview = sideForReview === "LONG" ? "SHORT" : "LONG";
-    const higherTimeframesAgainst = sideForReview === "LONG"
-      ? Number(symbolReturnsForReview["1h"]) <= -0.12 && Number(symbolReturnsForReview["4h"]) <= -0.22
-      : Number(symbolReturnsForReview["1h"]) >= 0.12 && Number(symbolReturnsForReview["4h"]) >= 0.22;
-    const regimeAgainst = liveTrailProfile === "STRUCTURE" ? higherTimeframesAgainst && regimeForReview.fifteenMinuteConflict !== true
-      : regimeForReview.confirmed === true && String(regimeForReview.direction || "") === oppositeForReview ||
-        regimeForReview.earlyConfirmed === true && String(regimeForReview.earlyDirection || "") === oppositeForReview &&
-        peerForReview?.oneMinuteDirection === oppositeForReview && peerForReview?.direction === oppositeForReview;
-    const signedTrendForReview = directionForReview * Number(adaptive.trendPct || 0);
-    const signedMomentumForReview = directionForReview * Number(adaptive.momentumPct || 0);
-    const adaptiveAgainst = liveTrailProfile === "STRUCTURE"
-      ? higherTimeframesAgainst && Number(adaptive.closeScore || 0) >= 4 && Number(adaptive.adverseStreak || 0) >= 4 && signedTrendForReview < 0 && signedMomentumForReview < 0
-      : Number(adaptive.closeScore || 0) >= 2 && Number(adaptive.adverseStreak || 0) >= 2 && signedTrendForReview < 0 && signedMomentumForReview < 0;
-    const holdExpired = liveTrailProfile !== "STRUCTURE" && fixedAction.maxHoldReached === true && Number(adaptive.favourablePct ?? 0) < 0 && Number(adaptive.closeScore || 0) >= 3 && signedTrendForReview < 0;
-    const aiCloseEligible = !deterministicExitAlreadyTriggered && fixedAction.action !== "WAIT" && broadBias?.action !== "HOLD" && broadBias?.action !== "CLOSE" &&
-      Number(adaptive.favourablePct ?? 0) <= -adverseThresholdPct && (regimeAgainst || adaptiveAgainst || holdExpired);
+    const deterministicExitAlreadyTriggered = fixedAction.action === "MARKET_CLOSE" || fixedAction.action === "PARTIAL_CLOSE" || adaptive.action === "MARKET_CLOSE" || maxHoldAdverseClose || scalpTimeExit || protectionRepair?.action === "MARKET_CLOSE";
     const reviewAgeMinutes = Number(position.timestamp) > 0 ? Math.max(0, (now - (Number(position.timestamp) > 1e12 ? Number(position.timestamp) : Number(position.timestamp) * 1e3)) / 6e4) : null;
-    const aiReview = deterministicExitAlreadyTriggered || !aiCloseEligible ? { status: deterministicExitAlreadyTriggered ? "SKIPPED_DETERMINISTIC_EXIT" : "SKIPPED_NO_ADVERSE_EVIDENCE", action: "HOLD", confidence: 0, configuredKeyCount: getGeminiApiKeys(env).length } : await (dependencies.reviewPositionWithGemini || reviewLeverUpPositionWithAI)({
+    const aiReview = deterministicExitAlreadyTriggered ? { status: "SKIPPED_DETERMINISTIC_EXIT", action: "HOLD", confidence: 0, configuredKeyCount: getGeminiApiKeys(env).length } : await (dependencies.reviewPositionWithGemini || reviewLeverUpPositionWithAI)({
       env,
       position,
       currentPriceRaw: latestPrice,
@@ -29393,7 +29193,7 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
     aiReviewStatusCounts[aiReview.status] = (aiReviewStatusCounts[aiReview.status] || 0) + 1;
     if (aiReview.status === "REVIEWED") aiReviewed++;
     if (aiReview.status === "FAILED" && aiReviewFailures.length < 3) aiReviewFailures.push(String(aiReview.reason || "GEMINI_REVIEW_FAILED").slice(0, 180));
-    const aiCloseMinConfidence = Math.max(85, Math.min(100, Number(env?.GEMINI_PAPER_POSITION_CLOSE_MIN_CONFIDENCE || 85)));
+    const aiCloseMinConfidence = Math.max(60, Math.min(100, Number(env?.GEMINI_POSITION_CLOSE_MIN_CONFIDENCE || 80)));
     if (fixedAction.maxHoldReached === true && !maxHoldAdverseClose && !scalpTimeExit && env?.CIEL_STATE?.put) {
       const stateToPersist = { ...adaptive.state || adaptiveState || {}, maxHoldReviewAtMs: now + (false ? 15 : 60) * 6e4 };
       adaptive.state = stateToPersist;
@@ -29405,7 +29205,6 @@ async function runLeverUpPositionManager({ env, db, now = Date.now(), dependenci
       protectionRepair,
       aiReview,
       aiCloseMinConfidence,
-      aiCloseEligible,
       positionSide: position.isLong ? "LONG" : "SHORT"
     });
     if (action.reverseConfirmed === true && !action.reverseSide) action.reverseSide = position.isLong ? "SHORT" : "LONG";
@@ -29832,10 +29631,10 @@ var jsonSafe = /* @__PURE__ */ __name2((value) => JSON.parse(JSON.stringify(valu
 function leverUpCollateralUsdForLeverage({ leverage, minimumNotionalUsd, collateralAt50xUsd = 0.43, collateralAt100xUsd = 0.23 }) {
   const lev = Number(leverage), notional = Number(minimumNotionalUsd);
   const at50 = Number(collateralAt50xUsd), at100 = Number(collateralAt100xUsd);
-  if (![lev, notional, at50, at100].every(Number.isFinite) || lev < 25 || notional <= 0 || at50 <= 0 || at100 <= 0) {
+  if (![lev, notional, at50, at100].every(Number.isFinite) || lev < 50 || notional <= 0 || at50 <= 0 || at100 <= 0) {
     throw new Error("LEVERUP_COLLATERAL_SCHEDULE_INPUT_INVALID");
   }
-  const base = lev < 50 ? at50 * (50 / lev) : lev >= 100 ? at100 : at50 + (at100 - at50) * ((lev - 50) / 50);
+  const base = lev <= 50 ? at50 : lev >= 100 ? at100 : at50 + (at100 - at50) * ((lev - 50) / 50);
   return base * (notional / 20);
 }
 __name(leverUpCollateralUsdForLeverage, "leverUpCollateralUsdForLeverage");
@@ -29894,9 +29693,6 @@ async function prepareLeverUpAdvisorPlan({
     ...extra
   }), "result");
   if (!candidate?.symbol) return result("BLOCKED", "CIEL candidate symbol is missing.");
-  if (String(candidate?.strategy || "").toUpperCase().includes("LIMIT_REACH")) return result("BLOCKED_STRATEGY_SUSPENDED", "LIMIT_REACH_SUSPENDED_BY_USER");
-  const candidateSymbolForPolicy = String(candidate.symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, "");
-  const requiredLiveLeverage = minimumExecutionLeverageForSymbol(candidateSymbolForPolicy);
   if (!isTemporaryMarketAllowed(candidate.symbol)) return result("BLOCKED_TEMPORARY_MARKET_UNIVERSE", "All configured 50x+ markets are eligible for new LeverUp entries; ZEC and below-50x markets are excluded.");
   if (candidate?.confidence != null && !isRecommendationScoreEligible(Number(candidate.confidence) * 100)) {
     return result(
@@ -29905,13 +29701,11 @@ async function prepareLeverUpAdvisorPlan({
       { technicalScore: Number(candidate.confidence) * 100, minimumTechnicalScore: 0 }
     );
   }
-  if (!paperSizing || paperSizing.feasible !== true || !(Number(paperSizing.selectedMarginMon) > 0) || !(Number(paperSizing.leverage) >= requiredLiveLeverage)) return result(
+  if (!paperSizing || paperSizing.feasible !== true || !(Number(paperSizing.selectedMarginMon) > 0) || !(Number(paperSizing.leverage) >= 50)) return result(
     "BLOCKED_PAPER_SIZING",
-    "The live market sizing or execution leverage is not feasible.",
+    "The common paper sizing calculation did not approve this candidate; live sizing cannot diverge from paper.",
     { paperSizing: paperSizing || null }
   );
-  if (!paperSizing.sharedPaperRisk || paperSizing.sharedPaperRisk.feasible !== true) return result("BLOCKED_SHARED_PAPER_RISK", "The corresponding USDC paper entry fails its available-margin, same-symbol or stop-risk restrictions.", { sharedPaperRisk: paperSizing.sharedPaperRisk || null });
-  if (paperSizing.sharedPaperRisk.sameSymbolAlreadyOpen === true) return result("BLOCKED_SAME_SYMBOL_ALREADY_OPEN", "The USDC paper account already has an open position for this symbol.");
   if (String(env?.LEVERUP_PREFLIGHT_ENABLED || "").toLowerCase() !== "true") return result(
     "DISABLED",
     "LeverUp advisor preflight is not enabled in Worker configuration."
@@ -29925,10 +29719,10 @@ async function prepareLeverUpAdvisorPlan({
   if (!/^0x[0-9a-fA-F]{40}$/.test(traderAddress) || !/^0x[0-9a-fA-F]{40}$/.test(agentAddress)) {
     return result("BLOCKED_WALLET_CONFIGURATION", "Trader or agent public address is missing or invalid.");
   }
-  const minimumLeverage = candidateSymbolForPolicy === "MON" ? 25 : Number(env?.LEVERUP_MIN_LEVERAGE || 50);
-  if (!Number.isFinite(minimumLeverage) || minimumLeverage < requiredLiveLeverage) return result(
+  const minimumLeverage = Number(env?.LEVERUP_MIN_LEVERAGE || 50);
+  if (!Number.isFinite(minimumLeverage) || minimumLeverage < 50) return result(
     "BLOCKED_LEVERAGE_POLICY",
-    "Configured LeverUp minimum leverage is below the market-specific execution floor."
+    "Configured LeverUp minimum leverage is below 50x."
   );
   let collateralRatio = null;
   let snapshot;
@@ -29958,7 +29752,7 @@ async function prepareLeverUpAdvisorPlan({
     return blocked;
   }
   const normalizeSymbol = /* @__PURE__ */ __name2((value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(USDT|USDC|USD|PERP)$/g, ""), "normalizeSymbol");
-  const candidateSymbol = candidateSymbolForPolicy;
+  const candidateSymbol = normalizeSymbol(candidate.symbol);
   const candidatePairBase = String(snapshot.market?.base || "").toLowerCase();
   const samePaperSymbolAlreadyOpen = paperSizing.sameSymbolAlreadyOpen === true;
   const sameLiveSymbolAlreadyOpen = snapshot.indexedPositions.some((position) => {
@@ -29982,11 +29776,11 @@ async function prepareLeverUpAdvisorPlan({
     const minimumTier = selectLeverageTier(tiers, minimumNotionalRaw);
     if (!minimumTier) throw new Error("NO_LEVERAGE_TIER_FOR_VENUE_MINIMUM");
     const inferredLeverage = Number(paperSizing.leverage);
-    if (!Number.isFinite(inferredLeverage) || inferredLeverage < requiredLiveLeverage) throw new Error("LIVE_SELECTED_LEVERAGE_INVALID");
+    if (!Number.isFinite(inferredLeverage) || inferredLeverage < 50) throw new Error("PAPER_SELECTED_LEVERAGE_INVALID");
     const leverageForMinimum = Math.min(inferredLeverage, Number(minimumTier.maxLeverage), marketMaxLeverage);
-    if (leverageForMinimum < requiredLiveLeverage || leverageForMinimum !== inferredLeverage) {
-      if (marketMaxLeverage < requiredLiveLeverage) throw new Error(candidateSymbol + "_MARKET_MAX_" + marketMaxLeverage + "X_BELOW_" + requiredLiveLeverage + "X_EXECUTION_FLOOR");
-      throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_" + requiredLiveLeverage + "X");
+    if (leverageForMinimum < 50 || leverageForMinimum !== inferredLeverage) {
+      if (marketMaxLeverage < 50) throw new Error(String(candidate.symbol || "UNKNOWN").toUpperCase() + "_WATCHLIST_ONLY_MAX_" + marketMaxLeverage + "X_BELOW_50X_ENTRY_FLOOR");
+      throw new Error("MARKET_OR_NOTIONAL_TIER_BELOW_50X");
     }
     const minimumNotionalUsd = Number(minimumNotionalRaw) / 1e18;
     const configuredBufferBps = Number(env?.LEVERUP_MIN_NOTIONAL_BUFFER_BPS ?? 500);
@@ -29995,7 +29789,6 @@ async function prepareLeverUpAdvisorPlan({
     }
     const bufferedMinimumNotionalUsd = minimumNotionalUsd * (1 + configuredBufferBps / 1e4);
     const monUsdPrice2 = Number(snapshot.monUsdPriceRaw) / 1e18;
-    if (!(monUsdPrice2 > 0)) throw new Error("MON_USD_PRICE_UNAVAILABLE");
     const minimumCollateralUsd = leverUpCollateralUsdForLeverage({
       leverage: leverageForMinimum,
       minimumNotionalUsd,
@@ -30008,10 +29801,7 @@ async function prepareLeverUpAdvisorPlan({
     if (!(monUsdPrice2 > 0)) throw new Error("MON_USD_PRICE_UNAVAILABLE");
     const venueMinimumMarginMon = Math.ceil(minimumCollateralUsd / monUsdPrice2 * 1e8) / 1e8;
     const minimumMarginMon = venueMinimumMarginMon;
-    const monTradeCeilingUsd = candidateSymbol === "MON" ? Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90)) : null;
-    if (candidateSymbol === "MON" && (!Number.isFinite(monTradeCeilingUsd) || monTradeCeilingUsd <= 0)) throw new Error("LEVERUP_MON_MAX_TRADE_MARGIN_USD_INVALID");
-    const monTradeCeilingMon = candidateSymbol === "MON" ? Math.floor((monTradeCeilingUsd / monUsdPrice2) * 1e8) / 1e8 : Infinity;
-    const desiredMarginMon = candidateSymbol === "MON" ? Math.min(Number(paperSizing.selectedMarginMon), monTradeCeilingMon) : Number(paperSizing.selectedMarginMon);
+    const desiredMarginMon = Number(paperSizing.selectedMarginMon);
     const paperRiskMarginCeilingMon = Number(paperSizing.maxMarginMon);
     const totalAllocationMon = Number(paperSizing.startingBalanceMon);
     const reserveMon = 0;
@@ -30047,8 +29837,6 @@ async function prepareLeverUpAdvisorPlan({
     if (Math.abs(Number(builtPlan.marginMonUsed) - desiredMarginMon) > 1e-7) throw new Error("LIVE_MARGIN_DOES_NOT_MATCH_PAPER_MARGIN");
     const plan = {
       ...builtPlan,
-      preflight: { ...builtPlan.preflight, pair: candidateSymbol, monUsdPrice: monUsdPrice2, marginCeilingUsd: monTradeCeilingUsd },
-      marginCeilingUsd: candidateSymbol === "MON" ? monTradeCeilingUsd : null,
       entryBudgetMon,
       paperRiskMarginCeilingMon,
       totalAllocationMon,
@@ -31552,8 +31340,8 @@ async function openMonPaperTrade(storage, params = {}) {
 __name(openMonPaperTrade, "openMonPaperTrade");
 __name2(openMonPaperTrade, "openMonPaperTrade");
 
+
 function paperCollateralUsdForLeverage(leverage) {
-  if (Number(leverage) === 25) return 0.86;
   if (Number(leverage) === 50) return 0.43;
   if (Number(leverage) >= 100) return 0.23;
   return null;
@@ -31619,8 +31407,7 @@ function choosePaperMargin(aiMarginMon, limits) {
 __name(choosePaperMargin, "choosePaperMargin");
 __name2(choosePaperMargin, "choosePaperMargin");
 async function openPaperTrade(storage, params) {
-  if (String(params?.strategy || "").toUpperCase().includes("LIMIT_REACH")) return { opened: false, reason: "LIMIT_REACH_SUSPENDED_BY_USER" };
-  if (!["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"].includes(String(params?.symbol || "").trim().toUpperCase())) return { opened: false, reason: "Market is outside the configured USDC paper trading universe. Unsupported symbol." };
+  if (!["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].includes(String(params?.symbol || "").trim().toUpperCase())) return { opened: false, reason: "Market is outside the configured 50x+ trading universe. Unsupported symbol." };
   if (!storage) return { opened: false, reason: "Durable Object paper storage is unavailable." };
   const side = String(params?.side || "").trim().toUpperCase();
   if (side !== "LONG" && side !== "SHORT") return { opened: false, reason: "INVALID_TRADE_SIDE: expected LONG or SHORT; entry rejected." };
@@ -31652,7 +31439,7 @@ async function openPaperTrade(storage, params) {
   const now = Number(params.now) || Date.now();
   const symbol = String(params.symbol || "").toUpperCase();
   const maxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[symbol]);
-  if (!Number.isFinite(maxLeverage) || maxLeverage < USDC_PAPER_LEVERAGE) return { opened: false, reason: "Market maximum leverage is below the unchanged USDC paper leverage." };
+  if (paperCollateralUsdForLeverage(maxLeverage) === null) return { opened: false, reason: "LeverUp market leverage tier is unsupported." };
   const selectedLeverage = USDC_PAPER_LEVERAGE;
   if (!(selectedLeverage > 0 && selectedLeverage <= maxLeverage)) return { opened: false, reason: "Requested paper leverage exceeds the verified market maximum." };
   let result = null;
@@ -31904,153 +31691,12 @@ function resolveAdaptivePositionProfile2({ strategy, strategyName, strategyId, s
   if (/5M_TREND\+1M_PULLBACK\+RECLAIM|CORE_PULLBACK_SCALP/.test(identity)) return "SCALP";
   if (/LIMIT_REACH/.test(strategyIdentity)) return "LIMIT_REACH";
   if (/MULTI_MARKET_LEVEL_SWEEP_RECLAIM|LEVEL_REVERSAL/.test(identity)) return "REVERSAL";
-  if (/MULTIDAY_TREND_FOLLOWING|1H_TREND\+5M_PULLBACK\+RECLAIM|1H|60M|HOURLY|SWING|POSITIONAL|STRUCTURE|TREND_HOLD|MULTI_TIMEFRAME_MOMENTUM_CONTINUATION|RANGE_EXPANSION_CONTINUATION|5M_TREND_MOMENTUM_BREAKOUT|5M_STRUCTURE/.test(identity)) return "STRUCTURE";
+  if (/1H|60M|HOURLY|SWING|POSITIONAL|STRUCTURE|TREND_HOLD|MULTI_TIMEFRAME_MOMENTUM_CONTINUATION|RANGE_EXPANSION_CONTINUATION|5M_TREND_MOMENTUM_BREAKOUT|5M_STRUCTURE/.test(identity)) return "STRUCTURE";
   if (/1M|ONE_MINUTE|5M|FIVE_MINUTE|MOMENTUM|PULLBACK|RECLAIM|BREAKOUT|TREND_PULLBACK_ENTRY|RANGE_SCALP/.test(identity)) return "DEFAULT";
   return "DEFAULT";
 }
 __name(resolveAdaptivePositionProfile2, "resolveAdaptivePositionProfile2");
 __name2(resolveAdaptivePositionProfile2, "resolveAdaptivePositionProfile");
-function resolveTrendPositionSampling2({ strategy, profile } = {}) {
-  const key = String(strategy || "").toUpperCase();
-  if (String(profile || "").toUpperCase() !== "STRUCTURE") return null;
-  if (key === "MULTIDAY_TREND_FOLLOWING") return { sampleLimit: 168, sampleIntervalMs: 60 * 60e3 };
-  if (key === "1H_TREND+5M_PULLBACK+RECLAIM") return { sampleLimit: 72, sampleIntervalMs: 5 * 60e3 };
-  return { sampleLimit: 24, sampleIntervalMs: 180e3 };
-}
-__name(resolveTrendPositionSampling2, "resolveTrendPositionSampling2");
-__name2(resolveTrendPositionSampling2, "resolveTrendPositionSampling2");
-
-function evaluatePositivePositionHandler2({
-  currentNetProfitPct, structureProfile = false, sampleIntervalMs = 45e3,
-  historyLength = 0, recentLength = 0, peakFavourablePct = 0, givebackPct = 0,
-  atrProxyPct = 0, closeScore = 0, adverseTrend = false, adverseMomentum = false,
-  priceAgainstMean = false, structureAgainst = false, adverseStreak = 0,
-  metrics = {}, state = {}, profitTrailSignal = false,
-} = {}) {
-  if (!(Number(currentNetProfitPct) > 0)) return null;
-  const multiDay = structureProfile && Number(sampleIntervalMs) >= 60 * 60e3;
-  const minimumHistory = structureProfile ? (multiDay ? 48 : 36) : 10;
-  const minimumRecent = structureProfile ? minimumHistory : 6;
-  const minimumStreak = structureProfile ? (multiDay ? 8 : 12) : 3;
-  const givebackThreshold = structureProfile
-    ? Math.max(0.35, peakFavourablePct * 0.45, atrProxyPct * 3.5)
-    : Math.max(0.20, peakFavourablePct * 0.45, atrProxyPct * 2.5);
-  const profitDeclineConfirmed = historyLength >= minimumHistory &&
-    recentLength >= minimumRecent && givebackPct >= givebackThreshold &&
-    closeScore >= (structureProfile ? 4 : 3) &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
-    adverseStreak >= minimumStreak;
-  if (!profitDeclineConfirmed) return { profitDeclineConfirmed: false };
-  const reverseConfirmed = historyLength >= (structureProfile ? (multiDay ? 72 : 48) : 12) &&
-    adverseStreak >= (structureProfile ? (multiDay ? 12 : 18) : 4);
-  return {
-    action: "CLOSE",
-    reason: structureProfile ? "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT" : "ADAPTIVE_PROFIT_REVERSAL",
-    reverseConfirmed,
-    profitProtectionTriggered: true,
-    ...metrics,
-    profitTrailSignal,
-    profitDeclineConfirmed: true,
-    state,
-  };
-}
-__name(evaluatePositivePositionHandler2, "evaluatePositivePositionHandler2");
-__name2(evaluatePositivePositionHandler2, "evaluatePositivePositionHandler");
-
-function evaluateNegativePositionHandler2({
-  currentNetProfitPct, structureProfile = false, limitReachProfile = false, scalpProfile = false,
-  sampleIntervalMs = 45e3, history = [], values = [], direction = 1,
-  stopDistancePct = 0, atrProxyPct = 0, adverseMovePct = 0, closeScore = 0,
-  adverseTrend = false, adverseMomentum = false, priceAgainstMean = false,
-  structureAgainst = false, adverseStreak = 0, metrics = {}, state = {},
-} = {}) {
-  if (!(Number(currentNetProfitPct) <= 0)) return null;
-  if (structureProfile) {
-    const multiDay = Number(sampleIntervalMs) >= 60 * 60e3;
-    const minimumHistory = multiDay ? 48 : 36;
-    const minimumStreak = multiDay ? 8 : 12;
-    const lossThreshold = Math.max(
-      stopDistancePct * (multiDay ? 0.85 : 0.75),
-      atrProxyPct * (multiDay ? 5.5 : 4.5),
-      multiDay ? 0.65 : 0.35,
-    );
-    const thesisInvalidated = history.length >= minimumHistory && closeScore >= 4 &&
-      adverseMovePct >= lossThreshold && adverseTrend && adverseMomentum &&
-      priceAgainstMean && structureAgainst && adverseStreak >= minimumStreak;
-    return thesisInvalidated ? {
-      action: "CLOSE", reason: "STRUCTURAL_THESIS_INVALIDATED", reverseConfirmed: false,
-      ...metrics, stopDistancePct, state,
-    } : null;
-  }
-  if (history.length >= 8 && stopDistancePct > 0) {
-    const observedReturns = [];
-    const scenarioValues = values.slice(-8);
-    for (let i = 1; i < scenarioValues.length; i++) {
-      if (scenarioValues[i - 1] > 0 && scenarioValues[i] > 0) observedReturns.push((scenarioValues[i] / scenarioValues[i - 1] - 1) * 100);
-    }
-    const horizonSamples = 3;
-    const additionalLossThresholdPct = Math.max(atrProxyPct * 1.5, stopDistancePct * 0.15, 0.08);
-    const simulatedDirectionalMoves = [];
-    if (observedReturns.length >= 6) {
-      for (let start = 0; start < observedReturns.length; start++) {
-        let simulatedPriceFactor = 1;
-        for (let step = 0; step < horizonSamples; step++) simulatedPriceFactor *= 1 + observedReturns[(start + step) % observedReturns.length] / 100;
-        simulatedDirectionalMoves.push(direction * (simulatedPriceFactor - 1) * 100);
-      }
-    }
-    const worseningScenarios = simulatedDirectionalMoves.filter((move) => move <= -additionalLossThresholdPct).length;
-    const worseningProbability = simulatedDirectionalMoves.length ? worseningScenarios / simulatedDirectionalMoves.length : 0;
-    const orderedMoves = simulatedDirectionalMoves.slice().sort((a, b) => a - b);
-    const medianSimulatedDirectionalMovePct = orderedMoves.length ? orderedMoves[Math.floor(orderedMoves.length / 2)] : 0;
-    const counterfactualCloseFavoured = simulatedDirectionalMoves.length >= 6 && worseningProbability >= 0.75 &&
-      medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct && closeScore >= 3 &&
-      adverseTrend && adverseMomentum && adverseStreak >= 2;
-    state.negativeCounterfactual = { at: Number(state.updatedAt) || 0, horizonSamples,
-      scenarios: simulatedDirectionalMoves.length, worseningProbability, additionalLossThresholdPct,
-      medianSimulatedDirectionalMovePct, closeFavoured: counterfactualCloseFavoured };
-    if (counterfactualCloseFavoured) return {
-      action: "CLOSE", reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE", reverseConfirmed: false,
-      ...metrics, worseningProbability, medianSimulatedDirectionalMovePct, additionalLossThresholdPct, state,
-    };
-  }
-  if (limitReachProfile && history.length >= 8) {
-    const adverseCutThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.5, 0.12);
-    const adverseThesisFailed = adverseMovePct >= adverseCutThreshold && closeScore >= 3 &&
-      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
-    if (adverseThesisFailed) return {
-      action: "CLOSE", reason: "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT",
-      reverseConfirmed: true, ...metrics, state,
-    };
-  }
-  if (scalpProfile && history.length >= 6) {
-    const scalpLossThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.25, 0.12);
-    const scalpContinuationFailed = adverseMovePct >= scalpLossThreshold && closeScore >= 3 &&
-      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
-    if (scalpContinuationFailed) return {
-      action: "CLOSE", reason: "SCALP_CONTINUATION_FAILED", reverseConfirmed: false, ...metrics, state,
-    };
-  }
-  const earlyLossCutThreshold = Math.max(stopDistancePct * 0.40, atrProxyPct * 2.5, 0.12);
-  const earlyLossCut = !limitReachProfile && !scalpProfile && stopDistancePct > 0 &&
-    history.length >= 8 && closeScore >= 3 && adverseMovePct >= earlyLossCutThreshold &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 3;
-  if (earlyLossCut) return {
-    action: "CLOSE", reason: "ADAPTIVE_EARLY_ADVERSE_CUT", reverseConfirmed: false,
-    ...metrics, stopDistancePct, state,
-  };
-  const lossCut = !limitReachProfile && !scalpProfile && stopDistancePct > 0 &&
-    history.length >= 12 && closeScore >= 4 &&
-    adverseMovePct >= Math.max(stopDistancePct * 0.65, atrProxyPct * 4, 0.25) &&
-    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 4;
-  if (lossCut) return {
-    action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed: false,
-    ...metrics, stopDistancePct, state,
-  };
-  return null;
-}
-__name(evaluateNegativePositionHandler2, "evaluateNegativePositionHandler2");
-__name2(evaluateNegativePositionHandler2, "evaluateNegativePositionHandler");
-
 function evaluateAdaptiveMarketPosition2({
   side, entryPrice, currentPrice, stopPrice = 0, targetPrice = 0, state = {},
   now = Date.now(), liquidityImbalance = false, sampleIntervalMs = 45e3,
@@ -32089,26 +31735,13 @@ function evaluateAdaptiveMarketPosition2({
     return { action: "CLOSE", reason: "HARD_STOP_TRIGGERED", reverseConfirmed: false, state };
   }
   // Profit-trail breaches are evaluated after directional metrics for every profile.
-  let history = Array.isArray(state.history)
+  const history = Array.isArray(state.history)
     ? state.history.filter((x) => Number(x?.at) > 0 && adaptiveMarketFinitePositive(x?.price)).slice(-Math.max(8, sampleLimit))
     : [];
-  // Re-space the pre-existing fast samples before using them for multi-hour or
-  // multi-day thesis decisions. Hard stops above remain immediate.
-  if (structureProfile && sampleIntervalMs >= 5 * 60e3 && history.length > 1) {
-    const spaced = [];
-    for (const sample of history) {
-      if (!spaced.length || Number(sample.at) - Number(spaced[spaced.length - 1].at) >= sampleIntervalMs) {
-        spaced.push(sample);
-      }
-    }
-    history = spaced.slice(-Math.max(8, sampleLimit));
-  }
   const last = history[history.length - 1];
   if (!last || Number(now) - Number(last.at) >= sampleIntervalMs) history.push({ at: Number(now), price });
   if (history.length > sampleLimit) history.splice(0, history.length - sampleLimit);
-  const values = history.map((x) => Number(x.price));
-  const trendWindowSize = structureProfile ? Math.max(8, Math.min(168, Number(sampleLimit) || 24)) : 8;
-  const recent = values.slice(-trendWindowSize);
+  const values = history.map((x) => Number(x.price)), recent = values.slice(-(structureProfile ? 24 : 8));
   const highWaterPrice = Math.max(Number(state.highWaterPrice) || price, price);
   const lowWaterPrice = Math.min(Number(state.lowWaterPrice) > 0 ? Number(state.lowWaterPrice) : price, price);
   const stepReturns = [];
@@ -32184,17 +31817,15 @@ function evaluateAdaptiveMarketPosition2({
     : signedTrendPct > Math.max(atrProxyPct * 0.7, 0.025) && signedMomentumPct > 0 && closeScore <= 1;
   // Winners are treated separately: protect the original stop, but require persistent
   // deterioration across multiple samples before surrendering an open profit.
-  const positiveDecision = evaluatePositivePositionHandler2({
-    currentNetProfitPct, structureProfile, sampleIntervalMs,
-    historyLength: history.length, recentLength: recent.length,
-    peakFavourablePct, givebackPct, atrProxyPct, closeScore,
-    adverseTrend, adverseMomentum, priceAgainstMean, structureAgainst,
-    adverseStreak, metrics, state: nextState, profitTrailSignal,
-  });
-  const profitDeclineConfirmed = positiveDecision?.profitDeclineConfirmed === true;
+  const profitDeclineConfirmed = currentNetProfitPct > 0 && recent.length >= 6 &&
+    closeScore >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst &&
+    adverseStreak >= 3 && givebackPct >= Math.max(0.08, atrProxyPct * 2, peakFavourablePct * 0.25);
   const profitTrailBreachPending = currentNetProfitPct > 0 && profitTrailSignal && !profitDeclineConfirmed;
   nextState.profitTrailBreachPending = profitTrailBreachPending;
-  if (positiveDecision?.action === "CLOSE") return positiveDecision;
+  if (profitDeclineConfirmed) {
+    return { action: "CLOSE", reason: "CONFIRMED_TRAILING_PROFIT_REVERSAL_EXIT", reverseConfirmed: true,
+      profitProtectionTriggered: true, ...metrics, profitTrailSignal, profitDeclineConfirmed, state: nextState };
+  }
   if (targetHit && (limitReachProfile || scalpProfile || reversalProfile || (recent.length >= 4 && !trendStillHealthy))) return { action: "CLOSE", reason: "TAKE_PROFIT_TRIGGERED", reverseConfirmed: false, ...metrics, state: nextState };
   if (!limitReachProfile && !scalpProfile && !reversalProfile && targetNear && trendStillHealthy && !nextState.targetExtended) {
     const extendedTarget = entry * (1 + direction * (targetDistancePct * 1.75) / 100);
@@ -32204,13 +31835,69 @@ function evaluateAdaptiveMarketPosition2({
     }
   }
 
-  const negativeDecision = evaluateNegativePositionHandler2({
-    currentNetProfitPct, structureProfile, limitReachProfile, scalpProfile, sampleIntervalMs,
-    history, values, direction, stopDistancePct, atrProxyPct, adverseMovePct,
-    closeScore, adverseTrend, adverseMomentum, priceAgainstMean, structureAgainst,
-    adverseStreak, metrics, state: nextState,
-  });
-  if (negativeDecision) return negativeDecision;
+  // Negative-PnL-only counterfactual: replay deterministic paths from recent
+  // observed returns and compare holding for three more samples with closing now.
+  // This branch is unreachable while the position has positive net PnL.
+  if (currentNetProfitPct <= 0 && history.length >= 8 && stopDistancePct > 0) {
+    const observedReturns = [];
+    const scenarioValues = values.slice(-8);
+    for (let i = 1; i < scenarioValues.length; i++) {
+      if (scenarioValues[i - 1] > 0 && scenarioValues[i] > 0) observedReturns.push((scenarioValues[i] / scenarioValues[i - 1] - 1) * 100);
+    }
+    const horizonSamples = 3;
+    const additionalLossThresholdPct = Math.max(atrProxyPct * 1.5, stopDistancePct * 0.15, 0.08);
+    const simulatedDirectionalMoves = [];
+    if (observedReturns.length >= 6) {
+      for (let start = 0; start < observedReturns.length; start++) {
+        let simulatedPriceFactor = 1;
+        for (let step = 0; step < horizonSamples; step++) simulatedPriceFactor *= 1 + observedReturns[(start + step) % observedReturns.length] / 100;
+        simulatedDirectionalMoves.push(direction * (simulatedPriceFactor - 1) * 100);
+      }
+    }
+    const worseningScenarios = simulatedDirectionalMoves.filter((move) => move <= -additionalLossThresholdPct).length;
+    const worseningProbability = simulatedDirectionalMoves.length ? worseningScenarios / simulatedDirectionalMoves.length : 0;
+    const orderedMoves = simulatedDirectionalMoves.slice().sort((a, b) => a - b);
+    const medianSimulatedDirectionalMovePct = orderedMoves.length ? orderedMoves[Math.floor(orderedMoves.length / 2)] : 0;
+    const counterfactualCloseFavoured = simulatedDirectionalMoves.length >= 6 && worseningProbability >= 0.75 &&
+      medianSimulatedDirectionalMovePct <= -additionalLossThresholdPct && closeScore >= 3 &&
+      adverseTrend && adverseMomentum && adverseStreak >= 2;
+    nextState.negativeCounterfactual = { at: Number(now), horizonSamples, scenarios: simulatedDirectionalMoves.length,
+      worseningProbability, additionalLossThresholdPct, medianSimulatedDirectionalMovePct, closeFavoured: counterfactualCloseFavoured };
+    if (counterfactualCloseFavoured) return { action: "CLOSE", reason: "NEGATIVE_COUNTERFACTUAL_FAILED_TRADE",
+      reverseConfirmed: false, ...metrics, worseningProbability, medianSimulatedDirectionalMovePct,
+      additionalLossThresholdPct, state: nextState };
+  }
+  if (limitReachProfile && history.length >= 8 && currentNetProfitPct <= 0) {
+    const adverseCutThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.5, 0.12);
+    const adverseThesisFailed = adverseMovePct >= adverseCutThreshold && closeScore >= 3 &&
+      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
+    if (adverseThesisFailed) {
+      return { action: "CLOSE", reason: "LIMIT_REACH_EARLY_ADVERSE_REVERSAL_EXIT", reverseConfirmed: true, ...metrics, state: nextState };
+    }
+  }
+  if (scalpProfile && history.length >= 6 && currentNetProfitPct <= 0) {
+    const scalpLossThreshold = Math.max(stopDistancePct * 0.45, atrProxyPct * 2.25, 0.12);
+    const scalpContinuationFailed = adverseMovePct >= scalpLossThreshold && closeScore >= 3 &&
+      adverseStreak >= 3 && adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst;
+    if (scalpContinuationFailed) {
+      return { action: "CLOSE", reason: "SCALP_CONTINUATION_FAILED", reverseConfirmed: false, ...metrics, state: nextState };
+    }
+  }
+  const earlyLossCutThreshold = structureProfile
+    ? Math.max(stopDistancePct * 0.35, atrProxyPct * 2.5, 0.12)
+    : Math.max(stopDistancePct * 0.40, atrProxyPct * 2.5, 0.12);
+  const earlyLossCut = !structureProfile && !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
+    history.length >= 8 && closeScore >= 3 && adverseMovePct >= earlyLossCutThreshold &&
+    adverseTrend && adverseMomentum && priceAgainstMean && structureAgainst && adverseStreak >= 3;
+  if (earlyLossCut) return { action: "CLOSE", reason: "ADAPTIVE_EARLY_ADVERSE_CUT", reverseConfirmed: false, ...metrics, stopDistancePct, state: nextState };
+  const lossCutThreshold = structureProfile
+    ? Math.max(stopDistancePct * 0.85, atrProxyPct * 5, 0.65)
+    : Math.max(stopDistancePct * 0.65, atrProxyPct * 4, 0.25);
+  const lossCut = !limitReachProfile && !scalpProfile && currentNetProfitPct <= 0 && stopDistancePct > 0 &&
+    history.length >= (structureProfile ? 16 : 12) &&
+    closeScore >= (structureProfile ? 5 : 4) && adverseMovePct >= lossCutThreshold && adverseTrend && adverseMomentum &&
+    priceAgainstMean && structureAgainst && adverseStreak >= (structureProfile ? 6 : 4);
+  if (lossCut) return { action: "CLOSE", reason: "ADAPTIVE_ADVERSE_CUT", reverseConfirmed: false, ...metrics, stopDistancePct, state: nextState };
 
   let proposedStop = savedDynamicStop;
   if (profitProtectionArmed) {
@@ -32376,7 +32063,6 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
       strategy: trade.strategy, strategyName: trade.strategyName, strategyId: trade.strategyId,
       strategyKey: trade.strategyKey, mode: trade.mode, timeframe: trade.timeframe
     });
-    const trendSampling = resolveTrendPositionSampling2({ strategy: trade.strategy || trade.strategyName, profile });
     const book = books?.[trade.symbol];
     const freshBook = Boolean(book && Number(book.ts_ms) > 0 && now - Number(book.ts_ms) >= 0 && now - Number(book.ts_ms) <= 18e4);
     const bid = freshBook ? Number(book.bid_size) || 0 : 0;
@@ -32387,8 +32073,8 @@ async function reviewPaperPositionsWithAI({ storage, env, prices, now = Date.now
       targetPrice: Number(trade.targetPrice) || 0, trailProfile: profile,
       state: trade.marketManagerState || {}, now,
       liquidityImbalance: profile === "LIMIT_REACH" ? false : imbalance,
-      sampleLimit: profile === "LIMIT_REACH" ? 24 : profile === "SCALP" ? 12 : profile === "STRUCTURE" ? trendSampling.sampleLimit : 16,
-      sampleIntervalMs: profile === "LIMIT_REACH" ? 2e4 : profile === "SCALP" ? 3e4 : profile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3
+      sampleLimit: profile === "LIMIT_REACH" ? 24 : profile === "SCALP" ? 12 : profile === "STRUCTURE" ? 24 : 16,
+      sampleIntervalMs: profile === "LIMIT_REACH" ? 2e4 : profile === "SCALP" ? 3e4 : profile === "STRUCTURE" ? 180e3 : 45e3
     });
     const broadBias = evaluateBroadMarketPositionBias({
       side, symbol: trade.symbol, entryPrice: entry, currentPrice: current, adaptive,
@@ -32477,9 +32163,9 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
     let changed = false;
     for (const t of state.trades) {
       if (t.status !== "OPEN") continue;
-      const current = Number(prices[t.symbol]), entry = Number(t.entryPrice);
       if (!t.currency) t.currency = accountKey === MON_PAPER_ACCOUNT_KEY ? "MON" : "USDC";
       const currentMonUsd = t.currency === "USDC" ? 1 : Number(prices.MON);
+      const current = Number(prices[t.symbol]), entry = Number(t.entryPrice);
       if (!(current > 0 && entry > 0)) continue;
       const storedSide = String(t.side || "").trim().toUpperCase();
       if (storedSide !== "LONG" && storedSide !== "SHORT") {
@@ -32499,7 +32185,6 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       const stopLocksProfit = initialStop > 0 && (dir === 1 ? stop > entry && stop > initialStop : stop < entry && stop < initialStop);
       const trailingStopHit = stopHit && !initialStopHit && stopLocksProfit;
       const managementProfile = resolveAdaptivePositionProfile2({ strategy: t.strategy, strategyName: t.strategyName, strategyId: t.strategyId, strategyKey: t.strategyKey, mode: t.mode, timeframe: t.timeframe });
-      const trendSampling = resolveTrendPositionSampling2({ strategy: t.strategy || t.strategyName, profile: managementProfile });
       const sharedRange = await getSharedRangeContext(env, t.symbol, now, current);
       const rangeConflict = sharedRangeConflict(sharedRange, t.side, current, 0.35);
       const rangeExit = managementProfile !== "STRUCTURE" && !initialStopHit && !trailingStopHit && rangeConflict && move <= -0.05;
@@ -32525,8 +32210,8 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
           state: t.marketManagerState || {},
           now,
           liquidityImbalance: managementProfile === "LIMIT_REACH" ? false : imbalance,
-          sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? trendSampling.sampleLimit : 16,
-          sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? trendSampling.sampleIntervalMs : 45e3
+          sampleLimit: managementProfile === "LIMIT_REACH" ? 24 : managementProfile === "SCALP" ? 12 : managementProfile === "STRUCTURE" ? 24 : 16,
+          sampleIntervalMs: managementProfile === "LIMIT_REACH" ? 2e4 : managementProfile === "SCALP" ? 3e4 : managementProfile === "STRUCTURE" ? 180e3 : 45e3
         });
         const broadBias = evaluateBroadMarketPositionBias({ side: t.side, symbol: t.symbol, entryPrice: entry, currentPrice: current, adaptive: decision, context: marketBreadthContext, now });
         if (broadBias?.action === "CLOSE") decision = { ...decision, action: "CLOSE", reason: broadBias.reason, broadMarketBias: broadBias };
@@ -32678,6 +32363,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       closed.push({
         symbol: t.symbol,
         side: t.side,
+        currency: t.currency || (accountKey === MON_PAPER_ACCOUNT_KEY ? "MON" : "USDC"),
         signalId: t.signalId,
         strategy: t.strategy,
         limitReachEntryVariant: t.limitReachEntryVariant || null,
@@ -32698,7 +32384,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
     if (changed) {
       state.trades = state.trades.slice(0, 1e3);
       state.updatedAtMs = now;
-      await storage.put(accountKey, state);
+      await storage.put(USDC_PAPER_ACCOUNT_KEY, state);
     }
   });
   for (const t of closed.filter((x) => x.reverseWatch)) await enqueueCielPositionReversal(env, {
@@ -33925,7 +33611,7 @@ function buildAdaptiveLearningProfile(trades,now,resetAtMs=0){
  const closed=(Array.isArray(trades)?trades:[]).filter(t=>t&&!t.resetClosed&&(!resetBoundary||Number(t.closedAtMs)>=resetBoundary)&&t.status==="CLOSED"&&t.feeModelVersion!=="LEGACY_FEE_DATA_UNAVAILABLE"&&t.netPnlMon!==null&&t.netPnlMon!==void 0&&Number.isFinite(Number(t.closedAtMs))&&now-Number(t.closedAtMs)>=0&&now-Number(t.closedAtMs)<=90*864e5).sort((a,b)=>Number(b.closedAtMs)-Number(a.closedAtMs)).slice(0,400),byStrategyRows={},bySymbolStrategyRows={},bySymbolFamilyRows={},bySymbolRows={},byModeRows={},bySideRows={},byRegimeRows={},experiences=[];
  const add=(m,k,t)=>{if(!m[k])m[k]=[];m[k].push(t)};
  for(const trade of closed){const strategy=String(trade.strategy||trade.mode||"UNKNOWN").toUpperCase(),mode=String(trade.mode||"UNKNOWN").toUpperCase(),side=String(trade.side||"UNKNOWN").toUpperCase(),regime=String(trade.regime||"UNKNOWN").toUpperCase(),symbol=String(trade.symbol||"UNKNOWN").toUpperCase(),family=adaptiveStrategyFamily(strategy);add(byStrategyRows,strategy,trade);add(bySymbolStrategyRows,symbol+"|"+strategy,trade);add(bySymbolFamilyRows,symbol+"|"+family,trade);add(bySymbolRows,symbol,trade);add(byModeRows,mode,trade);add(bySideRows,side,trade);add(byRegimeRows,regime,trade);const snapshot=normalizeAdaptiveExperienceSnapshot(trade.learningSnapshot,trade);if(!snapshot||!snapshot.features||Object.keys(snapshot.features).length<3)continue;const pnl=Number(trade.netPnlMon??trade.pnlMon??trade.grossPnlMon),margin=Number(trade.marginUSDC??trade.marginMon),leverage=Math.max(1,Number(trade.leverage)||1),stopPct=Number(snapshot.features.stopPct??trade.stopPct),roiPct=margin>0&&Number.isFinite(pnl)?pnl/margin*100:Number(trade.returnOnMarginPct),movePct=Number.isFinite(roiPct)?roiPct/leverage:null,rMultiple=movePct!==null&&stopPct>0?Math.max(-4,Math.min(4,movePct/stopPct)):null;experiences.push({snapshot,symbol:String(trade.symbol||"UNKNOWN").toUpperCase(),strategy,strategyFamily:snapshot.strategyFamily||adaptiveStrategyFamily(strategy),mode,side,regime,closedAtMs:Number(trade.closedAtMs),netPnlMon:pnl,netR:rMultiple,win:pnl>0})}
- const summarize=rows=>{const sample=(Array.isArray(rows)?rows:[]).slice(0,120),count=rows.length;if(!count)return{trades:0,multiplier:1,netRTrades:0};const wins=rows.filter(t=>Number(t.netPnlMon??t.pnlMon??t.grossPnlMon)>0).length;const roiPcts=sample.map(t=>{const pnl=Number(t.netPnlMon??t.pnlMon??t.grossPnlMon),margin=Number(t.marginUSDC??t.marginMon),roi=Number(t.returnOnMarginPct);return Number.isFinite(roi)?roi:margin>0&&Number.isFinite(pnl)?pnl/margin*100:null}).filter(v=>v!==null&&Number.isFinite(v));const ret=roiPcts.length?roiPcts.reduce((sum,v)=>sum+v,0)/roiPcts.length:0;const netRs=sample.map(t=>{const pnl=Number(t.netPnlMon??t.pnlMon??t.grossPnlMon),margin=Number(t.marginUSDC??t.marginMon),leverage=Math.max(1,Number(t.leverage)||1),stopPct=Number(t.stopPct),roiPct=margin>0&&Number.isFinite(pnl)?pnl/margin*100:Number(t.returnOnMarginPct);if(!Number.isFinite(roiPct)||!(stopPct>0))return null;const netR=roiPct/leverage/stopPct;return Number.isFinite(netR)?Math.max(-4,Math.min(4,netR)):null}).filter(v=>v!==null),averageNetR=netRs.length?netRs.reduce((sum,v)=>sum+v,0)/netRs.length:null,strength=Math.min(1,netRs.length/24),combinedEdge=netRs.length>=8&&averageNetR!==null?Math.min(Math.tanh(averageNetR*.65),Math.tanh(ret*.15)):0,adj=netRs.length>=8?Math.max(-.05,Math.min(.05,combinedEdge*.05*strength)):0;return{trades:count,wins,losses:count-wins,winRate:wins/count,expectancyPct:Number(ret.toFixed(4)),averageNetR:averageNetR===null?null:Number(averageNetR.toFixed(3)),netRTrades:netRs.length,multiplier:netRs.length>=8?1+adj:1}};
+ const summarize=rows=>{const sample=(Array.isArray(rows)?rows:[]).slice(0,120),count=rows.length;if(!count)return{trades:0,multiplier:1,netRTrades:0};const wins=rows.filter(t=>Number(t.netPnlMon??t.pnlMon??t.grossPnlMon)>0).length,totalPnl=rows.reduce((s,t)=>s+(Number(t.netPnlMon??t.pnlMon??t.grossPnlMon)||0),0),totalMargin=rows.reduce((s,t)=>s+Math.max(0,Number(t.marginUSDC??t.marginMon)||0),0),ret=totalMargin>0?totalPnl/totalMargin*100:0,netRs=sample.map(t=>{const pnl=Number(t.netPnlMon??t.pnlMon??t.grossPnlMon),margin=Number(t.marginUSDC??t.marginMon),leverage=Math.max(1,Number(t.leverage)||1),stopPct=Number(t.stopPct),roiPct=margin>0&&Number.isFinite(pnl)?pnl/margin*100:Number(t.returnOnMarginPct);if(!Number.isFinite(roiPct)||!(stopPct>0))return null;const netR=roiPct/leverage/stopPct;return Number.isFinite(netR)?Math.max(-4,Math.min(4,netR)):null}).filter(v=>v!==null),averageNetR=netRs.length?netRs.reduce((sum,v)=>sum+v,0)/netRs.length:null,strength=Math.min(1,netRs.length/24),combinedEdge=netRs.length>=8&&averageNetR!==null?Math.min(Math.tanh(averageNetR*.65),Math.tanh(ret*.15)):0,adj=netRs.length>=8?Math.max(-.05,Math.min(.05,combinedEdge*.05*strength)):0;return{trades:count,wins,losses:count-wins,winRate:wins/count,expectancyPct:ret,averageNetR:averageNetR===null?null:Number(averageNetR.toFixed(3)),netRTrades:netRs.length,multiplier:netRs.length>=8?1+adj:1}};
  const maps=src=>Object.fromEntries(Object.entries(src).map(([k,rows])=>[k,summarize(rows.slice(0,120))]));const latest=closed[0],fingerprint=closed.length+":"+String(latest?.closedAtMs||0)+":"+String(latest?.signalId||"")+":"+experiences.length;
  return{version:6,updatedAtMs:now,sampleWindowDays:90,resetAtMs:resetBoundary,closedTradeCount:closed.length,experienceCount:experiences.length,legacyOnlyCount:Math.max(0,closed.length-experiences.length),experiences:experiences.slice(0,300),byStrategy:maps(byStrategyRows),bySymbolStrategy:maps(bySymbolStrategyRows),bySymbolFamily:maps(bySymbolFamilyRows),bySymbol:maps(bySymbolRows),byMode:maps(byModeRows),bySide:maps(bySideRows),byRegime:maps(byRegimeRows),fingerprint}
 }
@@ -34156,35 +33842,10 @@ __name2(candidateMarketRegimePriority, "candidateMarketRegimePriority");
 
 function adaptiveStrategyPriority(candidate = {}) {
   const strategy = String(candidate?.strategy || "").toUpperCase();
-  const side = String(candidate?.side || "").toUpperCase();
-  const localRange = candidate?.symbolLimitReachRegime || candidate?.limitReachLocalRegime || {};
-  const stableForSymbol = String(localRange.regime || "").toUpperCase() === "RANGE" &&
-    Number(localRange.observationWindowMinutes) >= 240;
-  const daily = candidate?.multiDayTrend || candidate?.chartEvidence?.multiDayTrend || {};
-  const returns = candidate?.multiTimeframeComparison?.returns || {};
-  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
-  const r15 = finite(returns["15m"]), r1h = finite(returns["1h"]), r4h = finite(returns["4h"]);
-  const dailyAligned = ["LONG", "SHORT"].includes(side) &&
-    String(daily.direction || "").toUpperCase() === side &&
-    Number(daily.availableHorizons) >= 5 && Number(daily.strength) >= 0.3;
-  const symbolTrendAligned = side === "LONG"
-    ? r1h !== null && r4h !== null && r1h >= 0.12 && r4h >= 0.22 && (r15 === null || r15 >= -0.25)
-    : side === "SHORT"
-      ? r1h !== null && r4h !== null && r1h <= -0.12 && r4h <= -0.22 && (r15 === null || r15 <= 0.25)
-      : false;
-  if (stableForSymbol) {
-    if (strategy === "LIMIT_REACH_RANGE_REVERSAL" || strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.06;
-    if (strategy === "MULTIDAY_TREND_FOLLOWING") return -0.06;
-    return 0;
-  }
-  if (dailyAligned && symbolTrendAligned) {
-    if (strategy === "MULTIDAY_TREND_FOLLOWING") return 0.08;
-    if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.04;
-    if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return -0.06;
-    return 0;
-  }
-  // No permanent strategy preference: the research score decides when the
-  // symbol has not established either a stable-range or a directional regime.
+  if (strategy === "MULTIDAY_TREND_FOLLOWING") return 0.035;
+  if (strategy === "5M_TREND+1M_PULLBACK+RECLAIM") return 0.02;
+  if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") return 0.015;
+  if (strategy === "LIMIT_REACH_RANGE_REVERSAL") return 0.01;
   return 0;
 }
 __name(adaptiveStrategyPriority, "adaptiveStrategyPriority");
@@ -34277,9 +33938,8 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     }
   }
   if (fourHourDirection && fourHourDirection !== side) return reject("HOURLY_PULLBACK_4H_DIRECTION_CONFLICT", { side, fourHourDirection });
-  // Keep range position as diagnostic context; the validated pullback/reclaim or
-  // volume-confirmed breakout below is the actual entry-location gate.
   const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes = rows.map((x) => x.c), f9 = ema2(closes.slice(-80), 9), f21 = ema2(closes.slice(-80), 21);
   if (f9.length < 2 || f21.length !== f9.length) return reject("HOURLY_PULLBACK_5M_EMA_UNAVAILABLE");
   const fast5 = f9.at(-1), priorFast5 = f9.at(-2), slow5 = f21.at(-1);
@@ -34330,7 +33990,7 @@ function analyzeHourlyTrendPullback(symbol, fiveMinuteRows, now, diagnostics = n
     cci: null,
     stochRsi: null,
     rangePositionPct: null,
-    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyPriorEma9: priorHFast, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType, entryRangePosition: entryLocation.position, entryRangeHigh: entryLocation.rangeHigh, entryRangeLow: entryLocation.rangeLow, entryRangeLookbackBars: entryLocation.lookbackBars },
+    chartEvidence: { hourlyEma9: hFast, hourlyEma21: hSlow, hourlyReturn6hPct: return6h, fourHourDirection, ema9m5: fast5, ema21m5: slow5, atr5m: atr, volumeRatio: avgVolume > 0 ? last.v / avgVolume : null, touchVolumeRatio: touchAverageVolume > 0 ? last.v / touchAverageVolume : null, touchCount: touched.length, reclaimType, entryRangePosition: entryLocation.position, entryRangeHigh: entryLocation.rangeHigh, entryRangeLow: entryLocation.rangeLow, entryRangeLookbackBars: entryLocation.lookbackBars },
     reason: earlyReclaim ? "A confirmed 1h trend and six-hour move align with a closed 5m EMA9 pullback, a strong recovery candle above/below EMA9, and elevated relative volume. It need not clear the previous candle's entire high/low." : "A confirmed 1h EMA9/EMA21 trend and six-hour direction align with a closed 5m EMA9 pullback, fresh previous-candle break and volume confirmation."
   };
 }
@@ -35102,33 +34762,14 @@ function resolveLimitReachVolatilityMode(snapshot, previous, now = Date.now()) {
 }
 __name(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
 __name2(resolveLimitReachVolatilityMode, "resolveLimitReachVolatilityMode");
-
-function rankTradeCandidatesByQuality(candidates, symbolOrder = []) {
-  const symbolRank = new Map((Array.isArray(symbolOrder) ? symbolOrder : []).map((symbol, index) => [String(symbol).toUpperCase(), index]));
-  const strategyRank = new Map([
-    ["MULTIDAY_TREND_FOLLOWING", 0],
-    ["1H_TREND+5M_PULLBACK+RECLAIM", 1],
-  ]);
-  const score = (candidate) => {
-    const value = Number(candidate?.adaptiveScore ?? candidate?.confidence ?? 0);
-    return Number.isFinite(value) ? value : -Infinity;
-  };
-  return (Array.isArray(candidates) ? candidates : []).slice().sort((a, b) =>
-    score(b) - score(a) ||
-    (strategyRank.get(String(a?.strategy || "").toUpperCase()) ?? 99) -
-      (strategyRank.get(String(b?.strategy || "").toUpperCase()) ?? 99) ||
-    (symbolRank.get(String(a?.symbol || "").toUpperCase()) ?? 999) -
-      (symbolRank.get(String(b?.symbol || "").toUpperCase()) ?? 999) ||
-    Number(b?.confidence || 0) - Number(a?.confidence || 0)
-  );
-}
-__name(rankTradeCandidatesByQuality, "rankTradeCandidatesByQuality");
-__name2(rankTradeCandidatesByQuality, "rankTradeCandidatesByQuality");
 function buildStrategyReviewOrder(rotatedPrimaryStrategies, rotatedSecondaryStrategies, strategyCandidateQueues, volatile = false) {
   const volatilePrimaryOrder = [
     "MULTIDAY_TREND_FOLLOWING",
+    "5M_TREND+1M_PULLBACK+RECLAIM",
     "1H_TREND+5M_PULLBACK+RECLAIM",
-  ];  const primaryBase = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
+    "LIMIT_REACH_RANGE_REVERSAL"
+  ];
+  const primaryBase = volatile ? volatilePrimaryOrder : Array.isArray(rotatedPrimaryStrategies) ? rotatedPrimaryStrategies : [];
   const secondaryBase = Array.isArray(rotatedSecondaryStrategies) ? rotatedSecondaryStrategies : [];
   const sweepStrategy = "MULTI_MARKET_LEVEL_SWEEP_RECLAIM";
   const ordered = primaryBase.filter((strategy) => strategy !== sweepStrategy && strategyCandidateQueues?.has?.(strategy))
@@ -35828,205 +35469,6 @@ function analyzeMarketBreadthImpulse(symbol, oneMinuteRows, fiveMinuteRows, now,
 }
 __name(analyzeMarketBreadthImpulse, "analyzeMarketBreadthImpulse");
 
-
-function buildMultiHourTrendContext(fiveMinuteRows, now = Date.now()) {
-  const input = (Array.isArray(fiveMinuteRows) ? fiveMinuteRows : []).map(row => ({
-    openAt: Number(row.open_ts_ms), closeAt: Number(row.close_ts_ms),
-    o: Number(row.open_price), h: Number(row.high_price), l: Number(row.low_price),
-    c: Number(row.close_price), v: Number(row.volume) || 0
-  })).filter(row => row.openAt > 0 && row.closeAt > 0 && row.closeAt <= now &&
-    [row.o,row.h,row.l,row.c].every(Number.isFinite) && row.o > 0 && row.h >= row.l && row.l > 0 && row.c > 0)
-    .sort((a,b) => a.openAt-b.openAt);
-  const horizons = [1,2,3,4,6,8,12];
-  const byHorizon = {};
-  let weighted = 0, totalWeight = 0, availableHorizons = 0, directionalHorizons = 0;
-  const ema = (values, period) => {
-    if (values.length < period) return NaN;
-    const k = 2 / (period + 1);
-    let value = values[0];
-    for (let i = 1; i < values.length; i++) value = values[i] * k + value * (1-k);
-    return value;
-  };
-  for (const hours of horizons) {
-    const intervalMs = hours * 60 * 60_000;
-    const expectedBars = hours * 12;
-    const buckets = new Map();
-    for (const row of input) {
-      const start = Math.floor(row.openAt / intervalMs) * intervalMs;
-      if (start + intervalMs > now) continue;
-      const group = buckets.get(start) || { start, end: start + intervalMs, o: row.o, h: row.h, l: row.l, c: row.c, v: 0, count: 0 };
-      group.h = Math.max(group.h, row.h);
-      group.l = Math.min(group.l, row.l);
-      group.c = row.c;
-      group.v += row.v;
-      group.count++;
-      buckets.set(start, group);
-    }
-    const bars = [...buckets.values()].filter(bar => bar.count >= Math.ceil(expectedBars * 0.75) && bar.end <= now)
-      .sort((a,b) => a.start-b.start).slice(-90);
-    if (bars.length < 4) {
-      byHorizon[hours + "h"] = { direction: "UNAVAILABLE", bars: bars.length, expectedBars, minimumBarsPerCandle: Math.ceil(expectedBars * 0.75) };
-      continue;
-    }
-    const closes = bars.map(bar => bar.c);
-    const ema3 = ema(closes.slice(-Math.min(20, closes.length)), 3);
-    const ema8 = ema(closes.slice(-Math.min(30, closes.length)), 8);
-    const priorEma3 = ema(closes.slice(-Math.min(21, closes.length - 1) - 1, -1), 3);
-    const lookback = Math.min(3, bars.length - 1);
-    const return3BarsPct = (closes.at(-1) / closes[closes.length - 1 - lookback] - 1) * 100;
-    const slopePct = Number.isFinite(priorEma3) && priorEma3 > 0 ? (ema3 / priorEma3 - 1) * 100 : 0;
-    const recent = bars.slice(-Math.min(8, bars.length));
-    const atrPct = recent.reduce((sum, bar) => sum + (bar.h - bar.l) / Math.max(bar.c, 1e-12) * 100, 0) / recent.length;
-    const threshold = Math.max(0.025, 0.04 * Math.sqrt(hours));
-    let direction = "MIXED";
-    if (ema3 > ema8 && slopePct > 0 && return3BarsPct >= threshold) direction = "LONG";
-    else if (ema3 < ema8 && slopePct < 0 && return3BarsPct <= -threshold) direction = "SHORT";
-    const weight = Math.sqrt(hours);
-    if (direction === "LONG") weighted += weight;
-    else if (direction === "SHORT") weighted -= weight;
-    if (direction === "LONG" || direction === "SHORT") directionalHorizons++;
-    totalWeight += weight;
-    availableHorizons++;
-    byHorizon[hours + "h"] = {
-      direction, bars: bars.length, return3BarsPct: Number(return3BarsPct.toFixed(4)),
-      slopePct: Number(slopePct.toFixed(4)), atrPct: Number(atrPct.toFixed(4)),
-      ema3, ema8, latestClose: closes.at(-1), latestCloseAt: bars.at(-1).end,
-      swingHigh: Math.max(...recent.map(bar => bar.h)),
-      swingLow: Math.min(...recent.map(bar => bar.l))
-    };
-  }
-  const score = totalWeight ? weighted / totalWeight : 0;
-  return {
-    asOf: now, sourceInterval: "5m", horizons: horizons.map(h => h + "h"),
-    byHorizon, availableHorizons, directionalHorizons,
-    score: Number(score.toFixed(4)),
-    direction: availableHorizons >= 3 && score >= 0.25 ? "LONG" : availableHorizons >= 3 && score <= -0.25 ? "SHORT" : "MIXED"
-  };
-}
-__name(buildMultiHourTrendContext, "buildMultiHourTrendContext");
-__name2(buildMultiHourTrendContext, "buildMultiHourTrendContext");
-
-function buildDailyCandlePatternVector(rows, endIndex) {
-  if (!Array.isArray(rows) || endIndex < 7 || endIndex >= rows.length) return null;
-  const window = rows.slice(endIndex - 7, endIndex + 1);
-  if (window.length !== 8) return null;
-  const closes = window.map(row => Number(row.c));
-  const current = window.at(-1);
-  if (!(current.c > 0)) return null;
-  const features = [];
-  for (let days = 1; days <= 7; days++) {
-    const prior = closes[closes.length - 1 - days];
-    if (!(prior > 0)) return null;
-    features.push(Math.max(-3, Math.min(3, (current.c / prior - 1) * 100 / 3)));
-  }
-  const fast = closes.slice(-3).reduce((sum, value) => sum + value, 0) / 3;
-  const slow = closes.reduce((sum, value) => sum + value, 0) / closes.length;
-  features.push(Math.max(-3, Math.min(3, (fast / slow - 1) * 100 / 1.5)));
-  const rangeHigh = Math.max(...window.map(row => Number(row.h)));
-  const rangeLow = Math.min(...window.map(row => Number(row.l)));
-  const rangeWidth = Math.max(1e-12, rangeHigh - rangeLow);
-  features.push(Math.max(-1, Math.min(1, 2 * (current.c - rangeLow) / rangeWidth - 1)));
-  const rangePct = window.reduce((sum,row) => sum + (Number(row.h)-Number(row.l))/Math.max(Number(row.c),1e-12)*100,0)/window.length;
-  features.push(Math.max(0, Math.min(3, rangePct / 2)));
-  const dayRange = Math.max(1e-12, current.h - current.l);
-  features.push(Math.max(-1, Math.min(1, (current.c-current.o)/dayRange)));
-  features.push(Math.max(0, Math.min(1, (current.h-Math.max(current.o,current.c))/dayRange)));
-  features.push(Math.max(0, Math.min(1, (Math.min(current.o,current.c)-current.l)/dayRange)));
-  const priorVolumes = rows.slice(Math.max(0,endIndex-27),endIndex-7).map(row => Number(row.v)||0).filter(value=>value>0);
-  const recentVolumes = window.map(row=>Number(row.v)||0).filter(value=>value>0);
-  const baselineVolume = priorVolumes.length ? priorVolumes.reduce((a,b)=>a+b,0)/priorVolumes.length : 0;
-  const recentVolume = recentVolumes.length ? recentVolumes.reduce((a,b)=>a+b,0)/recentVolumes.length : 0;
-  features.push(baselineVolume > 0 ? Math.max(-2,Math.min(2,Math.log(Math.max(1e-6,recentVolume/baselineVolume)))) : 0);
-  return features.every(Number.isFinite) ? features : null;
-}
-__name(buildDailyCandlePatternVector, "buildDailyCandlePatternVector");
-__name2(buildDailyCandlePatternVector, "buildDailyCandlePatternVector");
-
-function matchHistoricalDailyCandlePatterns(rawRows, now = Date.now(), side = "LONG") {
-  const direction = String(side || "").toUpperCase() === "SHORT" ? -1 : 1;
-  const rows = (Array.isArray(rawRows) ? rawRows : []).map(row => ({
-    openAt: Number(row.open_ts_ms), closeAt: Number(row.close_ts_ms),
-    o: Number(row.open_price), h: Number(row.high_price), l: Number(row.low_price),
-    c: Number(row.close_price), v: Number(row.volume) || 0
-  })).filter(row => row.openAt > 0 && row.closeAt > 0 && row.closeAt <= now &&
-    [row.o,row.h,row.l,row.c].every(Number.isFinite) && row.o > 0 && row.h >= row.l && row.l > 0 && row.c > 0)
-    .sort((a,b)=>a.openAt-b.openAt);
-  const unavailable = reason => ({ available: false, reason, side: direction > 0 ? "LONG" : "SHORT", matchedSamples: 0, scoreAdjustment: 0, noLookahead: true });
-  if (rows.length < 32) return unavailable("DAILY_PATTERN_HISTORY_INSUFFICIENT");
-  const latestIndex = rows.length - 1;
-  const currentVector = buildDailyCandlePatternVector(rows, latestIndex);
-  if (!currentVector) return unavailable("DAILY_PATTERN_CURRENT_FEATURES_UNAVAILABLE");
-  const training = [];
-  for (let i = 7; i <= rows.length - 8; i++) {
-    const vector = buildDailyCandlePatternVector(rows, i);
-    if (!vector) continue;
-    const horizons = {};
-    let valid = true;
-    for (const h of [1,2,3,5,7]) {
-      const future = rows[i+h];
-      if (!future || !(future.c > 0)) { valid = false; break; }
-      horizons[h + "d"] = (future.c / rows[i].c - 1) * 100;
-    }
-    if (!valid) continue;
-    let squared = 0;
-    for (let k = 0; k < currentVector.length; k++) squared += (currentVector[k] - vector[k]) ** 2;
-    const distance = Math.sqrt(squared / currentVector.length);
-    const similarity = 1 / (1 + distance);
-    training.push({ index: i, similarity, horizons });
-  }
-  training.sort((a,b)=>b.similarity-a.similarity);
-  const selected = [];
-  for (const sample of training) {
-    if (sample.similarity < 0.30) continue;
-    if (selected.some(prior => Math.abs(prior.index - sample.index) < 14)) continue;
-    selected.push(sample);
-    if (selected.length >= 12) break;
-  }
-  if (selected.length < 5) return {
-    ...unavailable("DAILY_PATTERN_ANALOGS_INSUFFICIENT"),
-    available: false, candidateSamples: training.length,
-    matchedSamples: selected.length,
-    averageSimilarity: selected.length ? selected.reduce((sum,x)=>sum+x.similarity,0)/selected.length : 0
-  };
-  const horizonSummary = {};
-  const horizonWeights = { "1d": 0.05, "2d": 0.10, "3d": 0.20, "5d": 0.30, "7d": 0.35 };
-  let totalEdge = 0, hitWeight = 0, totalHorizonWeight = 0;
-  for (const [key,hWeight] of Object.entries(horizonWeights)) {
-    let weightSum = 0, returnSum = 0, wins = 0;
-    for (const sample of selected) {
-      const weight = sample.similarity * sample.similarity;
-      const ret = Number(sample.horizons[key]);
-      weightSum += weight;
-      returnSum += ret * weight;
-      if (direction * ret > 0) wins += weight;
-    }
-    const meanReturnPct = weightSum ? returnSum / weightSum : 0;
-    const hitRatePct = weightSum ? wins / weightSum * 100 : 50;
-    horizonSummary[key] = { meanReturnPct: Number(meanReturnPct.toFixed(4)), directionalHitRatePct: Number(hitRatePct.toFixed(1)), samples: selected.length };
-    totalEdge += hWeight * direction * meanReturnPct;
-    hitWeight += hWeight * hitRatePct;
-    totalHorizonWeight += hWeight;
-  }
-  const averageSimilarity = selected.reduce((sum,x)=>sum+x.similarity,0)/selected.length;
-  const directionalHitRatePct = hitWeight / Math.max(1e-9,totalHorizonWeight);
-  const confidence = Math.min(1,selected.length/8) * averageSimilarity;
-  const support = 0.6 * Math.tanh(totalEdge/1.0) + 0.4 * ((directionalHitRatePct-50)/50);
-  const scoreAdjustment = Math.max(-0.045,Math.min(0.045,support * confidence * 0.045));
-  return {
-    available: true, noLookahead: true, side: direction > 0 ? "LONG" : "SHORT",
-    candidateSamples: training.length, matchedSamples: selected.length,
-    averageSimilarity: Number(averageSimilarity.toFixed(4)),
-    directionalHitRatePct: Number(directionalHitRatePct.toFixed(1)),
-    directionalEdgePct: Number(totalEdge.toFixed(4)),
-    confidence: Number(confidence.toFixed(4)),
-    scoreAdjustment: Number(scoreAdjustment.toFixed(4)),
-    minSeparationDays: 14,
-    horizons: horizonSummary
-  };
-}
-__name(matchHistoricalDailyCandlePatterns, "matchHistoricalDailyCandlePatterns");
-__name2(matchHistoricalDailyCandlePatterns, "matchHistoricalDailyCandlePatterns");
-
 function buildMultiDayTrendContext(dailyCandlesBySymbol, now) {
   const DAY=864e5, horizons=[{key:"1D",days:1,weight:1},{key:"2D",days:2,weight:1.15},{key:"3D",days:3,weight:1.3},{key:"4D",days:4,weight:1.4},{key:"5D",days:5,weight:1.5},{key:"6D",days:6,weight:1.6},{key:"1W",days:7,weight:1.9}], result=new Map();
   for(const [rawSymbol,rawRows] of Object.entries(dailyCandlesBySymbol||{})){
@@ -36133,53 +35575,36 @@ function entryMarketRegimeStrategyDecision(candidate, marketRegime) {
   const side = String(candidate?.side || "").toUpperCase();
   const state = String(marketRegime?.state || "MIXED").toUpperCase();
   const direction = String(marketRegime?.direction || "MIXED").toUpperCase();
-  const localRegime = candidate?.symbolLimitReachRegime || candidate?.limitReachLocalRegime || {};
-  const localRange = String(localRegime.regime || "").toUpperCase() === "RANGE" &&
-    Number(localRegime.observationWindowMinutes) >= 240;
-  const returns = candidate?.multiTimeframeComparison?.returns || {};
-  const finite = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
-  const r15 = finite(returns["15m"]), r1h = finite(returns["1h"]), r4h = finite(returns["4h"]);
-  const localDirectional = side === "LONG"
-    ? r1h !== null && r4h !== null && r1h >= 0.12 && r4h >= 0.22 && (r15 === null || r15 >= -0.25)
-    : side === "SHORT"
-      ? r1h !== null && r4h !== null && r1h <= -0.12 && r4h <= -0.22 && (r15 === null || r15 <= 0.25)
-      : false;
   if (strategy === "LIMIT_REACH_RANGE_REVERSAL") {
-    return { allowed: false, reason: "LIMIT_REACH_SUSPENDED_BY_USER" };
+    const freshEdge = candidate?.edgeRejectionConfirmed === true && candidate?.rangePositionEntryConfirmed === true &&
+      (!candidate?.rejectionValidationStatus || String(candidate.rejectionValidationStatus).toUpperCase() === "CONFIRMED");
+    const localRegime = candidate?.limitReachLocalRegime || {};
+    const localRange = String(localRegime.regime || "").toUpperCase() === "RANGE" &&
+      Number(localRegime.observationWindowMinutes) >= 240;
+    return localRange && freshEdge
+      ? { allowed: true, reason: "PER_SYMBOL_RANGE_AND_FRESH_EDGE_REJECTION_CONFIRMED" }
+      : { allowed: false, reason: !localRange ? "LIMIT_REACH_REQUIRES_PER_SYMBOL_FOUR_HOUR_RANGE" : "LIMIT_REACH_REQUIRES_FRESH_EDGE_REJECTION" };
   }
   if (strategy === "1H_TREND+5M_PULLBACK+RECLAIM") {
     const evidence = candidate?.chartEvidence || {};
-    const hourlyRecovery = side === "LONG"
-      ? finite(evidence.hourlyPriorEma9) !== null && Number(evidence.hourlyEma9) > Number(evidence.hourlyPriorEma9) && Number(evidence.hourlyReturn6hPct) >= 0.75
-      : side === "SHORT"
-        ? finite(evidence.hourlyPriorEma9) !== null && Number(evidence.hourlyEma9) < Number(evidence.hourlyPriorEma9) && Number(evidence.hourlyReturn6hPct) <= -0.75
-        : false;
-    const hourlyAligned = side === "LONG" ? Number(evidence.hourlyEma9) > Number(evidence.hourlyEma21) || hourlyRecovery
-      : side === "SHORT" ? Number(evidence.hourlyEma9) < Number(evidence.hourlyEma21) || hourlyRecovery : false;
+    const hourlyAligned = side === "LONG" ? Number(evidence.hourlyEma9) > Number(evidence.hourlyEma21)
+      : side === "SHORT" ? Number(evidence.hourlyEma9) < Number(evidence.hourlyEma21) : false;
     const reclaimConfirmed = ["PREVIOUS_CANDLE_BREAK", "EMA9_RECOVERY"].includes(String(evidence.reclaimType || "").toUpperCase());
-    const globalAligned = (state === "BULLISH" || state === "BEARISH") && side === direction;
-    const perSymbolRegimeConfirmed = localRange || localDirectional;
-    const allowed = hourlyAligned && reclaimConfirmed && (globalAligned || perSymbolRegimeConfirmed || state === "STABLE");
-    return allowed
-      ? { allowed: true, reason: localRange ? "PER_SYMBOL_STABLE_RANGE_QUALIFIED_1H_5M_RECLAIM" :
-          localDirectional ? "PER_SYMBOL_DIRECTION_QUALIFIED_1H_5M_RECLAIM" :
-            state === "STABLE" ? "STABLE_REGIME_QUALIFIED_1H_5M_RECLAIM" : "GLOBAL_DIRECTION_ALIGNED_1H_5M_RECLAIM" }
-      : { allowed: false, reason: !hourlyAligned ? "HOURLY_ENTRY_1H_BIAS_NOT_CONFIRMED" :
-          !reclaimConfirmed ? "HOURLY_ENTRY_5M_RECLAIM_NOT_CONFIRMED" :
-            "HOURLY_ENTRY_REQUIRES_PER_SYMBOL_OR_GLOBAL_DIRECTION_CONFIRMATION" };
+    const aligned = state === "BULLISH" || state === "BEARISH" ? side === direction : state === "STABLE";
+    return aligned && hourlyAligned && reclaimConfirmed
+      ? { allowed: true, reason: state === "STABLE" ? "STABLE_REGIME_QUALIFIED_1H_5M_RECLAIM" : "DIRECTIONAL_REGIME_ALIGNED_1H_5M_RECLAIM" }
+      : { allowed: false, reason: state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" : !aligned ? "HOURLY_ENTRY_SIDE_NOT_ALIGNED_WITH_MARKET_REGIME" : !hourlyAligned ? "HOURLY_ENTRY_1H_BIAS_NOT_CONFIRMED" : "HOURLY_ENTRY_5M_RECLAIM_NOT_CONFIRMED" };
   }
   if (strategy === "MULTIDAY_TREND_FOLLOWING") {
     const daily = candidate?.multiDayTrend || candidate?.chartEvidence?.multiDayTrend || null;
-    const dailyAligned = daily && Number(daily.availableHorizons) >= 5 &&
-      Number(daily.strength) >= 0.3 && String(daily.direction || "").toUpperCase() === side;
-    const globalAligned = marketRegime?.multidayEligible === true &&
-      ["BULLISH", "BEARISH"].includes(state) && side === direction;
-    const localPumpDumpConfirmed = !localRange && dailyAligned && localDirectional;
-    return dailyAligned && !localRange && (globalAligned || localPumpDumpConfirmed)
-      ? { allowed: true, reason: localPumpDumpConfirmed ? "PER_SYMBOL_MULTIDAY_TREND_AND_1H_4H_CONFIRMATION" : "GLOBAL_AND_SYMBOL_MULTIDAY_CONTEXT_ALIGNED" }
-      : { allowed: false, reason: localRange ? "MULTIDAY_DISABLED_IN_PER_SYMBOL_STABLE_RANGE" :
-          !dailyAligned ? "MULTIDAY_SYMBOL_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" :
-            "MULTIDAY_REQUIRES_SYMBOL_1H_4H_DIRECTION_CONFIRMATION" };
+    return marketRegime?.multidayEligible === true && ["BULLISH", "BEARISH"].includes(state) &&
+      side === direction && daily && Number(daily.availableHorizons) >= 5 &&
+      Number(daily.strength) >= 0.3 && String(daily.direction || "").toUpperCase() === side
+      ? { allowed: true, reason: "DIRECTIONAL_REGIME_AND_GLOBAL_MULTIDAY_CONTEXT_ALIGNED" }
+      : { allowed: false, reason: state === "STABLE" ? "MULTIDAY_DISABLED_IN_STABLE_REGIME" :
+        state === "MIXED" ? "ENTRY_MARKET_REGIME_UNCONFIRMED" :
+          marketRegime?.multidayEligible !== true ? "MULTIDAY_GLOBAL_DAILY_CONSENSUS_NOT_CONFIRMED" :
+            side !== direction ? "MULTIDAY_SIDE_NOT_ALIGNED_WITH_CONFIRMED_DIRECTION" : "MULTIDAY_DAILY_CONTEXT_NOT_ALIGNED_OR_INSUFFICIENT" };
   }
   return { allowed: true, reason: "EXISTING_SHADOW_ACTIONABILITY_FILTER" };
 }
@@ -36203,21 +35628,17 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   const return15mPct=Number(returns["15m"]),return1hPct=Number(returns["1h"]),return4hPct=Number(returns["4h"]);
   const hourlyUp=hFast>hSlow&&hFast>hPrior&&hLast>hFast;
   const hourlyDown=hFast<hSlow&&hFast<hPrior&&hLast<hFast;
-  // Permit an early 1H recovery/failure before EMA9/EMA21 cross, but only when
-  // EMA9 is already turning, price has reclaimed/lost EMA9, and 15m/1h/4h returns agree.
-  const upwardTransition=!hourlyUp&&hFast>hPrior&&hLast>hFast&&Number.isFinite(return1hPct)&&return1hPct>=0.10&&Number.isFinite(return4hPct)&&return4hPct>=0.15&&Number.isFinite(return15mPct)&&return15mPct>=-0.08;
-  const downwardTransition=!hourlyDown&&hFast<hPrior&&hLast<hFast&&Number.isFinite(return1hPct)&&return1hPct<=-0.10&&Number.isFinite(return4hPct)&&return4hPct<=-0.15&&Number.isFinite(return15mPct)&&return15mPct<=0.08;
+  const upwardTransition=hourlyUp&&Number.isFinite(return1hPct)&&return1hPct>=0.10&&Number.isFinite(return4hPct)&&return4hPct>=0.15&&Number.isFinite(return15mPct)&&return15mPct>=-0.08;
+  const downwardTransition=hourlyDown&&Number.isFinite(return1hPct)&&return1hPct<=-0.10&&Number.isFinite(return4hPct)&&return4hPct<=-0.15&&Number.isFinite(return15mPct)&&return15mPct<=0.08;
   const macroDirection=["LONG","SHORT"].includes(macroTrend.direction)?macroTrend.direction:"MIXED";
   let side=macroDirection,trendTransitionConfirmed=false;
   if(upwardTransition&&(macroDirection!=="LONG"||macroTrend.strength<0.3)){side="LONG";trendTransitionConfirmed=true;}
   else if(downwardTransition&&(macroDirection!=="SHORT"||macroTrend.strength<0.3)){side="SHORT";trendTransitionConfirmed=true;}
   if(side==="MIXED")return reject("MULTIDAY_DIRECTION_NOT_ESTABLISHED",{macroDirection,score:macroTrend.score,upwardTransition,downwardTransition,return15mPct,return1hPct,return4hPct});
-  if(side==="LONG"&&upwardTransition&&!hourlyUp||side==="SHORT"&&downwardTransition&&!hourlyDown)trendTransitionConfirmed=true;
-  const hourlyAligned=side==="LONG"?(hourlyUp||upwardTransition):(hourlyDown||downwardTransition);
+  const hourlyAligned=side==="LONG"?hourlyUp:hourlyDown;
   if(!hourlyAligned)return reject("MULTIDAY_1H_STRUCTURE_NOT_ALIGNED",{side,macroDirection,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,return15mPct,return1hPct,return4hPct,upwardTransition,downwardTransition});
-  // Keep range position as diagnostic context; the validated pullback/reclaim or
-  // volume-confirmed breakout below is the actual entry-location gate.
   const entryLocation = assessDirectionalEntryLocation(rows, side, 48);
+  if (!entryLocation.allowed) return reject(entryLocation.reason, { ...entryLocation, side, currentPrice: last.c });
   const closes=rows.map(x=>x.c),fast5=ema(closes.slice(-80),9),slow5=ema(closes.slice(-80),21);
   const tr=rows.slice(-15).map((bar,i)=>{const prior=rows[Math.max(0,rows.length-15+i-1)].c;return Math.max(bar.h-bar.l,Math.abs(bar.h-prior),Math.abs(bar.l-prior));});
   const atr=tr.reduce((x,y)=>x+y,0)/tr.length;
@@ -36230,18 +35651,12 @@ function analyzeMultiDayTrendPullback(symbol, fiveMinuteRows, now, macroTrend, d
   const swingBreakout=side==="LONG"?fast5>slow5&&last.c>fast5&&last.c>rangeHigh+atr*0.03&&last.c>last.o&&bodyAtr>=0.04&&closeLocation>=0.58&&volumeRatio!==null&&volumeRatio>=0.75:fast5<slow5&&last.c<fast5&&last.c<rangeLow-atr*0.03&&last.c<last.o&&bodyAtr>=0.04&&closeLocation<=0.42&&volumeRatio!==null&&volumeRatio>=0.75;
   if(!pullbackReclaim&&!swingBreakout)return reject("MULTIDAY_5M_ENTRY_TRIGGER_NOT_CONFIRMED",{side,macroDirection,trendTransitionConfirmed,ema9:fast5,ema21:slow5,atr,rangeHigh,rangeLow,lastClose:last.c,previousClose:previous.c,bodyAtr,closeLocation,volumeRatio,pullbackTouched:touched,pullbackReclaim,swingBreakout});
   const hourSwings=hourly.slice(-7),hourlyPivot=side==="LONG"?Math.min(...hourSwings.map(x=>x.l)):Math.max(...hourSwings.map(x=>x.h)),fiveMinutePivot=side==="LONG"?Math.min(...recent.map(x=>x.l),last.l):Math.max(...recent.map(x=>x.h),last.h);
-  const dailyHorizonEntries=Object.entries(macroTrend.horizons||{}).filter(([,level])=>Number(level?.swingHigh)>0&&Number(level?.swingLow)>0);
-  const dailyPivotEntry=side==="LONG"
-    ? dailyHorizonEntries.filter(([,level])=>Number(level.swingLow)<last.c).sort((a,b)=>Number(b[1].swingLow)-Number(a[1].swingLow))[0]
-    : dailyHorizonEntries.filter(([,level])=>Number(level.swingHigh)>last.c).sort((a,b)=>Number(a[1].swingHigh)-Number(b[1].swingHigh))[0];
-  if(!dailyPivotEntry)return reject("MULTIDAY_DAILY_STRUCTURAL_PIVOT_UNAVAILABLE",{side,currentPrice:last.c,horizons:Object.keys(macroTrend.horizons||{})});
-  const dailyPivotHorizon=dailyPivotEntry[0],dailySwingPivot=Number(side==="LONG"?dailyPivotEntry[1].swingLow:dailyPivotEntry[1].swingHigh);
-  const pivot=side==="LONG"?Math.min(hourlyPivot,fiveMinutePivot,dailySwingPivot):Math.max(hourlyPivot,fiveMinutePivot,dailySwingPivot);
-  const rawStop=side==="LONG"?(last.c-pivot)/last.c*100:(pivot-last.c)/last.c*100,stopPct=Math.max(0.35,rawStop+0.07),maximumStopPct=1.5;
-  if(!(stopPct<=maximumStopPct))return reject("MULTIDAY_STOP_DISTANCE_TOO_WIDE",{stopPct,rawStopPct:rawStop,maximumPct:maximumStopPct,stopSource:"DAILY_SWING_PLUS_1H_AND_5M_PIVOT",dailyPivotHorizon,dailySwingPivot});
-  const targetPct=Math.max(1.0,stopPct*2.5),confidence=Math.min(0.91,0.76+Math.min(0.08,Math.abs(Number(macroTrend.score)||0)*0.08)+(volumeRatio!==null&&volumeRatio>=0.8?0.025:0)+(trendTransitionConfirmed?0.02:0));
+  const pivot=side==="LONG"?Math.min(hourlyPivot,fiveMinutePivot):Math.max(hourlyPivot,fiveMinutePivot);
+  const rawStop=side==="LONG"?(last.c-pivot)/last.c*100:(pivot-last.c)/last.c*100,stopPct=Math.max(0.22,rawStop+0.07);
+  if(!(stopPct<=0.85))return reject("MULTIDAY_STOP_DISTANCE_TOO_WIDE",{stopPct,rawStopPct:rawStop,maximumPct:0.85,stopSource:"1H_SWING_AND_5M_PIVOT"});
+  const targetPct=Math.max(0.8,stopPct*2.5),confidence=Math.min(0.91,0.76+Math.min(0.08,Math.abs(Number(macroTrend.score)||0)*0.08)+(volumeRatio!==null&&volumeRatio>=0.8?0.025:0)+(trendTransitionConfirmed?0.02:0));
   const horizonLevels=Object.fromEntries(Object.entries(macroTrend.horizons||{}).map(([key,value])=>[key,{direction:value.direction,swingHigh:value.swingHigh??null,swingLow:value.swingLow??null,close:value.close??null}]));
-  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,strategy:"MULTIDAY_TREND_FOLLOWING",mode:"TREND_HOLD",holdMinutes:10080,sourceStrategy:"DAILY_REGIME_1H_STRUCTURE_5M_PULLBACK_OR_SWING_BREAKOUT",trendTransitionConfirmed,chartEvidence:{timeframes:["1D","2D","3D","4D","5D","6D","1W","4H","1H","15M","5M"],multiDayTrend:macroTrend,macroDirection,trendTransitionConfirmed,return15mPct,return1hPct,return4hPct,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,ema9m5:fast5,ema21m5:slow5,atr5m:atr,pullbackTouched:touched,reclaimConfirmed:pullbackReclaim,swingBreakoutConfirmed:swingBreakout,entryTrigger:pullbackReclaim?"PULLBACK_RECLAIM":"SWING_BREAKOUT",relativeVolume:volumeRatio,bodyAtr,closeLocation,rangeHigh,rangeLow,entryRangePosition:entryLocation.position,entryRangeHigh:entryLocation.rangeHigh,entryRangeLow:entryLocation.rangeLow,entryRangeLookbackBars:entryLocation.lookbackBars,horizonLevels,stopSource:"DAILY_SWING_PLUS_1H_AND_5M_PIVOT",dailyPivotHorizon,dailySwingPivot,stopPct,targetPct},reason:trendTransitionConfirmed?"A fresh hourly trend transition is confirmed by aligned 15m, 1h and 4h movement; a completed five-minute pullback/reclaim or volume-confirmed swing breakout provides entry timing, and the invalidation stop is placed beyond the nearest daily swing plus hourly/five-minute structure.":"Multi-day directional regime has aligned hourly structure and a confirmed five-minute pullback/reclaim or volume-confirmed swing breakout. The stop sits beyond the nearest daily swing and hourly/five-minute structure; short-term noise does not invalidate the position."};
+  return {symbol,side,entry:last.c,stopPct,targetPct,confidence,strategy:"MULTIDAY_TREND_FOLLOWING",mode:"TREND_HOLD",holdMinutes:10080,sourceStrategy:"DAILY_REGIME_1H_STRUCTURE_5M_PULLBACK_OR_SWING_BREAKOUT",trendTransitionConfirmed,chartEvidence:{timeframes:["1D","2D","3D","4D","5D","6D","1W","4H","1H","15M","5M"],multiDayTrend:macroTrend,macroDirection,trendTransitionConfirmed,return15mPct,return1hPct,return4hPct,hourlyEma9:hFast,hourlyEma21:hSlow,hourlyPriorEma9:hPrior,hourlyClose:hLast,ema9m5:fast5,ema21m5:slow5,atr5m:atr,pullbackTouched:touched,reclaimConfirmed:pullbackReclaim,swingBreakoutConfirmed:swingBreakout,entryTrigger:pullbackReclaim?"PULLBACK_RECLAIM":"SWING_BREAKOUT",relativeVolume:volumeRatio,bodyAtr,closeLocation,rangeHigh,rangeLow,entryRangePosition:entryLocation.position,entryRangeHigh:entryLocation.rangeHigh,entryRangeLow:entryLocation.rangeLow,entryRangeLookbackBars:entryLocation.lookbackBars,horizonLevels,stopSource:"1H_SWING_AND_5M_PIVOT",stopPct,targetPct},reason:trendTransitionConfirmed?"A fresh hourly trend transition is confirmed by aligned 15m, 1h and 4h movement; a completed five-minute pullback/reclaim or volume-confirmed swing breakout provides entry timing, while daily/weekly structure remains contextual.":"Multi-day directional regime has aligned hourly structure and a confirmed five-minute pullback/reclaim or volume-confirmed swing breakout. Daily/weekly levels remain context; short-term noise does not invalidate the position."};
 }
 
 async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveEvidence, paperStorage, coreScalpCandles = {}, coreTrendCandles = {}, dailyTrendCandles = {}) {
@@ -36296,7 +35711,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }
   const eventIntel = await runMarketEventIntelligence(env, hist, symbols, now);
   const coreScalpData = /* @__PURE__ */ new Map();
-  const coreScalpSymbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"].filter((symbol) => symbols.includes(symbol));
+  const coreScalpSymbols = ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"].filter((symbol) => symbols.includes(symbol));
   const trendEntrySymbols = [...trendEntryMarketSet];
   const coreCandleResults = trendEntrySymbols.map((symbol) => {
     const one = Array.isArray(coreScalpCandles?.[symbol]) ? coreScalpCandles[symbol].slice(-240) : [];
@@ -36465,7 +35880,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     scanDiagnostics.push({
       symbol: "*",
       strategy: "LIMIT_REACH_RANGE_REVERSAL",
-      reason: "LIMIT_REACH_GLOBAL_VOLATILITY_ADVISORY_ONLY",
+      reason: "LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY",
       volatilityReason: limitReachVolatilityMode.reason,
       sampleCount: limitReachVolatilityMode.sampleCount,
       expandedPct: limitReachVolatilityMode.expandedPct,
@@ -36483,108 +35898,121 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const marketBreadthSummary = { ...marketBreadth };
   marketBreadthSummary.multiTimeframeComparison=multiTimeframeComparison.summary;
   delete marketBreadthSummary.bySymbol;
-  const prioritySymbolOrder = ["ETH", "BTC", "SOL", "MON"];
-  const prioritySymbols = prioritySymbolOrder.filter((symbol) => symbols.includes(symbol));
-  const secondarySymbols = symbols.filter((symbol) => !prioritySymbolOrder.includes(symbol));
-  const symbolRotationOffset = secondarySymbols.length ? Math.floor(now / (5 * 6e4)) % secondarySymbols.length : 0;
-  const rotatedSecondarySymbols = secondarySymbols.slice(symbolRotationOffset).concat(secondarySymbols.slice(0, symbolRotationOffset));
-  const rotatedSymbols = prioritySymbols.concat(rotatedSecondarySymbols);
+  const symbolRotationOffset = symbols.length ? Math.floor(now / (5 * 6e4)) % symbols.length : 0;
+  const rotatedSymbols = symbols.slice(symbolRotationOffset).concat(symbols.slice(0, symbolRotationOffset));
   const symbolReviewRank = new Map(rotatedSymbols.map((symbol, index2) => [symbol, index2]));
   for (const sym of rotatedSymbols) {
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[sym]);
-    const requiredPaperMargin = liveMode
-      ? minimumMarginForMarketLeverage(marketMaxLeverage, monUsdPrice2)
-      : MON_PAPER_MARGIN_PER_TRADE_MON;
-    if (!(marketMaxLeverage >= (liveMode ? 50 : 25))) {
-      scanDiagnostics.push({ symbol: sym, reason: liveMode
-        ? "LIVE_MARKET_BELOW_50X_ENTRY_FLOOR"
-        : "PAPER_MARKET_TIER_UNSUPPORTED", marketMaxLeverage: Number.isFinite(marketMaxLeverage) ? marketMaxLeverage : null });
-    }
-    if (!(paperCash + 1e-9 >= requiredPaperMargin)) {
-      scanDiagnostics.push({ symbol: sym, reason: "PAPER_INSUFFICIENT_FREE_MARGIN", requiredPaperMargin, availablePaperMargin: paperCash });
-    }
+    const requiredPaperMargin = minimumMarginForMarketLeverage(marketMaxLeverage, monUsdPrice2);
+    if (sym === "MON") scanDiagnostics.push({ symbol: sym, reason: "WATCHLIST_ONLY_MAX_25X_BELOW_50X_ENTRY_FLOOR", limitReachScanOnly: true });
+    else if (requiredPaperMargin === null) scanDiagnostics.push({ symbol: sym, reason: Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) > 0 && Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) < 50 ? "WATCHLIST_ONLY_MAX_" + Number(LEVERUP_MARKET_MAX_LEVERAGE[sym] || 0) + "X_BELOW_50X_ENTRY_FLOOR" : "PAPER_MARKET_TIER_UNSUPPORTED" });
+    if (paperCash + 1e-9 < requiredPaperMargin) scanDiagnostics.push({ symbol: sym, reason: "PAPER_INSUFFICIENT_FREE_MARGIN", requiredPaperMargin, availablePaperMargin: paperCash });
     if (openPaperSymbols.has(sym)) scanDiagnostics.push({ symbol: sym, reason: "PAPER_POSITION_ALREADY_OPEN" });
+    const marketRows = hist.get(sym) || [];
     const beforeCount = candidates.length;
+    const baseSignals = [analyse(sym, marketRows, now, scanDiagnostics)];
     const confidenceFloor = setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95);
     const isTrendEligible = trendEntryMarketSet.has(sym);
-    const candles = coreScalpData.get(sym);
-    // Keep per-symbol regime classification for the long-term admission gate;
-    // this is context only and does not run the Limit Reach entry strategy.
-    let symbolLimitReachRegime = null;
-    if (candles) symbolLimitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now, scanDiagnostics);
-    if (!isTrendEligible) {
-      scanDiagnostics.push({ symbol: sym, reason: "LONG_TERM_STRATEGY_UNIVERSE_EXCLUDED" });
-    } else if (!candles || !Array.isArray(candles.five) || candles.five.length < 240) {
-      scanDiagnostics.push({ symbol: sym, strategy: "MULTIDAY_TREND_FOLLOWING", reason: "LONG_TERM_5M_HISTORY_INSUFFICIENT",
-        fiveMinuteBars: Array.isArray(candles?.five) ? candles.five.length : 0, minimumBars: 240 });
-    } else {
-      if (candles.five.length < 264) {
-        scanDiagnostics.push({ symbol: sym, strategy: "1H_TREND+5M_PULLBACK+RECLAIM", reason: "HOURLY_PULLBACK_INSUFFICIENT_5M_HISTORY",
-          fiveMinuteBars: candles.five.length, minimumBars: 264 });
-      } else {
-        const hourlyPullback = analyzeHourlyTrendPullback(sym, candles.five, now, scanDiagnostics);
-        if (hourlyPullback && hourlyPullback.confidence >= confidenceFloor) candidates.push(hourlyPullback);
-        else if (hourlyPullback) scanDiagnostics.push({ symbol: sym, strategy: hourlyPullback.strategy,
-          side: hourlyPullback.side, reason: "LONG_TERM_CONFIDENCE_BELOW_FLOOR", confidence: hourlyPullback.confidence, confidenceFloor });
-      }
-      const multiDayPullback = analyzeMultiDayTrendPullback(
-        sym, candles.five, now, multiDayTrendBySymbol.get(sym), scanDiagnostics,
-        multiTimeframeComparison.bySymbol?.[sym] || null
-      );
-      if (multiDayPullback && multiDayPullback.confidence >= confidenceFloor) candidates.push(multiDayPullback);
-      else if (multiDayPullback) scanDiagnostics.push({ symbol: sym, strategy: multiDayPullback.strategy,
-        side: multiDayPullback.side, reason: "LONG_TERM_CONFIDENCE_BELOW_FLOOR", confidence: multiDayPullback.confidence, confidenceFloor });
+    for (const baseSignal of baseSignals) {
+      if (baseSignal) candidates.push(baseSignal);
     }
-    const multiHourSourceRows = limitReachHistoricalCandles.get(sym) || candles?.five || [];
-    const multiHourTrendContext = multiHourSourceRows.length ? buildMultiHourTrendContext(multiHourSourceRows, now) : null;
-    const dailyCandleRows = Array.isArray(dailyTrendCandles?.[sym]) ? dailyTrendCandles[sym] : [];
-    for (let candidateIndex = beforeCount; candidateIndex < candidates.length; candidateIndex++) {
-      const symbolCandidate = candidates[candidateIndex];
-      const symbolComparison = multiTimeframeComparison.bySymbol?.[sym] || null;
-      if (symbolComparison) symbolCandidate.multiTimeframeComparison = symbolComparison;
-      if (symbolLimitReachRegime) symbolCandidate.symbolLimitReachRegime = symbolLimitReachRegime;
-      const symbolDailyTrend = multiDayTrendBySymbol.get(sym) || null;
-      if (symbolDailyTrend && !symbolCandidate.multiDayTrend) symbolCandidate.multiDayTrend = symbolDailyTrend;
-      if (multiHourTrendContext) {
-        const side = String(symbolCandidate.side || "").toUpperCase();
-        const usableFrames = Object.entries(multiHourTrendContext.byHorizon || {}).filter(([, frame]) =>
-          frame && (frame.direction === "LONG" || frame.direction === "SHORT"));
-        const alignedFrames = usableFrames.filter(([, frame]) => frame.direction === side).length;
-        const confluencePct = usableFrames.length ? alignedFrames / usableFrames.length * 100 : null;
-        const confluenceAdjustment = confluencePct === null ? 0 : Math.max(-0.02, Math.min(0.02, (confluencePct / 100 - 0.5) * 0.04));
-        const pattern = matchHistoricalDailyCandlePatterns(dailyCandleRows, now, side);
-        const patternAdjustment = pattern?.available === true ? Number(pattern.scoreAdjustment) || 0 : 0;
-        symbolCandidate.multiHourTrend = multiHourTrendContext;
-        symbolCandidate.multiHourConfluence = {
-          alignedFrames, directionalFrames: usableFrames.length,
-          confluencePct: confluencePct === null ? null : Number(confluencePct.toFixed(1)),
-          qualityAdjustment: Number(confluenceAdjustment.toFixed(4))
-        };
-        symbolCandidate.dailyPatternRecognition = pattern;
-        symbolCandidate.patternRecognitionAdjustment = Number(patternAdjustment.toFixed(4));
-        if (!symbolCandidate.chartEvidence || typeof symbolCandidate.chartEvidence !== "object") symbolCandidate.chartEvidence = {};
-        symbolCandidate.chartEvidence.multiHourTrend = multiHourTrendContext;
-        symbolCandidate.chartEvidence.multiHourConfluence = symbolCandidate.multiHourConfluence;
-        symbolCandidate.chartEvidence.dailyPatternRecognition = pattern;
-        if (pattern?.available) {
-          scanDiagnostics.push({
-            symbol: sym, strategy: symbolCandidate.strategy, side,
-            reason: "HISTORICAL_DAILY_PATTERN_ANALOGS_MATCHED",
-            matchedSamples: pattern.matchedSamples, directionalHitRatePct: pattern.directionalHitRatePct,
-            averageSimilarity: pattern.averageSimilarity, patternScoreAdjustment: patternAdjustment,
-            horizonReturns: pattern.horizons
+    if (isTrendEligible) {
+      const candles = coreScalpData.get(sym);
+      for (const impulseSide of ["LONG", "SHORT"]) {
+        const impulse = analyzeMarketBreadthImpulse(sym, candles?.one || [], candles?.five || [], now, impulseSide, marketBreadth, scanDiagnostics);
+      if(impulseSide==="LONG"){const continuation=analyzeMultiTimeframeMomentumContinuation(sym,candles?.one||[],candles?.five||[],now,multiTimeframeComparison,scanDiagnostics);if(continuation&&continuation.confidence>=confidenceFloor)candidates.push(continuation);}
+        if (impulse && impulse.confidence >= confidenceFloor) candidates.push(impulse);
+      }
+      if (!candles || candles.one.length < 25 || candles.five.length < 40) {
+        scanDiagnostics.push({ symbol: sym, strategy: "TREND_PULLBACK_ENTRY", reason: "INSUFFICIENT_CLOSED_CANDLE_HISTORY" });
+      } else {
+        const scalpCandidateStart = candidates.length;
+        for (const side of ["LONG", "SHORT"]) {
+          const scalp = analyzeTrendPullbackEntry(sym, candles.one, candles.five, now, side, scanDiagnostics);
+          if (scalp && scalp.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) candidates.push(scalp);
+        }
+        if (candidates.length === scalpCandidateStart && !scanDiagnostics.some((item) => item.symbol === sym && item.strategy === "TREND_PULLBACK_ENTRY")) scanDiagnostics.push({ symbol: sym, strategy: "TREND_PULLBACK_ENTRY", reason: "PULLBACK_RECLAIM_VOLUME_OR_FRESHNESS_GATE" });
+      }
+      if (!candles || candles.five.length < 40) {
+        scanDiagnostics.push({ symbol: sym, strategy: "TREND_BREAKOUT_RETEST", reason: "INSUFFICIENT_CLOSED_5M_HISTORY" });
+      } else {
+        if (limitReachHistorySymbols.includes(sym)) {
+          const limitReachRegime = classifyLimitReachEntryRegime(candles.one || [], candles.five || [], now);
+          const limitReach = limitReachVolatilityMode.active || limitReachRegime.regime !== "RANGE"
+            ? null
+            : analyzeLimitReach(sym, limitReachHistoricalCandles.get(sym) || candles.five, now, scanDiagnostics, candles.one, prices[sym], lastTickAt);
+          if (limitReachVolatilityMode.active) scanDiagnostics.push({
+            symbol: sym,
+            strategy: "LIMIT_REACH_RANGE_REVERSAL",
+            reason: "LIMIT_REACH_SUSPENDED_MARKET_VOLATILITY",
+            medianAtrExpansionRatio: limitReachVolatilityMode.medianAtrExpansionRatio
           });
+          else if (limitReachRegime.regime !== "RANGE") scanDiagnostics.push({
+            symbol: sym,
+            strategy: "LIMIT_REACH_RANGE_REVERSAL",
+            reason: "LIMIT_REACH_SUSPENDED_NON_RANGE_REGIME",
+            marketRegime: limitReachRegime.regime,
+            regimeReason: limitReachRegime.reason,
+            timeframe: limitReachRegime.timeframe || null,
+            efficiency: limitReachRegime.efficiency ?? null,
+            emaGapPct: limitReachRegime.emaGapPct ?? null,
+            return15mPct: limitReachRegime.r15 ?? null,
+            return60mPct: limitReachRegime.r60 ?? null,
+            highTouches: limitReachRegime.highTouches ?? 0,
+            lowTouches: limitReachRegime.lowTouches ?? 0
+          });
+          if (limitReach) {
+            limitReach.limitReachBuildId = limitReachBuildId;
+            limitReach.limitReachUniverseVariant = limitReachCoreSymbols.has(sym) ? "CORE_9" : "EXPANDED_10";
+            limitReach.limitReachLocalRegime = limitReachRegime;
+          }
+          if (limitReach) {
+  if (limitReachCoreSymbols.has(sym) || !liveMode) {
+    candidates.push(limitReach);
+  } else {
+    scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", side: limitReach.side, reason: "EXPANDED_10_SHADOW_ONLY" });
+  }
+}
         } else {
-          scanDiagnostics.push({
-            symbol: sym, strategy: symbolCandidate.strategy, side,
-            reason: pattern?.reason || "DAILY_PATTERN_ANALOGS_UNAVAILABLE",
-            matchedSamples: pattern?.matchedSamples || 0,
-            candidateSamples: pattern?.candidateSamples || 0
-          });
+          scanDiagnostics.push({ symbol: sym, strategy: "LIMIT_REACH_RANGE_REVERSAL", reason: "LIMIT_REACH_SYMBOL_NOT_ALLOWLISTED" });
+        }
+        const continuationDiagnosticStart = scanDiagnostics.length;
+        const continuation = analyzeCoreTrendContinuation(sym, candles.five, now, scanDiagnostics);
+        if (continuation && continuation.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) candidates.push(continuation);
+        else if (scanDiagnostics.length === continuationDiagnosticStart) scanDiagnostics.push({ symbol: sym, strategy: "TREND_BREAKOUT_RETEST", reason: "CONTINUATION_REJECTED_WITHOUT_DETAIL" });
+        const hourlyDiagnosticStart = scanDiagnostics.length;
+        const hourlyPullback = analyzeHourlyTrendPullback(sym, candles.five, now, scanDiagnostics);
+        if (hourlyPullback) candidates.push(hourlyPullback);
+        else if (scanDiagnostics.length === hourlyDiagnosticStart) scanDiagnostics.push({ symbol: sym, strategy: "HOURLY_TREND_PULLBACK", reason: "HOURLY_PULLBACK_REJECTED_WITHOUT_DETAIL" });
+        const multiDayPullback = analyzeMultiDayTrendPullback(sym, candles.five, now, multiDayTrendBySymbol.get(sym), scanDiagnostics, multiTimeframeComparison.bySymbol?.[sym] || null);
+        if (multiDayPullback) candidates.push(multiDayPullback);
+        const expansion = analyzeRangeExpansionContinuation(sym, candles.five, now, scanDiagnostics);
+        if (expansion && expansion.confidence >= setting(env.ADVISORY_MIN_CONFIDENCE, 0.72, 0.5, 0.95)) {
+          confirmedExpansionBySymbol.set(sym, expansion);
+          const breakoutAtMs = Number(expansion.chartEvidence?.breakoutAtMs || 0);
+          const consumedKey = "ciel:range-expansion:last-breakout:" + sym;
+          const consumedAtMs = Number(await env.CIEL_STATE.get(consumedKey).catch(() => 0));
+          if (breakoutAtMs > 0 && consumedAtMs === breakoutAtMs) {
+            scanDiagnostics.push({ symbol: sym, strategy: expansion.strategy, side: expansion.side, reason: "EXPANSION_BREAKOUT_ALREADY_TRADED", breakoutAtMs });
+          } else {
+            expansionEntryEligibleSymbols.add(sym);
+            candidates.push(expansion);
+          }
         }
       }
     }
-    if (candidates.length === beforeCount) scanDiagnostics.push({ symbol: sym, reason: "NO_QUALIFIED_LONG_TERM_CANDIDATE" });
+    if (sym === "MON" && limitReachHistorySymbols.includes(sym) && !limitReachVolatilityMode.active) {
+      const monData = coreScalpData.get(sym) || {};
+      const monHistory = limitReachHistoricalCandles.get(sym) || monData.five || [];
+      const monLimitReach = analyzeLimitReach(sym, monHistory, now, scanDiagnostics, monData.one || [], prices[sym], lastTickAt);
+      if (monLimitReach) {
+        monLimitReach.limitReachBuildId = limitReachBuildId;
+        monLimitReach.limitReachUniverseVariant = "EXPANDED_10";
+        scanDiagnostics.push({ symbol: "MON", strategy: "LIMIT_REACH_RANGE_REVERSAL", side: monLimitReach.side,
+          reason: "EXPANDED_10_SHADOW_ONLY", shadowOnly: true });
+      }
+    }
+    if (candidates.length === beforeCount) scanDiagnostics.push({ symbol: sym, reason: "NO_QUALIFIED_CANDIDATE" });
   }
   const reviewQueueKey = "ciel:advisor:review-queue:v1";
   const storedReviewQueue = await env.CIEL_STATE.get(reviewQueueKey, "json").catch(() => null);
@@ -36685,9 +36113,9 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   const selectedRiskCandidates = [];
   const sizeForCandidate = /* @__PURE__ */ __name2((candidate) => {
     const maxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
-    const leverage = liveMode ? PAPER_LEVERAGE : Math.min(MON_PAPER_LEVERAGE, maxLeverage);
-    const minimumMargin = liveMode ? minimumMarginForMarketLeverage(maxLeverage, prices.MON) : MON_PAPER_MARGIN_PER_TRADE_MON;
-    const limits = paperMarginLimits(minimumMargin, paperCash, paperStartingBalance, leverage, Number(candidate.stopPct), openPaperRiskMon, candidate.strategy);
+    const leverage = liveMode ? PAPER_LEVERAGE : USDC_PAPER_LEVERAGE;
+    const minimumMargin = liveMode ? minimumMarginForMarketLeverage(maxLeverage, prices.MON) : USDC_PAPER_COLLATERAL;
+    const limits = liveMode ? paperMarginLimits(minimumMargin, paperCash, paperStartingBalance, leverage, Number(candidate.stopPct), openPaperRiskMon, candidate.strategy) : paperMarginLimits(minimumMargin, usdcPaperCash, usdcPaperStartingBalance, leverage, Number(candidate.stopPct), usdcOpenPaperRisk, candidate.strategy);
     const requiredStopRiskMon = Number.isFinite(minimumMargin) && Number.isFinite(leverage) && Number.isFinite(Number(candidate.stopPct)) ? minimumMargin * leverage * Number(candidate.stopPct) / 100 : null;
     return { limits, leverage, minimumMargin, requiredStopRiskMon };
   }, "sizeForCandidate");
@@ -36752,18 +36180,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
       candidate.directionalEvidenceAdjustment = candidateDirectionalEvidenceAdjustment(candidate, selectionMarket, selectionForecast);
       candidate.marketRegimePriority = candidateMarketRegimePriority(candidate, selectionMarket.marketBreadth, selectionMarket.marketBreadth.multiTimeframeComparison, now);
-      const multiHourQualityAdjustment = Number(candidate.multiHourConfluence?.qualityAdjustment) || 0;
-      const historicalPatternAdjustment = candidate.dailyPatternRecognition?.available === true
-        ? Number(candidate.dailyPatternRecognition.scoreAdjustment) || 0 : 0;
-      candidate.adaptiveScore = Number((
-        Number(candidate.confidence) * candidate.adaptiveMultiplier +
-        candidate.strategyPriority + feeEdgePriority +
-        Number(candidate.directionalEvidenceAdjustment.adjustment || 0) +
-        Number(candidate.marketRegimePriority || 0) +
-        multiHourQualityAdjustment + historicalPatternAdjustment
-      ).toFixed(6));
-      candidate.patternRecognitionAdjustment = Number(historicalPatternAdjustment.toFixed(4));
-      candidate.multiHourQualityAdjustment = Number(multiHourQualityAdjustment.toFixed(4));
+      candidate.adaptiveScore = Number(candidate.confidence) * candidate.adaptiveMultiplier + candidate.strategyPriority + feeEdgePriority + Number(candidate.directionalEvidenceAdjustment.adjustment || 0) + Number(candidate.marketRegimePriority || 0);
     }
     const preferredExpansion = eligibleGroup.find((candidate) => String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION" && expansionEntryEligibleSymbols.has(symbol) && confirmedExpansionBySymbol.get(symbol)?.side === candidate.side);
     // A confirmed expansion remains a small tie-break preference, not an
@@ -36789,24 +36206,8 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       continue;
     }
     if (feasible.length) {
-      const primaryItem = feasible[0];
-      selectedRiskCandidates.push(primaryItem.candidate);
-      const fallbackItem = feasible.slice(1).find((item) =>
-        String(item.candidate.strategy || "").toUpperCase() !== String(primaryItem.candidate.strategy || "").toUpperCase());
-      if (fallbackItem) {
-        selectedRiskCandidates.push(fallbackItem.candidate);
-        scanDiagnostics.push({
-          symbol,
-          side: fallbackItem.candidate.side,
-          strategy: fallbackItem.candidate.strategy,
-          reason: "SYMBOL_CANDIDATE_QUEUED_AS_QUALITY_FALLBACK",
-          primaryStrategy: primaryItem.candidate.strategy
-        });
-      }
-      for (const item of sized) {
-        if (item === primaryItem || item === fallbackItem) continue;
-        scanDiagnostics.push({ symbol, side: item.candidate.side, strategy: item.candidate.strategy, reason: "SYMBOL_CANDIDATE_SUPERSEDED_BY_BEST_FEASIBLE_SETUP" });
-      }
+      selectedRiskCandidates.push(feasible[0].candidate);
+      for (const item of sized) if (item !== feasible[0]) scanDiagnostics.push({ symbol, side: item.candidate.side, strategy: item.candidate.strategy, reason: "SYMBOL_CANDIDATE_SUPERSEDED_BY_BEST_FEASIBLE_SETUP" });
       continue;
     }
     const riskRejected = sized.find((item) => item.requiredStopRiskMon !== null && item.requiredStopRiskMon > Number(item.limits.tradeRiskBudgetMon) + 1e-9);
@@ -36871,14 +36272,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
   }
   if (reversalQueueChanged) await writeCielPositionReversalQueue(env, activeReversalQueue, now);
   const candidateProcessingOrder = candidates.slice().sort((a, b) => Number(Boolean(b.reversalRequestId)) - Number(Boolean(a.reversalRequestId)));
-  const acceptedProposalSymbolsThisCycle = new Set();
   for (const candidate of candidateProcessingOrder) {
-    const candidateSymbolKey = String(candidate?.symbol || "").toUpperCase();
-    if (acceptedProposalSymbolsThisCycle.has(candidateSymbolKey)) {
-      scanDiagnostics.push({ symbol: candidateSymbolKey, strategy: candidate?.strategy || null,
-        reason: "SYMBOL_QUALITY_FALLBACK_SKIPPED_AFTER_EARLIER_CANDIDATE_ACCEPTED" });
-      continue;
-    }
     // adaptiveScore was calculated before per-symbol selection; do not overwrite
     // it with an empty feature snapshot after the learner has already selected.
     if (!candidate.adaptivePreliminary) {
@@ -36889,22 +36283,14 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
       const netRewardPct = targetPct - 0.06, netRiskPct = stopPct + 0.06;
       candidate.feeAdjustedRewardRisk = stopPct > 0 && targetPct > 0 && netRewardPct > 0 ? netRewardPct / netRiskPct : 0;
       const feeEdgePriority = Math.max(-0.1, Math.min(0.1, (candidate.feeAdjustedRewardRisk - 1) * 0.05));
-      const multiHourQualityAdjustment = Number(candidate.multiHourConfluence?.qualityAdjustment) || 0;
-      const historicalPatternAdjustment = candidate.dailyPatternRecognition?.available === true
-        ? Number(candidate.dailyPatternRecognition.scoreAdjustment) || 0 : 0;
-      candidate.adaptiveScore = Number((
-        Number(candidate.confidence) + candidate.strategyPriority + feeEdgePriority +
-        multiHourQualityAdjustment + historicalPatternAdjustment
-      ).toFixed(6));
-      candidate.patternRecognitionAdjustment = Number(historicalPatternAdjustment.toFixed(4));
-      candidate.multiHourQualityAdjustment = Number(multiHourQualityAdjustment.toFixed(4));
+      candidate.adaptiveScore = Number(candidate.confidence) + candidate.strategyPriority + feeEdgePriority;
     }
   }
   if (paperStorage) {
     const priorLearning = await paperStorage.get("ciel:adaptive-experience:v2").catch(() => null);
     if (priorLearning?.fingerprint !== adaptiveLearning.fingerprint) await paperStorage.put("ciel:adaptive-experience:v2", adaptiveLearning).catch((error) => console.error("Adaptive paper-learning persistence failed: " + String(error).slice(0, 160)));
   }
-  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM"]);
+  const actionableTrendStrategies = new Set(["MULTIDAY_TREND_FOLLOWING", "1H_TREND+5M_PULLBACK+RECLAIM", "LIMIT_REACH_RANGE_REVERSAL"]);
   for (let index = candidates.length - 1; index >= 0; index--) {
     const candidate = candidates[index];
     const strategy = String(candidate?.strategy || "").toUpperCase();
@@ -36940,8 +36326,19 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     strategyCandidateQueues,
     limitReachVolatilityMode.active
   );
-  const qualityRankedProcessingOrder = rankTradeCandidatesByQuality(candidates, rotatedSymbols);
-  candidates.splice(0, candidates.length, ...qualityRankedProcessingOrder);
+  const strategyFairProcessingOrder = [];
+  let strategyQueuesRemain = true;
+  while (strategyQueuesRemain) {
+    strategyQueuesRemain = false;
+    for (const strategyKey of strategyReviewOrder) {
+      const queue = strategyCandidateQueues.get(strategyKey);
+      if (queue && queue.length) {
+        strategyFairProcessingOrder.push(queue.shift());
+        strategyQueuesRemain = true;
+      }
+    }
+  }
+  candidates.splice(0, candidates.length, ...strategyFairProcessingOrder);
   const candidateSymbols = new Set(candidates.map((x) => x.symbol));
   const noSetupSymbols = symbols.filter((symbol) => !candidateSymbols.has(symbol));
   const limitReachScanDiagnostics = scanDiagnostics.filter((item) => item.strategy === "LIMIT_REACH_RANGE_REVERSAL");
@@ -37024,7 +36421,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     },
     rolling24h: rollingFunnel
   };
-  const scanSnapshot = { at: now, marketBreadth: marketBreadthSummary, reviewQueue: { carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount }, scanStatus: candidates.length ? "CANDIDATES_FOUND" : "NO_TECHNICAL_SETUP", watchCount: symbols.length, scannedSymbols: symbols, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, trendEntryMarkets: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL", "MON"], marketOrderOffset: symbolRotationOffset, strategyReviewOrder, rangeExpansion: { activeSignals: [...confirmedExpansionBySymbol.values()].map((x) => ({ symbol: x.symbol, side: x.side, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null })), candidateCount: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").length, candidates: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").map((x) => ({ symbol: x.symbol, side: x.side, confidence: x.confidence, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null, breakoutVolumeRatio: x.chartEvidence?.breakoutVolumeRatio ?? null, recentAtrRatio: x.chartEvidence?.recentAtrRatio ?? null, breakoutType: x.chartEvidence?.breakoutType ?? null })), diagnostics: scanDiagnostics.filter((item) => item.strategy === "RANGE_EXPANSION_CONTINUATION" || String(item.reason || "").startsWith("EXPANSION_") || String(item.reason || "").includes("RANGE_EXPANSION_COORDINATOR")).slice(0, 120) }, limitReachFunnel: limitReachFunnelSummary, rangeExpansionCoordinator: { limitReachSuppressed: scanDiagnostics.filter((item) => item.reason === "SUPPRESSED_BY_RANGE_EXPANSION_COORDINATOR").length, riskBlocked: scanDiagnostics.filter((item) => item.reason === "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED").length }, adaptiveLearning: { version: adaptiveLearning.version, closedTradeCount: adaptiveLearning.closedTradeCount, experienceCount: adaptiveLearning.experienceCount, legacyOnlyCount: adaptiveLearning.legacyOnlyCount, byStrategy: adaptiveLearning.byStrategy, bySymbolStrategy: adaptiveLearning.bySymbolStrategy, bySymbolFamily: adaptiveLearning.bySymbolFamily }, candidateCountsByStrategy: candidates.reduce((counts, candidate) => { const strategy = String(candidate.strategy || "UNKNOWN"); counts[strategy] = (counts[strategy] || 0) + 1; return counts; }, {}), candidateCount: candidates.length, noSetupSymbols, scanDiagnostics: scanDiagnostics.slice(-120), candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, adaptiveScore: x.adaptiveScore, adaptiveMultiplier: x.adaptiveMultiplier, learningSource: x.adaptivePreliminary?.source || null, learningMatchedSamples: x.adaptivePreliminary?.matchedSamples || 0, learningEffectiveSamples: x.adaptivePreliminary?.effectiveSamples || 0, strategyPriority: x.strategyPriority, rsi: x.rsi, cci: x.cci })) };
+  const scanSnapshot = { at: now, marketBreadth: marketBreadthSummary, reviewQueue: { carried: queuedReviewCount, expired: expiredReviewCount, priceDriftRejected: driftRejectedReviewCount }, scanStatus: candidates.length ? "CANDIDATES_FOUND" : "NO_TECHNICAL_SETUP", watchCount: symbols.length, scannedSymbols: symbols, historySymbols: hist.size, candleLevelSymbols: candleStructureRows.size, trendEntryMarkets: ["BTC", "ETH", "SOL", "BNB", "HYPE", "XRP", "ONDO", "KPEPE", "TRX", "AAVE", "ADA", "DOGE", "LINK", "PUMP", "SEI", "SUI", "UNI", "VIRTUAL"], marketOrderOffset: symbolRotationOffset, strategyReviewOrder, rangeExpansion: { activeSignals: [...confirmedExpansionBySymbol.values()].map((x) => ({ symbol: x.symbol, side: x.side, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null })), candidateCount: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").length, candidates: candidates.filter((x) => x.strategy === "RANGE_EXPANSION_CONTINUATION").map((x) => ({ symbol: x.symbol, side: x.side, confidence: x.confidence, breakoutAtMs: x.chartEvidence?.breakoutAtMs ?? null, breakoutVolumeRatio: x.chartEvidence?.breakoutVolumeRatio ?? null, recentAtrRatio: x.chartEvidence?.recentAtrRatio ?? null, breakoutType: x.chartEvidence?.breakoutType ?? null })), diagnostics: scanDiagnostics.filter((item) => item.strategy === "RANGE_EXPANSION_CONTINUATION" || String(item.reason || "").startsWith("EXPANSION_") || String(item.reason || "").includes("RANGE_EXPANSION_COORDINATOR")).slice(0, 120) }, limitReachFunnel: limitReachFunnelSummary, rangeExpansionCoordinator: { limitReachSuppressed: scanDiagnostics.filter((item) => item.reason === "SUPPRESSED_BY_RANGE_EXPANSION_COORDINATOR").length, riskBlocked: scanDiagnostics.filter((item) => item.reason === "RANGE_EXPANSION_COORDINATOR_RISK_BLOCKED").length }, adaptiveLearning: { version: adaptiveLearning.version, closedTradeCount: adaptiveLearning.closedTradeCount, experienceCount: adaptiveLearning.experienceCount, legacyOnlyCount: adaptiveLearning.legacyOnlyCount, byStrategy: adaptiveLearning.byStrategy, bySymbolStrategy: adaptiveLearning.bySymbolStrategy, bySymbolFamily: adaptiveLearning.bySymbolFamily }, candidateCountsByStrategy: candidates.reduce((counts, candidate) => { const strategy = String(candidate.strategy || "UNKNOWN"); counts[strategy] = (counts[strategy] || 0) + 1; return counts; }, {}), candidateCount: candidates.length, noSetupSymbols, scanDiagnostics: scanDiagnostics.slice(-120), candidates: candidates.map((x) => ({ symbol: x.symbol, side: x.side, strategy: x.strategy, mode: x.mode, limitReachBuildId: x.limitReachBuildId || null, limitReachUniverseVariant: x.limitReachUniverseVariant || null, limitReachEntryVariant: x.entryVariant || null, regime: x.regime, score: x.confidence, adaptiveScore: x.adaptiveScore, adaptiveMultiplier: x.adaptiveMultiplier, learningSource: x.adaptivePreliminary?.source || null, learningMatchedSamples: x.adaptivePreliminary?.matchedSamples || 0, learningEffectiveSamples: x.adaptivePreliminary?.effectiveSamples || 0, strategyPriority: x.strategyPriority, rsi: x.rsi, cci: x.cci })) };
   for (const rejection of scanDiagnostics.slice(-30)) console.info("CIEL_ADVISOR_REJECT " + JSON.stringify(rejection));
   await env.CIEL_STATE.put("ciel:advisor:last-scan", JSON.stringify(scanSnapshot), { expirationTtl: 86400 }).catch(() => void 0);
   console.info("CIEL_ADVISOR_SCAN " + JSON.stringify({ at: now, scanStatus: scanSnapshot.scanStatus, watchCount: scanSnapshot.watchCount, candidateCount: scanSnapshot.candidateCount, noSetupSymbols: scanSnapshot.noSetupSymbols, diagnosticCount: scanDiagnostics.length, marketBreadth: marketBreadthSummary, queuedCandidates: queuedReviewCount }));
@@ -37044,7 +36441,7 @@ async function runAdvisorCycle(env, prices, now, lastTickAt, priceHistory, liveE
     return true;
   }, "persistRejectedAudit");
   const maxProposalsPerCycle = 5;
-  const sharedRangeSymbols = [...new Set([...String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL").split(",").map(x => x.trim().toUpperCase()).filter(Boolean), "MON"])];
+  const sharedRangeSymbols = String(env.WATCH_SYMBOLS || "BTC,ETH,SOL,BNB,HYPE,XRP,ONDO,KPEPE,TRX,AAVE,ADA,DOGE,LINK,PUMP,SEI,SUI,UNI,VIRTUAL").split(",").map(x => x.trim().toUpperCase()).filter(Boolean);
   for (let rangeOffset = 0; rangeOffset < sharedRangeSymbols.length; rangeOffset += 4) {
     await Promise.all(sharedRangeSymbols.slice(rangeOffset, rangeOffset + 4).map(symbol => getSharedRangeContext(env, symbol, now, 0).catch(() => null)));
   }
@@ -37279,25 +36676,28 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       recordCandidateReview(candidate, "SHARED_RANGE", "SHARED_RANGE_DIRECTION_CONFLICT", rangeDetails);
       continue;
     }
-    const latestPaperState = paperStorage ? await paperStorage.get(liveMode ? PAPER_ACCOUNT_KEY : MON_PAPER_ACCOUNT_KEY).catch(() => activePaperState) : activePaperState;
+    const latestPaperState = paperStorage
+      ? (liveMode ? await paperStorage.get(PAPER_ACCOUNT_KEY).catch(() => paperState) : await ensureMonPaperState(paperStorage, now).catch(() => monPaperState))
+      : activePaperState;
     const candidatePaperCash = Number(latestPaperState?.availableBalanceMon ?? paperCash);
     const candidateStartingBalance = Number(latestPaperState?.startingBalanceMon ?? paperStartingBalance);
     const candidateOpenPaperRiskMon = (latestPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateStartingBalance), 0);
     const sizingMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
-    const sizingLeverage = liveMode ? (String(candidate.symbol).toUpperCase() === "MON" ? 25 : PAPER_LEVERAGE) : Math.min(MON_PAPER_LEVERAGE, sizingMaxLeverage);
-    const sizingMinimumMargin = liveMode ? minimumMarginForMarketLeverage(sizingMaxLeverage, monUsdPrice2) : MON_PAPER_MARGIN_PER_TRADE_MON;
-    const sizingLimitsRaw = paperMarginLimits(sizingMinimumMargin, candidatePaperCash, candidateStartingBalance, sizingLeverage, candidate.stopPct, candidateOpenPaperRiskMon, candidate.strategy);
-    const sizingStopRisk = sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100;
-    const sizingLimits = { ...sizingLimitsRaw, feasible: sizingLimitsRaw.feasible && sizingStopRisk <= Number(sizingLimitsRaw.riskBudgetMon) + 1e-9 };
+    const sizingLeverage = sizingMaxLeverage;
+    const sizingMinimumMargin = minimumMarginForMarketLeverage(sizingLeverage, monUsdPrice2);
+    const sizingLimits = paperMarginLimits(sizingMinimumMargin, candidatePaperCash, candidateStartingBalance, sizingLeverage, candidate.stopPct, candidateOpenPaperRiskMon, candidate.strategy);
     const latestUsdcPaperState = paperStorage ? await paperStorage.get(USDC_PAPER_ACCOUNT_KEY).catch(() => usdcPaperState) : usdcPaperState;
     const candidateUsdcCash = Number(latestUsdcPaperState?.availableBalanceMon ?? usdcPaperCash);
     const candidateUsdcStartingBalance = Number(latestUsdcPaperState?.startingBalanceMon ?? usdcPaperStartingBalance);
     const candidateUsdcOpenRisk = (latestUsdcPaperState?.trades || []).filter((trade) => trade.status === "OPEN").reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, candidateUsdcStartingBalance), 0);
     const usdcPaperLimits = paperMarginLimits(USDC_PAPER_COLLATERAL, candidateUsdcCash, candidateUsdcStartingBalance, USDC_PAPER_LEVERAGE, candidate.stopPct, candidateUsdcOpenRisk, candidate.strategy);
-    const monPaperLimits = sizingLimits;
-    const reviewSizingLimits = liveMode ? usdcPaperLimits : monPaperLimits;
-    if (liveMode && paperTradingEnabled && !sizingLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_UNAVAILABLE", minMarginMon: sizingLimits.minMarginMon, maxMarginMon: sizingLimits.maxMarginMon, minimumStopRiskMon: sizingStopRisk, tradeRiskLimitPct: sizingLimits.tradeRiskLimitPct, tradeRiskBudgetMon: sizingLimits.tradeRiskBudgetMon, remainingPortfolioRiskMon: sizingLimits.remainingPortfolioRiskMon, availablePaperMarginMon: paperCash });
-    if (!liveMode && paperTradingEnabled && !monPaperLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "MON_PAPER_SIZE_UNAVAILABLE", collateralMON: MON_PAPER_MARGIN_PER_TRADE_MON, leverage: sizingLeverage, proposedStopRiskMON: sizingStopRisk, availablePaperBalanceMON: candidatePaperCash, tradeRiskBudgetMON: monPaperLimits.tradeRiskBudgetMon, remainingPortfolioRiskMON: monPaperLimits.remainingPortfolioRiskMon });
+    const monPaperLeverage = monPaperLeverageForRisk(candidate.symbol, candidate.stopPct, candidateStartingBalance, candidateOpenPaperRiskMon);
+    const monPaperLimits = monPaperLeverage >= 1
+      ? { ...paperMarginLimits(MON_PAPER_MARGIN_PER_TRADE_MON, candidatePaperCash, candidateStartingBalance, monPaperLeverage, candidate.stopPct, candidateOpenPaperRiskMon, candidate.strategy), leverage: monPaperLeverage }
+      : { feasible: false, minMarginMon: MON_PAPER_MARGIN_PER_TRADE_MON, maxMarginMon: 0, tradeRiskBudgetMon: candidateStartingBalance * paperTradeRiskLimitPct(candidate.strategy) / 100, remainingPortfolioRiskMon: Math.max(0, candidateStartingBalance * 0.20 - candidateOpenPaperRiskMon), leverage: 0 };
+    const reviewSizingLimits = liveMode ? sizingLimits : monPaperLimits;
+    if (liveMode && paperTradingEnabled && !sizingLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_UNAVAILABLE", minMarginMon: sizingLimits.minMarginMon, maxMarginMon: sizingLimits.maxMarginMon, minimumStopRiskMon: Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null, tradeRiskLimitPct: sizingLimits.tradeRiskLimitPct, tradeRiskBudgetMon: sizingLimits.tradeRiskBudgetMon, remainingPortfolioRiskMon: sizingLimits.remainingPortfolioRiskMon, availablePaperMarginMon: paperCash });
+    if (!liveMode && paperTradingEnabled && !monPaperLimits.feasible) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "MON_PAPER_SIZE_UNAVAILABLE", collateralMON: MON_PAPER_MARGIN_PER_TRADE_MON, leverage: monPaperLeverage, proposedStopRiskMON: MON_PAPER_MARGIN_PER_TRADE_MON * monPaperLeverage * Number(candidate.stopPct) / 100, availablePaperBalanceMON: candidatePaperCash, tradeRiskBudgetMON: monPaperLimits.tradeRiskBudgetMon, remainingPortfolioRiskMON: monPaperLimits.remainingPortfolioRiskMon });
     const deterministicLocalReview = candidate.strategy === "5M_TREND_CONTINUATION+BREAKOUT_RETEST" || candidate.strategy === "5M_TREND+1M_PULLBACK+RECLAIM" || candidate.strategy === "MULTI_TIMEFRAME_MOMENTUM_CONTINUATION";
     if (!deterministicLocalReview && expensiveReviewChecks >= 10) {
       deferredReviewCandidates.push({ candidate, queuedAtMs: Number(candidate.reviewQueueQueuedAtMs) || now });
@@ -37324,16 +36724,10 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       continue;
     }
     const marketMaxLeverage = Number(LEVERUP_MARKET_MAX_LEVERAGE[candidate.symbol]);
-    const selectedPaperMargin = !sizingLimits.feasible ? null : liveMode
-      ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, sizingLimits)
-      : MON_PAPER_MARGIN_PER_TRADE_MON;
-    const monLiveMarginCeilingUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
-    const selectedLeverUpMargin = liveMode && String(candidate.symbol).toUpperCase() === "MON" && Number.isFinite(selectedPaperMargin) && monUsdPrice2 > 0
-      ? Math.min(selectedPaperMargin, Math.floor((monLiveMarginCeilingUsd / monUsdPrice2) * 1e8) / 1e8)
-      : selectedPaperMargin;
+    const selectedPaperMargin = sizingLimits.feasible ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, sizingLimits) : null;
     const collateral = Number.isFinite(selectedPaperMargin) ? selectedPaperMargin : Number.isFinite(sizingMinimumMargin) ? sizingMinimumMargin : 0;
-    const marginSizingSource = Number.isFinite(selectedPaperMargin) ? liveMode && reviewed.verdict === "APPROVE" && typeof reviewed.paperMarginMon === "number" && Number.isFinite(reviewed.paperMarginMon) ? "GEMINI_AI" : "FIXED_MON_PAPER_ALLOCATION" : "PAPER_SIZE_UNAVAILABLE";
-    const leverage = sizingLeverage;
+    const marginSizingSource = Number.isFinite(selectedPaperMargin) ? reviewed.verdict === "APPROVE" && typeof reviewed.paperMarginMon === "number" && Number.isFinite(reviewed.paperMarginMon) ? "GEMINI_AI" : "MINIMUM_FALLBACK" : "PAPER_SIZE_UNAVAILABLE";
+    const leverage = PAPER_LEVERAGE;
     if (String(candidate.strategy || "").toUpperCase().includes("LIMIT_REACH")) {
       const lowerLimit = Number(candidate.rangeBottom);
       const upperLimit = Number(candidate.rangePeak);
@@ -37357,88 +36751,8 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
     }
     const id = crypto.randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase(), direction = candidate.side === "LONG" ? 1 : -1;
     const stop = candidate.entry * (1 - direction * candidate.stopPct / 100), target = candidate.entry * (1 + direction * candidate.targetPct / 100), expires = now + 15 * 6e4;
-    const latestMonPaperState = paperStorage ? await ensureMonPaperState(paperStorage, now).catch(() => monPaperState) : monPaperState;
-    const latestMonPaperTrades = Array.isArray(latestMonPaperState?.trades) ? latestMonPaperState.trades : [];
-    const latestUsdcTrades = Array.isArray(latestUsdcPaperState?.trades) ? latestUsdcPaperState.trades : [];
-    const entryPaperTrades = liveMode ? latestUsdcTrades : latestMonPaperTrades;
-    const entryPaperCash = liveMode ? candidateUsdcCash : Number(latestMonPaperState?.availableBalanceMon ?? MON_PAPER_STARTING_BALANCE_MON);
-    const entryPaperLimits = liveMode ? usdcPaperLimits : monPaperLimits;
-    const entryPaperMargin = liveMode ? USDC_PAPER_COLLATERAL : MON_PAPER_MARGIN_PER_TRADE_MON;
-    const entryPaperLeverage = liveMode ? USDC_PAPER_LEVERAGE : sizingLeverage;
-    const entryPaperStartingBalance = liveMode
-      ? candidateUsdcStartingBalance
-      : Number(latestMonPaperState?.startingBalanceMon ?? MON_PAPER_STARTING_BALANCE_MON);
-    const entryPaperOpenRisk = entryPaperTrades.filter((trade) => trade.status === "OPEN")
-      .reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, entryPaperStartingBalance), 0);
-    const entryPaperOpenSymbols = new Set(entryPaperTrades.filter((trade) => trade.status === "OPEN").map((trade) => String(trade.symbol || "").toUpperCase()));
-    const paperReentryCooldown = shouldSuppressRecentPaperReentry({
-      trades: entryPaperTrades,
-      candidate: { symbol: candidate.symbol, side: candidate.side, strategy: candidate.strategy, entry: Number(candidate.entry),
-        rejectionAtMs: Number(candidate.rejectionAtMs) || null, edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true,
-        rangeBottom: Number(candidate.rangeBottom) || null, rangePeak: Number(candidate.rangePeak) || null },
-      now
-    });
-    const paperDuplicateSignal = entryPaperTrades.some((trade) => trade.signalId === id);
-    const paperSameSymbolOpen = entryPaperOpenSymbols.has(String(candidate.symbol || "").toUpperCase());
-    const paperDirectionalStopPct = paperDirectionalStopRiskPct({
-      side: candidate.side, entryPrice: candidate.entry, stopPrice: stop, stopPct: Number(candidate.stopPct)
-    });
-    const paperStopRiskMon = entryPaperMargin * entryPaperLeverage * (paperDirectionalStopPct ?? Number(candidate.stopPct)) / 100;
-    const sharedPaperRiskBlockReasons = [];
-    if (!entryPaperLimits.feasible || entryPaperCash + 1e-9 < entryPaperMargin) sharedPaperRiskBlockReasons.push(liveMode ? "PAPER_INSUFFICIENT_FREE_COLLATERAL" : "MON_PAPER_INSUFFICIENT_FREE_COLLATERAL");
-    if (paperSameSymbolOpen) sharedPaperRiskBlockReasons.push("PAPER_POSITION_ALREADY_OPEN");
-    if (paperDuplicateSignal) sharedPaperRiskBlockReasons.push("PAPER_DUPLICATE_SIGNAL");
-    if (paperReentryCooldown.suppress) sharedPaperRiskBlockReasons.push(paperReentryCooldown.reason || "PAPER_REENTRY_COOLDOWN");
-    if (paperStopRiskMon > Number(entryPaperLimits.tradeRiskBudgetMon) + 1e-9) sharedPaperRiskBlockReasons.push("PAPER_TRADE_STOP_RISK_EXCEEDED");
-    if (paperStopRiskMon > Number(entryPaperLimits.remainingPortfolioRiskMon) + 1e-9) sharedPaperRiskBlockReasons.push("PAPER_PORTFOLIO_STOP_RISK_EXCEEDED");
-    const sharedPaperRisk = {
-      feasible: sharedPaperRiskBlockReasons.length === 0,
-      blockReasons: sharedPaperRiskBlockReasons,
-      sameSymbolAlreadyOpen: paperSameSymbolOpen,
-      duplicateSignal: paperDuplicateSignal,
-      reentryCooldown: paperReentryCooldown,
-      availableBalanceMon: entryPaperCash,
-      requiredCollateralMon: entryPaperMargin,
-      paperLeverage: entryPaperLeverage,
-      proposedStopRiskPct: paperDirectionalStopPct ?? Number(candidate.stopPct),
-      proposedStopRiskMon: paperStopRiskMon,
-      tradeRiskBudgetMon: Number(entryPaperLimits.tradeRiskBudgetMon),
-      portfolioRiskBudgetMon: Number(entryPaperLimits.portfolioRiskBudgetMon),
-      remainingPortfolioRiskMon: Number(entryPaperLimits.remainingPortfolioRiskMon),
-      openRiskMon: entryPaperOpenRisk,
-      monUsdPrice: monUsdPrice2,
-      source: liveMode ? "USDC_PAPER_ACCOUNT" : "MON_PAPER_ACCOUNT"
-    };
-    const paperSizing = { ...sizingLimits, feasible: Boolean(sizingLimits.feasible && Number.isFinite(selectedLeverUpMargin) && sharedPaperRisk.feasible),
-      selectedMarginMon: selectedLeverUpMargin, leverage: sizingLeverage, sameSymbolAlreadyOpen: sharedPaperRisk.sameSymbolAlreadyOpen,
-      availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon,
-      proposedStopRiskMon: Number.isFinite(selectedLeverUpMargin) ? selectedLeverUpMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null,
-      sharedPaperRisk };
-    // Keep the LeverUp dry-run/live sizing policy independent of the larger MON paper allocation.
-    const livePlanLeverage = String(candidate.symbol).toUpperCase() === "MON" ? 25 : 50;
-    const livePlanMinimumMargin = minimumMarginForMarketLeverage(livePlanLeverage, monUsdPrice2);
-    const livePlanStartingBalance = Number(paperState?.startingBalanceMon ?? PAPER_STARTING_BALANCE_MON);
-    const livePlanAvailableBalance = Number(paperState?.availableBalanceMon ?? livePlanStartingBalance);
-    const livePlanOpenRisk = (paperState?.trades || []).filter(trade => trade.status === "OPEN")
-      .reduce((sum, trade) => sum + paperDirectionalStopRiskMon(trade, livePlanStartingBalance), 0);
-    const livePlanLimits = paperMarginLimits(livePlanMinimumMargin, livePlanAvailableBalance,
-      livePlanStartingBalance, livePlanLeverage, Number(candidate.stopPct), livePlanOpenRisk, candidate.strategy);
-    const livePlanChosenMargin = livePlanLimits.feasible
-      ? choosePaperMargin(reviewed.verdict === "APPROVE" ? reviewed.paperMarginMon : null, livePlanLimits)
-      : null;
-    const monLiveMarginCeilingForLivePlanUsd = Math.min(0.90, Number(env?.LEVERUP_MON_MAX_TRADE_MARGIN_USD ?? 0.90));
-    const livePlanMargin = String(candidate.symbol).toUpperCase() === "MON" && Number.isFinite(livePlanChosenMargin) && monUsdPrice2 > 0
-      ? Math.min(livePlanChosenMargin, Math.floor((monLiveMarginCeilingForLivePlanUsd / monUsdPrice2) * 1e8) / 1e8)
-      : livePlanChosenMargin;
-    const livePlanPaperSizing = { ...livePlanLimits,
-      feasible: Boolean(livePlanLimits.feasible && Number.isFinite(livePlanMargin) && sharedPaperRisk.feasible),
-      selectedMarginMon: livePlanMargin, leverage: livePlanLeverage,
-      sameSymbolAlreadyOpen: sharedPaperRisk.sameSymbolAlreadyOpen,
-      availableBalanceMon: livePlanAvailableBalance, startingBalanceMon: livePlanStartingBalance,
-      openRiskMon: livePlanOpenRisk,
-      proposedStopRiskMon: Number.isFinite(livePlanMargin) ? livePlanMargin * livePlanLeverage * Number(candidate.stopPct) / 100 : null,
-      sharedPaperRisk };
-    const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing: livePlanPaperSizing, signalId: id, now });
+    const paperSizing = { ...sizingLimits, feasible: Boolean(sizingLimits.feasible && Number.isFinite(selectedPaperMargin)), selectedMarginMon: selectedPaperMargin, leverage: sizingLeverage, sameSymbolAlreadyOpen: openPaperSymbols.has(candidate.symbol), availableBalanceMon: paperCash, startingBalanceMon: paperStartingBalance, openRiskMon: openPaperRiskMon, proposedStopRiskMon: Number.isFinite(selectedPaperMargin) ? selectedPaperMargin * sizingLeverage * Number(candidate.stopPct) / 100 : null };
+    const leverUpPlan = await prepareLeverUpAdvisorPlan({ env, candidate, reviewed, paperSizing, signalId: id, now });
     if (candidate.reversalRequestId && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source === "LIVE") {
       const sent = leverUpPlan?.coordination?.submitted === true || ["SUBMITTED", "EXECUTED", "RECONCILED", "PENDING", "UNCERTAIN"].includes(String(leverUpPlan?.coordination?.status || "").toUpperCase());
       if (sent) await updateCielPositionReversalQueue(env, candidate.reversalRequestId, { status: "ENTRY_SUBMITTED", entrySignalId: id, submittedAt: now, live: true }, now);
@@ -37452,7 +36766,7 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
       await env.CIEL_STATE.put(duplicateSignalKey, JSON.stringify({ created_at_ms: now, entry_price: candidate.entry, rejection_at_ms: Number(candidate.rejectionAtMs) || null }), { expirationTtl: 5400 }).catch(() => void 0);
       const position = { id, symbol: candidate.symbol, side: candidate.side, entry_price: candidate.entry, actual_entry_price: null, tracking_entry_price: null, stop_price: stop, target_price: target, stop_pct: candidate.stopPct, target_pct: candidate.targetPct, confidence: candidate.confidence, strategy: candidate.strategy, rationale, status: "PROPOSED", created_at_ms: now, expires_at_ms: expires, mon_collateral: collateral, leverage, margin_sizing_source: marginSizingSource, paper_trading_enabled: paperTradingEnabled, entry_mon_usd: monUsdPrice2, manual_entry_at_ms: null };
       let paperResult = null;
-      if (paperTradingEnabled && sharedPaperRisk.feasible) {
+      if (paperTradingEnabled && (liveMode ? usdcPaperLimits.feasible : monPaperLimits.feasible)) {
         try {
           const paperSide = String(candidate.side || "").toUpperCase();
           const paperStop = paperSide === "SHORT" ? candidate.entry * (1 + Number(candidate.stopPct) / 100) : candidate.entry * (1 - Number(candidate.stopPct) / 100);
@@ -37460,17 +36774,21 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
           const commonPaperParams = {
             signalId: id, symbol: candidate.symbol, side: paperSide, entryPrice: candidate.entry,
             stopPrice: paperStop, targetPrice: paperTarget, stopPct: candidate.stopPct, targetPct: candidate.targetPct,
-            confidence: candidate.confidence, strategy: candidate.strategy, entryTimeframe: candidate.entryTimeframe || "1h",
-            edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true, learningSnapshot: buildAdaptiveExperienceSnapshot(candidate, reviewerMarket, forecast, signalQuality, now),
+            confidence: candidate.confidence, strategy: candidate.strategy, inverseResearchTest: false,
+            rejectionAtMs: candidate.rejectionAtMs, entryTimeframe: candidate.entryTimeframe || "1m",
+            edgeRejectionConfirmed: candidate.edgeRejectionConfirmed === true, rangeBottom: candidate.rangeBottom,
+            rangePeak: candidate.rangePeak, limitReachBuildId: candidate.limitReachBuildId || null,
+            limitReachUniverseVariant: candidate.limitReachUniverseVariant || null,
+            limitReachEntryVariant: candidate.entryVariant || "OUTER_RANGE_BASELINE",
+            limitReachEntryWindow: candidate.entryWindow || null, intradayLevelScore: candidate.intradayLevelScore ?? null,
+            learningSnapshot: buildAdaptiveExperienceSnapshot(candidate, reviewerMarket, forecast, signalQuality, now),
             holdMinutes: candidate.holdMinutes || 240, mode: candidate.mode, regime: candidate.regime,
             pullbackReclaimType: candidate.chartEvidence?.reclaimType || null, now
           };
           paperResult = liveMode
-            ? await openPaperTrade(paperStorage, { ...commonPaperParams, entryMonUsd: 1, marginMon: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, currency: "USDC", inverseResearchTest: false, rejectionAtMs: candidate.rejectionAtMs, rangeBottom: candidate.rangeBottom, rangePeak: candidate.rangePeak, limitReachBuildId: candidate.limitReachBuildId || null, limitReachUniverseVariant: candidate.limitReachUniverseVariant || null, limitReachEntryVariant: candidate.entryVariant || "OUTER_RANGE_BASELINE", limitReachEntryWindow: candidate.entryWindow || null, intradayLevelScore: candidate.intradayLevelScore ?? null })
-            : await openMonPaperTrade(paperStorage, { ...commonPaperParams, monUsdPrice: monUsdPrice2, marginMon: MON_PAPER_MARGIN_PER_TRADE_MON, leverage: sizingLeverage });
-          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null,
-            availableBalanceMon: paperResult?.availableBalanceMon ?? paperResult?.availableBalanceUSDC ?? null,
-            currency: liveMode ? "USDC" : "MON", requiredMarginMon: liveMode ? USDC_PAPER_COLLATERAL : MON_PAPER_MARGIN_PER_TRADE_MON });
+            ? await openPaperTrade(paperStorage, { ...commonPaperParams, entryMonUsd: 1, marginMon: USDC_PAPER_COLLATERAL, leverage: USDC_PAPER_LEVERAGE, currency: "USDC" })
+            : await openMonPaperTrade(paperStorage, { ...commonPaperParams, monUsdPrice: monUsdPrice2, marginMon: MON_PAPER_MARGIN_PER_TRADE_MON, leverage: monPaperLeverage });
+          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: paperResult?.opened ? "PAPER_ENTRY_OPENED" : "PAPER_ENTRY_NOT_OPENED", signalId: id, detail: paperResult?.reason || null, availableBalanceMon: paperResult?.availableBalanceMon ?? paperResult?.availableBalanceUSDC ?? null, currency: liveMode ? "USDC" : "MON" });
           if (paperResult?.opened) openPaperSymbols.add(String(candidate.symbol || "").toUpperCase());
           if (paperResult?.opened && String(candidate.strategy || "").toUpperCase() === "RANGE_EXPANSION_CONTINUATION") {
             const breakoutAtMs = Number(candidate.chartEvidence?.breakoutAtMs || 0);
@@ -37478,21 +36796,21 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
           }
         } catch (error) {
           console.error("Automatic paper entry failed for " + candidate.symbol + ": " + String(error).slice(0, 250));
-          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRY_EXECUTION_FAILED", signalId: id, detail: String(error?.message || error).slice(0, 250) });
+          scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRY_EXECUTION_FAILED", signalId: id, detail: String(error).slice(0, 250) });
         }
       } else if (paperTradingEnabled) {
-        const currency = liveMode ? "USDC" : "MON";
-        const marginRequired = liveMode ? USDC_PAPER_COLLATERAL : MON_PAPER_MARGIN_PER_TRADE_MON;
-        const stopRisk = entryPaperMargin * entryPaperLeverage * Number(candidate.stopPct) / 100;
-        const sizingReason = sharedPaperRisk.blockReasons.join(", ") || (!entryPaperLimits.feasible ? "Position risk exceeds account limits." : "Insufficient free collateral.");
-        paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(entryPaperCash) ? entryPaperCash : 0, currency, requiredMarginMon: marginRequired, proposedStopRiskMon: stopRisk };
-        scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason });
+        const selectedLimits = liveMode ? usdcPaperLimits : monPaperLimits;
+        const selectedCash = liveMode ? candidateUsdcCash : candidatePaperCash;
+        const selectedCurrency = liveMode ? "USDC" : "MON";
+        const selectedMargin = liveMode ? USDC_PAPER_COLLATERAL : MON_PAPER_MARGIN_PER_TRADE_MON;
+        const selectedLeverage = liveMode ? USDC_PAPER_LEVERAGE : monPaperLeverage;
+        const riskEstimate = selectedMargin * selectedLeverage * Number(candidate.stopPct) / 100;
+        const sizingReason = selectedCash + 1e-9 < selectedMargin ? "Insufficient free " + selectedCurrency + " collateral for the configured per-position margin." : "Position stop risk exceeds the current " + selectedCurrency + " paper per-trade or portfolio allowance.";
+        paperResult = { opened: false, reason: sizingReason, availableBalanceMon: Number.isFinite(selectedCash) ? selectedCash : 0, currency: selectedCurrency };
+        scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_SIZE_REJECTION_DETAIL", detail: sizingReason, proposedStopRisk: riskEstimate, tradeRiskBudget: selectedLimits.tradeRiskBudgetMon, remainingPortfolioRisk: selectedLimits.remainingPortfolioRiskMon });
       }
       if (!paperTradingEnabled) scanDiagnostics.push({ symbol: candidate.symbol, strategy: candidate.strategy, reason: "PAPER_ENTRIES_DISABLED" });
-      const paperCurrencyLabel = liveMode ? "USDC" : "MON";
-      const paperMarginLabel = liveMode ? Number(paperResult?.trade?.marginMon ?? USDC_PAPER_COLLATERAL) : Number(paperResult?.trade?.marginMon ?? MON_PAPER_MARGIN_PER_TRADE_MON);
-      const paperAvailableLabel = Number(paperResult?.availableBalanceMon ?? (liveMode ? candidateUsdcCash : candidatePaperCash));
-      const paperLine = !paperTradingEnabled ? "\\n\\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · " + "RESEARCH DIRECTION" + " · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperMarginLabel.toFixed(2) + " " + paperCurrencyLabel + " margin · " + paperAvailableLabel.toFixed(2) + " " + paperCurrencyLabel + " free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
+      const paperLine = !paperTradingEnabled ? "\n\n🧪 PAPER TRADING PAUSED — no new paper entries will open. Existing paper positions will continue to be managed; historical trades remain available to adaptive learning." : paperResult?.opened ? "\\n\\n🧪 Paper: OPEN · RESEARCH DIRECTION · Research " + candidate.side + " → Paper " + paperResult.trade.side + " " + candidate.symbol + " · " + paperResult.trade.leverage + "x · " + paperResult.trade.marginMon + " " + (paperResult.currency || (liveMode ? "USDC" : "MON")) + " · " + Number(paperResult.availableBalanceMon).toFixed(2) + " " + (paperResult.currency || (liveMode ? "USDC" : "MON")) + " free" : "\\n\\n🧪 Paper: " + (/paused/i.test(String(paperResult?.reason || "")) ? "PAUSED" : "NOT OPENED · " + String(paperResult?.reason || "ledger unavailable").slice(0, 90));
       if (candidate.reversalRequestId && paperResult?.opened && activeReversalQueue.find((x) => x.id === candidate.reversalRequestId)?.source !== "LIVE") await updateCielPositionReversalQueue(env, candidate.reversalRequestId, { status: "COMPLETED", paperOpenedAt: now, paperSignalId: id }, now);
       const leverUpLine = formatLeverUpAdvisorLine(leverUpPlan);
       await notify(env, compactCielSetupMessage(position, candidate, reviewed, monUsdPrice2, forecast, leverUpPlan) + paperLine + "\n\n" + leverUpLine, [
@@ -37500,7 +36818,6 @@ const signalQuality = evaluateSignalQuality({ candidate, forecast: forecastForRe
         [{ text: "Skip this setup", callback_data: "skip:" + id }]
       ]).catch((error) => console.error("Proposal message failed", String(error)));
       proposalCountThisCycle++;
-      acceptedProposalSymbolsThisCycle.add(candidateSymbolKey);
       recordCandidateReview(candidate, "PROPOSAL", "PROPOSAL_CREATED", { signalId: id, reviewVerdict: reviewed.verdict, technicalScore: candidate.confidence });
     } else {
       recordCandidateReview(candidate, "PERSISTENCE", "PROPOSAL_INSERT_NO_ROWS_CHANGED");
@@ -37747,6 +37064,7 @@ function formatMonPaperTelegramReport(data) {
 }
 __name(formatMonPaperTelegramReport, "formatMonPaperTelegramReport");
 __name2(formatMonPaperTelegramReport, "formatMonPaperTelegramReport");
+
 async function handleAdvisorCommand(env, text) {
   const a = text.trim().split(/\s+/), cmd = (a[0] || "").split("@")[0].toLowerCase();
   if (!["/signals", "/positions", "/entered", "/cancel", "/profits", "/purge", "/limitreachfailures"].includes(cmd)) return false;
@@ -37786,7 +37104,7 @@ async function handleAdvisorCommand(env, text) {
     }
     return true;
   }
-  if (cmd === "/purge") {
+    if (cmd === "/purge") {
     if (a.length > 2) {
       await notify(env, "Usage: /purge or /purge TOKEN (example: /purge BTC).");
       return true;
@@ -38732,24 +38050,25 @@ var HyperliquidFeed = class {
     if (path === "/paper/reset" && request.method === "POST") {
       try {
         let result;
-        const legacyUsdc = new URL(request.url).searchParams.get("currency")?.toUpperCase() === "USDC";
-        const accountKey = legacyUsdc ? USDC_PAPER_ACCOUNT_KEY : MON_PAPER_ACCOUNT_KEY;
-        const currency = legacyUsdc ? "USDC" : "MON";
-        const startingBalance = legacyUsdc ? USDC_PAPER_STARTING_BALANCE : MON_PAPER_STARTING_BALANCE_MON;
-        const monUsdAtReset = legacyUsdc ? 1 : Number(this.latest.MON) || 0;
         await this.state.storage.transaction(async () => {
-          const previous = await this.state.storage.get(accountKey);
+          const previous = await this.state.storage.get(USDC_PAPER_ACCOUNT_KEY);
           const previousTrades = Array.isArray(previous?.trades) ? previous.trades : [];
           const closedTrades = previousTrades.filter((trade) => trade?.status === "CLOSED");
           const openTrades = previousTrades.filter((trade) => trade?.status === "OPEN");
           const now = Date.now();
           const resetClosedTrades = openTrades.map((trade) => ({
-            ...trade, status: "CLOSED", exitPrice: Number(trade.entryPrice) || null,
-            exitMonUsd: monUsdAtReset || Number(trade.entryMonUsd) || 0,
-            closedAtMs: now, closeReason: "ACCOUNT_RESET", resetClosed: true,
-            grossPnlMon: 0, grossPnlUsd: 0, feeMon: 0, feeUsd: 0, netPnlMon: 0, netPnlUsd: 0, returnOnMarginPct: 0
+            ...trade,
+            status: "CLOSED",
+            exitPrice: Number(trade.entryPrice) || null,
+            exitMonUsd: 1,
+            closedAtMs: now,
+            closeReason: "ACCOUNT_RESET",
+            resetClosed: true,
+            grossPnlMon: 0,
+            grossPnlUsd: 0,
+            returnOnMarginPct: 0
           }));
-          const state = legacyUsdc ? freshUsdcPaperState(now) : freshMonPaperState(now);
+          const state = freshUsdcPaperState(now);
           state.trades = [...resetClosedTrades, ...closedTrades].slice(0, 1e3);
           state.closedCount = 0;
           state.wins = 0;
@@ -38757,10 +38076,8 @@ var HyperliquidFeed = class {
           state.breakeven = 0;
           state.resetAtMs = now;
           state.resetReason = "User-requested paper account restart";
-          await this.state.storage.put(accountKey, state);
-          result = legacyUsdc
-            ? { ok: true, currency, startingBalanceUSDC: startingBalance, availableBalanceUSDC: startingBalance, openPositionsClosed: openTrades.length, historicalClosedTradesPreserved: closedTrades.length, resetClosedTradesRecorded: resetClosedTrades.length, realizedPnlUSDC: 0 }
-            : { ok: true, currency, startingBalanceMon: startingBalance, availableBalanceMon: startingBalance, marginPerTradeMon: MON_PAPER_MARGIN_PER_TRADE_MON, openPositionsClosed: openTrades.length, historicalClosedTradesPreserved: closedTrades.length, resetClosedTradesRecorded: resetClosedTrades.length, realizedPnlMon: 0 };
+          await this.state.storage.put(USDC_PAPER_ACCOUNT_KEY, state);
+          result = { ok: true, currency: "USDC", startingBalanceUSDC: 20, availableBalanceUSDC: 20, startingBalanceMon: 20, availableBalanceMon: 20, openPositionsClosed: openTrades.length, historicalClosedTradesPreserved: closedTrades.length, resetClosedTradesRecorded: resetClosedTrades.length, realizedPnlUSDC: 0, realizedPnlMon: 0 };
         });
         return json(result);
       } catch (error) {
@@ -38783,10 +38100,10 @@ var HyperliquidFeed = class {
     }
     if (path === "/paper/history") {
       try {
-        const legacyUsdc = new URL(request.url).searchParams.get("currency")?.toUpperCase() === "USDC";
-        const summary = legacyUsdc
-          ? await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, true, USDC_PAPER_ACCOUNT_KEY, "USDC")
-          : await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, true, MON_PAPER_ACCOUNT_KEY, "MON");
+        const requestedCurrency = String(new URL(request.url).searchParams.get("currency") || "MON").toUpperCase();
+        const currency = requestedCurrency === "USDC" ? "USDC" : "MON";
+        const accountKey = currency === "USDC" ? USDC_PAPER_ACCOUNT_KEY : MON_PAPER_ACCOUNT_KEY;
+        const summary = await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, true, accountKey, currency);
         return json({ ok: true, ...summary });
       } catch (error) {
         const detail = String(error).slice(0, 500);
@@ -38796,10 +38113,10 @@ var HyperliquidFeed = class {
     }
     if (path === "/paper/profits") {
       try {
-        const legacyUsdc = new URL(request.url).searchParams.get("currency")?.toUpperCase() === "USDC";
-        const summary = legacyUsdc
-          ? await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, false, USDC_PAPER_ACCOUNT_KEY, "USDC")
-          : await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, false, MON_PAPER_ACCOUNT_KEY, "MON");
+        const requestedCurrency = String(new URL(request.url).searchParams.get("currency") || "MON").toUpperCase();
+        const currency = requestedCurrency === "USDC" ? "USDC" : "MON";
+        const accountKey = currency === "USDC" ? USDC_PAPER_ACCOUNT_KEY : MON_PAPER_ACCOUNT_KEY;
+        const summary = await getPaperSummary(this.state.storage, this.latest, Date.now(), this.lastTickAt, false, accountKey, currency);
         return json({ ok: true, ...summary });
       } catch (error) {
         const detail = String(error).slice(0, 500);
@@ -38887,11 +38204,8 @@ var HyperliquidFeed = class {
         this.lastAdvisorPositionReadAt = now;
       }
       if (this.hasAdvisorPositionRows) delay = Math.min(delay, 60e3);
-      const [legacyPaperState, monPaperState] = await Promise.all([
-        this.state.storage.get(USDC_PAPER_ACCOUNT_KEY),
-        this.state.storage.get(MON_PAPER_ACCOUNT_KEY)
-      ]);
-      if ([...(legacyPaperState?.trades || []), ...(monPaperState?.trades || [])].some((trade) => trade.status === "OPEN")) delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS);
+      const paperState = await this.state.storage.get(USDC_PAPER_ACCOUNT_KEY);
+      if ((paperState?.trades || []).some((trade) => trade.status === "OPEN")) delay = Math.min(delay, PAPER_POSITION_CHECK_INTERVAL_MS);
       const reconnectRemainingMs = Number(this.nextReconnectAt || 0) - Date.now();
       if (reconnectRemainingMs > 0 && delay > POSITION_CHECK_INTERVAL_MS) delay = Math.min(delay, reconnectRemainingMs);
     } catch (error) {
@@ -39040,7 +38354,7 @@ var HyperliquidFeed = class {
       }
     }
     try {
-      await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext, USDC_PAPER_ACCOUNT_KEY);
+      await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext);
       await managePaperTrades(this.state.storage, this.latest, now, this.lastTickAt, this.env, this.latestBooks, marketBreadthContext, MON_PAPER_ACCOUNT_KEY);
     } catch (error) {
       console.error("Ciel paper-trade check failed: " + String(error).slice(0, 350));

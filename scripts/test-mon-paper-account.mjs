@@ -86,8 +86,8 @@ assert.equal(widerStop.trade.marginMon, 100);
 assert.equal(widerStop.trade.leverage, 10,
   "leverage reduces so a wider structural stop fits the per-trade risk budget");
 assert.ok(widerStop.trade.marginMon * widerStop.trade.leverage * widerStop.trade.stopRiskPct / 100 <= 20 + 1e-9);
-assert.ok(source.includes("roiPcts=sample.map(t=>"),
-  "learning expectancy must remain valid when MON and USDC paper outcomes are combined");
+assert.ok(source.includes("const paperLedgerTrades = [...(paperState?.trades || []), ...(usdcPaperState?.trades || []), ...(monPaperState?.trades || [])]"),
+  "adaptive learning must include the legacy and MON histories without combining their balances");
 assert.ok(source.includes('MON_PAPER_STARTING_BALANCE_MON = 400'));
 assert.ok(source.includes('MON_PAPER_MARGIN_PER_TRADE_MON = 100'));
 
