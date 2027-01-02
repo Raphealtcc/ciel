@@ -5,7 +5,7 @@ import { webcrypto } from "node:crypto";
 
 const source = await readFile("production/ciel2.worker.js", "utf8");
 const paperManagerStart = source.indexOf("async function managePaperTrades(");
-const paperManagerEnd = source.indexOf("\\n__name(managePaperTrades", paperManagerStart);
+const paperManagerEnd = source.indexOf("\n__name(managePaperTrades", paperManagerStart);
 assert.ok(paperManagerStart >= 0 && paperManagerEnd > paperManagerStart, "paper position manager must exist");
 const paperManager = source.slice(paperManagerStart, paperManagerEnd);
 assert.ok(paperManager.includes("await storage.put(accountKey, state);"),
