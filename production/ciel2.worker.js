@@ -32396,7 +32396,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
     reason: t.reason,
     status: "CLOSE_CONFIRMED"
   }, now, false);
-  if ((closed.length || extended.length) && env) {
+  if (closed.length > 0 && env) {
     const sign2 = /* @__PURE__ */ __name2((v) => (v >= 0 ? "+" : "") + v.toFixed(3), "sign"), lines = [];
     if (closed.length) lines.push("\u{1F9EA} PAPER TRADE CLOSED");
     for (const t of closed) {
@@ -32409,7 +32409,6 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
       lines.push("Exit mark-to-stop distance: " + (t.exitDiagnostics.triggerDistancePct === null ? "n/a" : t.exitDiagnostics.triggerDistancePct.toFixed(3) + "%"));
       if (t.reverseWatch) lines.push(t.reverseConfirmed ? "Reversal confirmed; fresh opposite-side setup and normal checks required before re-entry." : "Market reversal exit recorded; watching for a fresh opposite-side setup. Normal checks still apply.");
     }
-    if (extended.length) lines.push("Position review window extended because the strategy still has continuation evidence; protective stop remains active.");
     lines.push("Paper P&L deducts estimated 3 bps per side; funding, holding fees, oracle costs, slippage and liquidation remain excluded.");
     await sendTelegram(env, lines.join("\n")).catch(() => void 0);
   }
