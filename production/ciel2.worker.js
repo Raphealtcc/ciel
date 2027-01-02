@@ -32382,7 +32382,7 @@ async function managePaperTrades(storage, prices, now, lastTickAt, env, books = 
     if (changed) {
       state.trades = state.trades.slice(0, 1e3);
       state.updatedAtMs = now;
-      await storage.put(USDC_PAPER_ACCOUNT_KEY, state);
+      await storage.put(accountKey, state);
     }
   });
   for (const t of closed.filter((x) => x.reverseWatch)) await enqueueCielPositionReversal(env, {
