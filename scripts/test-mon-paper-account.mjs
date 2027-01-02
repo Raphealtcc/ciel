@@ -4,6 +4,18 @@ import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 
 const source = await readFile("production/ciel2.worker.js", "utf8");
+const paperManagerStart = source.indexOf("async function managePaperTrades(");
+const paperManagerEnd = source.indexOf("\\n__name(managePaperTrades", paperManagerStart);
+assert.ok(paperManagerStart >= 0 && paperManagerEnd > paperManagerStart, "paper position manager must exist");
+const paperManager = source.slice(paperManagerStart, paperManagerEnd);
+assert.ok(paperManager.includes("await storage.put(accountKey, state);"),
+  "paper management must persist changes to the account key it read");
+assert.ok(!paperManager.includes("storage.put(USDC_PAPER_ACCOUNT_KEY, state)"),
+  "MON management must not write into the USDC account or leave the MON account stale");
+assert.ok(paperManager.includes("if (closed.length > 0 && env) {"),
+  "paper close Telegram notifications must require an actual closed trade");
+assert.ok(!paperManager.includes("Position review window extended because"),
+  "review extensions must not be appended to close notifications");
 const start = source.indexOf("function freshMonPaperState(");
 const end = source.indexOf("\nfunction paperCollateralUsdForLeverage(", start);
 assert.ok(start >= 0 && end > start, "MON ledger helpers must remain in the production worker");
